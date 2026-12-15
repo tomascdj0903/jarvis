@@ -181,11 +181,17 @@ try:
     while th.is_alive():
         pump(0.1)
     assert said[-1] == "réponse de l'IA", said
+    import tempfile  # un vieux fichier temporaire : la question de confirmation est forcément posée
+    old = os.path.join(tempfile.gettempdir(), "zorg_vieux_test.bin")
+    open(old, "wb").write(b"x" * 1024 * 1024)
+    os.utime(old, (time.time() - 30 * 86400,) * 2)
     th = threading.Thread(target=J.handle_typed, args=("nettoie les fichiers temporaires",)); th.start()
     while th.is_alive():
         pump(0.1)
     print("confirmation (bouton) :", asked, "->", said[-1])
-    assert asked and said[-1] in ("Nettoyage annulé.",) or said[-1].startswith("Rien à nettoyer"), (asked, said)
+    assert asked and asked[0].endswith("Je les supprime ?") and said[-1] == "Nettoyage annulé.", (asked, said)
+    assert os.path.exists(old), "« Non » cliqué : rien ne doit être supprimé"
+    os.remove(old)
 finally:
     messagebox.askyesno = real_ask
     del R.route.confirm
