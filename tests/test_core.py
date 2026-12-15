@@ -528,6 +528,133 @@ def test_design_assets():
     assert ns["mix"]("#000000", "#ffffff", 2) == "#ffffff"
 
 
+def test_taches():
+    """Tâches répétées : « tous les soirs à 22h, éteins l'ordi » et compagnie."""
+    import datetime as dt
+    import tempfile
+    from pathlib import Path
+    import jarvis.taches as T
+    import jarvis.router as R
+    T.FILE = Path(tempfile.mkdtemp()) / "taches.json"
+    P = lambda t: T.parse(t)  # noqa: E731
+    want = {
+        "Hey Jarvis, tous les soirs à 22h éteins l'ordi": ([0, 1, 2, 3, 4, 5, 6], "22:00", "shutdown", None),
+        "éteins l'ordinateur tous les soirs à 22 heures": (list(range(7)), "22:00", "shutdown", None),
+        "Éteindre le PC chaque soir à 10h": (list(range(7)), "22:00", "shutdown", None),
+        "tous les soirs à 10 heures du soir, éteins mon pc": (list(range(7)), "22:00", "shutdown", None),
+        "programme l'extinction de l'ordinateur tous les jours à 23h30": (list(range(7)), "23:30", "shutdown", None),
+        "tous les soirs à dix heures et demie": None,  # pas d'action : gérée par handle (message d'aide)
+        "tous les soirs à 22h et demie éteins l'ordi": (list(range(7)), "22:30", "shutdown", None),
+        "tous les soirs à dix heures et quart éteins le pc": (list(range(7)), "22:15", "shutdown", None),
+        "chaque soir à 11h moins le quart éteins l'ordinateur": (list(range(7)), "22:45", "shutdown", None),
+        "tous les soirs à 22:30 éteins l'ordi": (list(range(7)), "22:30", "shutdown", None),
+        "tous les jours à minuit éteins l'ordi": (list(range(7)), "00:00", "shutdown", None),
+        "chaque nuit à 1h redémarre l'ordinateur": (list(range(7)), "01:00", "restart", None),
+        "en semaine à 7h30 mets de la musique": ([0, 1, 2, 3, 4], "07:30", "command", "mets de la musique"),
+        "du lundi au vendredi à 8h lance spotify": ([0, 1, 2, 3, 4], "08:00", "command", "lance spotify"),
+        "le week-end à 23h mets l'ordi en veille": ([5, 6], "23:00", "sleep", None),
+        "chaque lundi à 18h rappelle-moi de sortir les poubelles": ([0], "18:00", "remind", "sortir les poubelles"),
+        "tous les mardis et jeudis à 17h rappelle moi de prendre une pilule": ([1, 3], "17:00", "remind", "prendre une pilule"),
+        "tous les jours à midi verrouille le pc": (list(range(7)), "12:00", "lock", None),
+        "tous les matins à sept heures fais-moi le briefing": (list(range(7)), "07:00", "command", "fais moi le briefing"),
+    }
+    for phrase, w in want.items():
+        got = P(phrase)
+        if w is None:
+            assert got is None or "error" in got, (phrase, got)
+            continue
+        assert got and "error" not in got, (phrase, got)
+        assert (got["days"], got["time"], got["action"], got["detail"]) == w, (phrase, got)
+    # ce n'est pas une tâche répétée : rien ne change pour le reste de Jarvis
+    for phrase in ("éteins l'ordi", "rappelle-moi dans 10 minutes de sortir", "mets du Stromae", "quels sont mes devoirs"):
+        assert T.parse(phrase) is None, phrase
+    # dangereux ou inconnu : refusé (et JAMAIS envoyé à l'IA qui pourrait éteindre tout de suite)
+    for phrase in ("tous les soirs à 22h supprime mes fichiers", "chaque jour à 9h clique sur envoyer",
+                   "tous les jours à 9h fais un truc bizarre"):
+        res = route(phrase)
+        assert res and res.startswith("Je ne sais pas répéter"), (phrase, res)
+    assert route("tous les soirs éteins l'ordi").startswith("À quelle heure"), "heure manquante"
+
+    # création par le routeur, avec confirmation pour l'arrêt
+    asked = []
+    R.route.confirm = lambda q: asked.append(q) or True
+    try:
+        res = route("Jarvis, tous les soirs à 22h, éteins l'ordi")
+    finally:
+        del R.route.confirm
+    assert res.startswith("C'est programmé : tous les jours à 22 h, éteindre l'ordinateur"), res
+    assert "annule l'arrêt" in res and asked and "Je programme" in asked[0], (res, asked)
+    R.route.confirm = lambda q: False
+    try:
+        assert route("tous les soirs à 21h éteins l'ordi") == "D'accord, je ne programme rien."
+    finally:
+        del R.route.confirm
+    assert len(T.load()) == 1
+    route("tous les soirs à 22h éteins l'ordi")  # même tâche redite : pas de doublon
+    assert len(T.load()) == 1
+    route("chaque lundi à 18h rappelle-moi de sortir les poubelles")
+    assert "le lundi à 18 h, vous rappeler : sortir les poubelles" in route("quelles sont mes tâches"), route("mes tâches")
+
+    # exécution : à l'heure (fenêtre de 10 min), une seule fois par jour, jamais rattrapée PC rallumé plus tard
+    T._save([])
+    mon = dt.datetime(2026, 12, 14, 21, 0)  # un lundi
+    T.add({"days": list(range(7)), "time": "22:00", "action": "shutdown"}, now=mon)
+    assert T.due(dt.datetime(2026, 12, 14, 21, 59)) == []
+    hit = T.due(dt.datetime(2026, 12, 14, 22, 0, 10))
+    assert len(hit) == 1 and hit[0]["action"] == "shutdown"
+    assert T.due(dt.datetime(2026, 12, 14, 22, 1)) == []  # déjà faite aujourd'hui
+    assert T.due(dt.datetime(2026, 12, 15, 22, 30)) == []  # PC allumé à 22h30 : sautée, pas d'extinction surprise
+    assert len(T.due(dt.datetime(2026, 12, 16, 22, 5))) == 1  # le lendemain : à nouveau
+    # créée APRÈS l'heure du jour : ne part pas tout de suite
+    T._save([])
+    T.add({"days": list(range(7)), "time": "22:00", "action": "shutdown"}, now=dt.datetime(2026, 12, 14, 22, 3))
+    assert T.due(dt.datetime(2026, 12, 14, 22, 4)) == []
+    # jours : la tâche du lundi ne part pas le mardi
+    T._save([])
+    T.add({"days": [0], "time": "18:00", "action": "remind", "detail": "poubelles"}, now=mon)
+    assert T.due(dt.datetime(2026, 12, 15, 18, 1)) == [] and len(T.due(dt.datetime(2026, 12, 21, 18, 1))) == 1
+
+    # ce que fait la tâche
+    import jarvis.actions as A
+    old = A.system
+    sys_calls, said = [], []
+    A.system = lambda a, delay=30: sys_calls.append((a, delay)) or "ok"
+    try:
+        T.run({"action": "shutdown", "time": "22:00", "days": [0]}, said.append, lambda m, s=0: None)
+        assert sys_calls == [("shutdown", 120)] and "annule l'arrêt" in said[0] and "22 h" in said[0], (sys_calls, said)
+        T.run({"action": "remind", "detail": "sortir les poubelles", "time": "18:00", "days": [0]},
+              said.append, lambda m, s=0: None)
+        assert said[-1] == "Rappel : sortir les poubelles"
+        T.run({"action": "command", "detail": "mets de la musique", "time": "07:30", "days": [0]},
+              said.append, lambda m, s=0: None)
+        assert said[-1] == "RESUME", said
+        T.run({"action": "sleep", "time": "23:00", "days": [5]}, said.append, lambda m, s=0: None)
+        assert T._pending["sleep"] is not None
+        assert route("annule l'arrêt") == "Mise en veille annulée." and T._pending["sleep"] is None
+        assert sys_calls[-1] == ("cancel_shutdown", 30)
+        assert route("annule l'arrêt") == "Arrêt annulé."
+    finally:
+        A.system = old
+
+    # suppression
+    T._save([])
+    for p_ in ("tous les soirs à 22h éteins l'ordi", "en semaine à 7h30 mets de la musique",
+               "chaque lundi à 18h rappelle-moi de sortir les poubelles"):
+        T.add(T.parse(p_), now=mon)
+    assert route("supprime la tâche de 7h30") == "Tâche supprimée." and len(T.load()) == 2
+    assert route("n'éteins plus l'ordi tous les soirs") == "Tâche supprimée." and len(T.load()) == 1
+    assert route("supprime la tâche des poubelles") == "Tâche supprimée." and T.load() == []
+    assert route("mes tâches").startswith("Vous n'avez aucune tâche")
+    T.add(T.parse("tous les soirs à 22h éteins l'ordi"), now=mon); T.add(T.parse("tous les jours à 8h lance spotify"), now=mon)
+    assert route("supprime toutes mes tâches") == "Toutes vos tâches sont supprimées." and T.load() == []
+    # textes lus à voix haute
+    assert T.say_days([5, 6]) == "le week-end" and T.say_days([0, 3]) == "le lundi et le jeudi"
+    assert T.say_time("00:00") == "minuit" and T.say_time("07:05") == "7 h 05"
+    assert R.looks_like_command("tous les soirs à 22h éteins l'ordi")
+    assert R.looks_like_command("fais-moi le briefing") and R.looks_like_command("fais-moi le point")  # « moi » retiré par clean()
+    print("tâches répétées OK")
+
+
 if __name__ == "__main__":
     pass
 
@@ -828,5 +955,5 @@ def test_systeme_pure():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets()
+    test_design_assets(); test_taches()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

@@ -119,6 +119,13 @@ def start_scheduler(say, notify):
                     say(msg)
             except Exception:
                 pass
+            try:  # tâches répétées (« tous les soirs à 22h, éteins l'ordi »)
+                from . import taches
+                for task in taches.due():
+                    taches.run(task, say, notify)
+            except Exception:
+                import logging
+                logging.getLogger("jarvis").exception("tâche répétée")
             time.sleep(10)
     threading.Thread(target=run, daemon=True).start()
 

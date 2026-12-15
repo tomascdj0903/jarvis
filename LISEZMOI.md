@@ -38,6 +38,16 @@ puis chaque Jarvis installé la propose au lancement suivant.
 - « Quelles applis se lancent au démarrage ? » · « Désactive Discord au démarrage » (réversible)
 - « Lis le presse-papiers » · « Résume ce que j'ai copié » · « Déplace mon fichier rapport dans Documents »
 
+## Tâches répétées
+- « Tous les soirs à 22 h, éteins l'ordi » : Jarvis prévient et laisse **2 minutes** pour dire « annule l'arrêt »
+- « En semaine à 7 h 30, mets de la musique » · « Chaque lundi à 18 h, rappelle-moi de sortir les poubelles »
+- « Le week-end à 23 h, mets l'ordi en veille » · « Tous les jours à midi, verrouille le PC »
+- « Mes tâches » · « Supprime la tâche de 22 h » · « N'éteins plus l'ordi tous les soirs » · « Supprime toutes mes tâches »
+
+Jarvis doit être lancé (il démarre avec Windows). Une tâche manquée (PC éteint à l'heure prévue) est sautée,
+jamais rattrapée : l'ordinateur ne s'éteint pas tout seul juste après l'allumage. Seules des actions sûres
+sont acceptées (rien qui supprime, clique ou tape à ta place).
+
 ## Reconnaissance de ta voix
 Dis **« Hey Jarvis, apprends ma voix »** (ou Réglages → « Apprendre ma voix ») et répète les trois phrases :
 Jarvis n'obéira plus qu'à toi. La télé, une vidéo, un invité ou sa propre voix sont ignorés.

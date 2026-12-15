@@ -161,7 +161,7 @@ RULES = [
     (r"^(prends |prend |ajoute )?(une )?note (que |: )?(?P<n>.+)$|^note (que )?(?P<n2>.+)$",
      lambda m: __import__("jarvis.assistant", fromlist=["x"]).add_note(m.group("n") or m.group("n2"))),
     (r"^(lis|relis|dis moi) mes (dernieres )?notes$", lambda m: __import__("jarvis.assistant", fromlist=["x"]).read_notes()),
-    (r"^(briefing|mon briefing|fais moi (le|mon) (point|briefing)|quoi de neuf aujourd'hui)$",
+    (r"^(briefing|mon briefing|fais( moi)? (le|mon) (point|briefing)|quoi de neuf aujourd'hui)$",
      lambda m: __import__("jarvis.assistant", fromlist=["x"]).briefing(config.load().get("user_name", ""))),
     (r"\b(batterie|autonomie)\b", lambda m: __import__("jarvis.assistant", fromlist=["x"]).battery()),
     (r"^(coupe|desactive|eteins|deconnecte)( le)? wifi$", lambda m: __import__("jarvis.assistant", fromlist=["x"]).wifi(False)),
@@ -189,7 +189,8 @@ RULES = [
      lambda m: _weather(m.string)),
     (r"\bquelle heure|\bquel jour|\bon est quel|\bla date\b", lambda m: actions.now()),
     (r"^verrouille( le pc| l'ordi(nateur)?| la session)?$", lambda m: actions.system("lock")),
-    (r"^annule l'arret$", lambda m: actions.system("cancel_shutdown")),
+    (r"^(annule|stoppe|arrete) (l'arret|l'extinction|la mise en veille|la veille|le redemarrage)$|^n'eteins pas( l'ordi(nateur)?| le pc)?$",
+     lambda m: _cancel_stop()),
     (r"^(mets|lance|joue)( de la| une)? musique$", lambda m: actions.resume()),
     (r"^(ouvre|lance|va sur|demarre) (?P<svc>youtube music|yt music|youtube|spotify|deezer) (et|puis|pour) (mets|joue|lance|cherche|ecoute)( moi)? (?P<q>.+)$",
      lambda m: actions.play_music(_q(m.group("q")), SERVICES[m.group("svc")])),
@@ -202,6 +203,14 @@ RULES = [
     (r"^(ouvre|affiche|montre)( moi)? (mes |le dossier |mon dossier |les dossiers? )(?P<f>.+)$",
      lambda m: actions.open_folder(m.group("f"))),
 ]
+
+
+def _cancel_stop():
+    """« Annule l'arrêt » : arrêt/redémarrage Windows ET mise en veille programmée par une tâche."""
+    from . import taches
+    slept = taches.cancel_pending()
+    actions.system("cancel_shutdown")
+    return "Mise en veille annulée." if slept else "Arrêt annulé."
 
 
 def _sys():
@@ -300,6 +309,14 @@ def route(text: str):
         pass
     if not t:
         return None
+    try:  # tâches répétées (« tous les soirs à 22h, éteins l'ordi ») : AVANT tout, pour ne jamais exécuter tout de suite
+        from . import taches
+        res = taches.handle(text, getattr(route, "confirm", None))
+        if res is not None:
+            return res
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("tâches répétées")
     for pat, fn in RULES:
         m = re.search(pat, t)
         if m:
@@ -315,4 +332,7 @@ def route(text: str):
 def looks_like_command(text: str) -> bool:
     """Vrai si la phrase ressemble à une commande connue (sans rien exécuter)."""
     t = clean(text)
-    return bool(t) and any(re.search(pat, t) for pat, _ in RULES)
+    if not t:
+        return False
+    from . import taches
+    return bool(taches.looks_like_task(text)) or any(re.search(pat, t) for pat, _ in RULES)

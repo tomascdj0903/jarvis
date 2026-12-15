@@ -1033,18 +1033,18 @@ def open_last_screenshot() -> str:
 
 
 # ---------- Système ----------
-def system(action: str) -> str:
+def system(action: str, delay: int = 30) -> str:
     if action == "lock":
         user32.LockWorkStation()
         return "Session verrouillée."
     if action == "screenshot":
         return screenshot("screen")
     if action == "shutdown":
-        subprocess.run(["shutdown", "/s", "/t", "30"], creationflags=0x08000000)
-        return "Arrêt dans 30 secondes. Dites « annule l'arrêt » pour annuler."
+        subprocess.run(["shutdown", "/s", "/t", str(delay)], creationflags=0x08000000)
+        return f"Arrêt dans {delay} secondes. Dites « annule l'arrêt » pour annuler."
     if action == "restart":
-        subprocess.run(["shutdown", "/r", "/t", "30"], creationflags=0x08000000)
-        return "Redémarrage dans 30 secondes."
+        subprocess.run(["shutdown", "/r", "/t", str(delay)], creationflags=0x08000000)
+        return f"Redémarrage dans {delay} secondes."
     if action == "cancel_shutdown":
         subprocess.run(["shutdown", "/a"], creationflags=0x08000000)
         return "Arrêt annulé."
