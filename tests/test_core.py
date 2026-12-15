@@ -492,18 +492,34 @@ def test_speakable():
 
 
 def test_design_assets():
-    """Logo régénéré : icône multi-tailles (barre des tâches nette), logo 512, icône de zone de notification."""
-    from PIL import Image
-    ico = Image.open("assets/jarvis.ico")
-    assert {(16, 16), (24, 24), (32, 32), (48, 48), (256, 256)} <= set(ico.info["sizes"]), ico.info["sizes"]
-    assert Image.open("assets/logo.png").size == (512, 512)
-    tray = Image.open("assets/tray.png")
-    assert tray.size == (64, 64) and tray.mode == "RGBA" and tray.getpixel((32, 32))[3] == 255
-    # le générateur est pur (sans réseau) et redonne bien une image carrée
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("make_icons", "assets/make_icons.py")
-    mk = importlib.util.module_from_spec(spec); spec.loader.exec_module(mk)
-    assert mk.render(32, simple=True).size == (32, 32)
+    """Logo régénéré : icône multi-tailles (barre des tâches nette), logo 512, icône de zone de notification.
+    Lu octet par octet : ce test tourne aussi avant l'installation de Pillow."""
+    import struct
+
+    def png_size(path):
+        with open(path, "rb") as fh:
+            head = fh.read(26)
+        assert head[:8] == b"\x89PNG\r\n\x1a\n", path
+        w, h = struct.unpack(">II", head[16:24])
+        return w, h, head[25]  # 6 = RVBA
+
+    assert png_size("assets/logo.png") == (512, 512, 6)
+    assert png_size("assets/tray.png") == (64, 64, 6)
+    with open("assets/jarvis.ico", "rb") as fh:
+        data = fh.read()
+    reserved, kind, count = struct.unpack("<HHH", data[:6])
+    assert reserved == 0 and kind == 1, "pas une icône Windows"
+    sizes = {(data[6 + 16 * i] or 256) for i in range(count)}
+    assert {16, 24, 32, 48, 256} <= sizes, sizes
+    try:  # le générateur est pur (sans réseau) et redonne bien une image carrée
+        import PIL  # noqa: F401
+    except ImportError:
+        pass
+    else:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("make_icons", "assets/make_icons.py")
+        mk = importlib.util.module_from_spec(spec); spec.loader.exec_module(mk)
+        assert mk.render(32, simple=True).size == (32, 32)
     # couleurs du HUD : mélange correct (sans tkinter : on lit la fonction dans le source)
     src = open("jarvis/hud.py", encoding="utf-8").read()
     ns = {}
