@@ -133,10 +133,45 @@ class Jarvis:
     def confirm(self, question) -> bool:
         self.say(question)
         self.voice.beep()
-        ans = self.voice.listen().lower()
-        ok = is_yes(ans)
-        log.info("CONFIRM: %s", "oui" if ok else "non")
+        ans = self.voice.listen(owner_only=True).lower()
+        ok = is_yes(ans) and not self.voice.rejected  # une autre voix ne peut pas confirmer
+        log.info("CONFIRM: %s%s", "oui" if ok else "non", " (voix non reconnue)" if self.voice.rejected else "")
         return ok
+
+    # ----- reconnaissance de la voix du propriétaire -----
+    def learn_voice(self) -> str:
+        """« Apprends ma voix » : l'utilisateur répète trois phrases, Jarvis garde son empreinte vocale (sur ce PC)."""
+        import time as _t
+        from . import voiceid
+        if not voiceid.ready():
+            self.say("Je télécharge d'abord le modèle de reconnaissance de voix, quelques secondes.")
+            try:
+                voiceid.download()
+            except Exception as e:
+                log.warning("modèle de voix : %s", e)
+                return "Je n'ai pas pu télécharger le modèle de reconnaissance de voix. Vérifiez la connexion internet."
+        self.say("Je vais apprendre votre voix. Répétez après moi chaque phrase, à voix normale.")
+        clips = []
+        for line in voiceid.LINES:
+            self.say(line)
+            self.voice.beep(); _t.sleep(0.25)
+            self.hud.set("listening", 0, line)
+            clips.append(self.voice.record_pcm())
+        self.hud.set("thinking", 0, "")
+        try:
+            n = voiceid.enroll(clips)
+        except ValueError as e:
+            msg = str(e)
+            return msg[:1].upper() + msg[1:] + ". Redites « apprends ma voix » pour recommencer."
+        log.info("voix du propriétaire apprise (%d extraits)", n)
+        return "C'est fait : désormais je n'obéis qu'à votre voix. Dites « oublie ma voix » pour revenir en arrière."
+
+    def forget_voice(self) -> str:
+        from . import voiceid
+        if voiceid.forget():
+            log.info("empreinte vocale supprimée")
+            return "C'est oublié : j'écoute de nouveau tout le monde."
+        return "Je n'avais pas encore appris votre voix."
 
     def loop(self):
         from .voice import Voice
@@ -160,6 +195,8 @@ class Jarvis:
         except Exception as e:
             log.warning("pick_model: %s", e)
         threading.Thread(target=actions.scan_apps, daemon=True).start()
+        from . import voiceid
+        threading.Thread(target=voiceid.warmup, daemon=True).start()
         from . import assistant
         assistant.start_scheduler(self.say, self.hud.notify)
         self.ready.set()
@@ -167,6 +204,7 @@ class Jarvis:
         hk = self.cfg.get("hotkey", "ctrl+alt+j").upper()
         self.say(f"Systèmes en ligne. À votre service, {self.cfg['user_name']}.")
         self.hud.notify(f"Dites « Hey Jarvis », appuyez sur {hk} ou cliquez sur l'orbe", 10)
+        self._voice_tip()
         fails, announced, follow_up = 0, False, False
         self._maybe_briefing()
         while self.running:
@@ -189,10 +227,16 @@ class Jarvis:
                 self.voice.beep()
                 self.hud.set("listening", 0, "")
                 try:
-                    text = self.voice.listen(start_timeout=4.0 if how == "suite" else 5.0)
+                    # clic sur l'orbe / raccourci : c'est forcément quelqu'un devant le PC -> pas de vérification
+                    text = self.voice.listen(start_timeout=4.0 if how == "suite" else 5.0, owner_only=how != "manual")
                 finally:
                     if ducked and not getattr(self, "_keep_paused", False):
                         self._unduck()
+                if self.voice.rejected:
+                    log.info("voix non reconnue : phrase ignorée")
+                    self.hud.set("idle")
+                    self.hud.notify("Voix non reconnue : je n'obéis qu'à mon propriétaire.", 3)
+                    continue
                 if how == "suite" and len(text) < 2:
                     self.hud.set("idle")
                     continue
@@ -212,8 +256,12 @@ class Jarvis:
                 self.hud.set("thinking", 0, text)
                 from . import feedback
                 feedback.check_complaint(self.cfg, text, *getattr(self, "_last_exchange", ("", "")))
-                from .router import route
-                reply = route(text)  # commandes courantes : instantané, 0 token
+                from .router import route, voice_command
+                vc = voice_command(text)
+                if vc:
+                    reply = self.learn_voice() if vc == "learn" else self.forget_voice()
+                else:
+                    reply = route(text)  # commandes courantes : instantané, 0 token
                 if reply is None:
                     reply = self.brain.ask(text)
                     # une question ou une discussion appelle souvent une suite : on réécoute brièvement
@@ -269,6 +317,22 @@ class Jarvis:
             return
         updater.uninstall()
         self.running = False; self.root.destroy(); os._exit(0)
+
+    def _voice_tip(self):
+        """Une seule fois : faire connaître la reconnaissance de voix (sans parler, juste une bulle)."""
+        try:
+            from . import voiceid
+            if voiceid.active() or self.cfg.get("_voice_tip_shown"):
+                return
+            self.cfg["_voice_tip_shown"] = True
+            config.save(self.cfg)
+            def later():
+                import time as _t
+                _t.sleep(12)
+                self.hud.notify("Nouveau : dites « Hey Jarvis, apprends ma voix » pour qu'il n'obéisse qu'à vous.", 12)
+            threading.Thread(target=later, daemon=True).start()
+        except Exception:
+            log.exception("astuce voix")
 
     def _maybe_briefing(self):
         """Briefing automatique, une fois par jour, au premier démarrage/déverrouillage entre 6 h et 11 h."""
@@ -470,7 +534,21 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy")] and "ok")
+    step("masquage des secrets", lambda: __import__("jarvis.privacy", fromlist=["x"]).redact("code : 482913") == "code : [masqué]" or 1/0)
+    step("état du PC", lambda: __import__("jarvis.systeme", fromlist=["x"]).status()[:90])
+    step("applis au démarrage", lambda: f"{len(__import__('jarvis.systeme', fromlist=['x']).startup_entries())} entrée(s)")
+
+    def voice_id():
+        import numpy as np
+        from . import voiceid
+        feats = voiceid.fbank(np.zeros(16000, dtype=np.float32))
+        if not voiceid.ready():
+            return f"calcul audio ok {feats.shape}, modèle pas encore téléchargé"
+        rng = np.random.default_rng(0)
+        e = voiceid._embed_voiced((rng.normal(0, 0.1, 32000)).astype(np.float32))
+        return f"modèle chargé, empreinte de {len(e)} nombres"
+    step("reconnaissance de voix", voice_id)
     step("routeur", lambda: __import__("jarvis.router", fromlist=["route"]).route("raconte une blague") is None or 1/0)
     offline = "--offline" in sys.argv
     try:  # test réseau réel (informatif, ne bloque pas la publication)

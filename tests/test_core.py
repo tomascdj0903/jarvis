@@ -28,6 +28,13 @@ fake.set_volume = lambda p: f"VOL{p}"; fake.set_brightness = lambda p: f"LUM{p}"
 sys.modules["jarvis.actions"] = fake; jarvis.actions = fake
 import jarvis.config as config
 config.load = lambda: dict(config.DEFAULTS)
+import jarvis.systeme as SYSM
+REAL_SYS = {n: getattr(SYSM, n) for n in ("status", "clean_temp", "set_startup", "startup_apps", "clipboard_spoken")}
+SYSM.status = lambda: "STATUS"
+SYSM.clean_temp = lambda confirm: "CLEAN"
+SYSM.set_startup = lambda n, e, confirm=None: f"STARTUP:{n}:{e}"
+SYSM.startup_apps = lambda: "STARTLIST"
+SYSM.clipboard_spoken = lambda cfg=None: "CLIP"
 from jarvis.router import route
 
 YT, YTM, DEF = "youtube", "youtube_music", "youtube"
@@ -115,6 +122,17 @@ CASES = {
     "lance un nouveau chat sur Cloud.": "AICHAT",
     "ouvre une nouvelle conversation ChatGPT": "AICHAT",
     "lance une partie de Fortnite avec mes potes": None,
+    # outils PC (2.2.19)
+    "Quel est l'état de mon PC ?": "STATUS",
+    "comment va mon ordi": "STATUS",
+    "pourquoi mon PC rame autant": "STATUS",
+    "il me reste combien d'espace sur le disque": "STATUS",
+    "qu'est-ce qui consomme le plus de mémoire": "STATUS",
+    "quelles applis se lancent au démarrage": "STARTLIST",
+    "active Discord au démarrage": "STARTUP:discord:True",
+    "lis le presse-papiers": "CLIP",
+    "qu'est-ce qu'il y a dans mon presse-papier": "CLIP",
+    "résume ce que j'ai copié": None,
     # vers l'IA
     "raconte-moi une blague": None,
     "qui a gagné la coupe du monde 2018": None,
@@ -614,6 +632,163 @@ def test_phase3():
     assert route("Écris Bonjour à tous, j'arrive.") == "TYPE:Bonjour à tous, j'arrive."
 
 
+def test_pc_router():
+    """Phrases qui demandent une confirmation vocale (nettoyage, désactivation au démarrage)."""
+    import jarvis.router as R
+    R.route.confirm = lambda q: True
+    try:
+        for phrase, want in {"nettoie les fichiers temporaires": "CLEAN", "libère de l'espace sur le disque": "CLEAN",
+                             "Jarvis, libère de la place": "CLEAN",
+                             "désactive Spotify au démarrage": "STARTUP:spotify:False",
+                             "empêche Discord de se lancer au démarrage": "STARTUP:discord:False"}.items():
+            assert route(phrase) == want, (phrase, route(phrase))
+    finally:
+        del R.route.confirm
+    assert route("nettoie les fichiers temporaires") is None  # sans confirmation possible : jamais de suppression
+    from jarvis.router import voice_command as vc
+    for phrase, want in {"Hey Jarvis, apprends ma voix": "learn", "tu peux apprendre ma voix ?": "learn",
+                         "Jarvis, reconnais ma voix.": "learn", "oublie ma voix": "forget",
+                         "supprime mon empreinte vocale": "forget", "apprends-moi une blague": None,
+                         "mets ma voix plus fort": None, "lance PNL": None}.items():
+        assert vc(phrase) == want, (phrase, vc(phrase))
+
+
+def test_privacy():
+    from jarvis.privacy import redact
+    cases = {
+        "ma clé gsk_abcdefghijklmnopqrstuvwxyz123456 merci": "ma clé [masqué] merci",
+        "Votre code de vérification est 482913.": "Votre code de vérification est [masqué].",
+        "code postal 06000": "code postal 06000",
+        "le code de la route 2024": "le code de la route 2024",
+        "mot de passe : Hunter2!": "mot de passe : [masqué]",
+        "mot de passe oublié ?": "mot de passe oublié ?",
+        "mdp azerty123": "mdp [masqué]",
+        "un pin magnifique": "un pin magnifique",
+        "code PIN 4821": "code PIN [masqué]",
+        "carte 4970 1012 3456 7890": "carte 4970 1012 3456 7890",  # ne passe pas le contrôle de Luhn
+        "carte 4111 1111 1111 1111": "carte [masqué]",
+        "IBAN FR76 3000 6000 0112 3456 7890 189": "IBAN [masqué]",
+        "Your OTP is 739201": "Your OTP is [masqué]",
+        "AIzaSyA1234567890abcdefghijklmnopqrstuv": "[masqué]",
+        "bonjour, rendez-vous à 14h au 12 rue de Paris": "bonjour, rendez-vous à 14h au 12 rue de Paris",
+        "téléphone 06 12 34 56 78": "téléphone 06 12 34 56 78",
+        "c'est un secret absolu": "c'est un secret absolu",
+    }
+    for src, want in cases.items():
+        assert redact(src) == want, (src, redact(src))
+    assert redact("x MAVRAIECLE123 y", {"gemini_api_key": "AQ.zz, MAVRAIECLE123"}) == "x [masqué] y"
+
+
+def test_brain_redacts_and_ollama():
+    import json
+    from jarvis import brain
+    sent = []
+
+    class R:
+        def __init__(self, m=None, code=200): self.m = m; self.status_code = code; self.ok = code == 200; self.text = "panne"; self.headers = {}
+        def json(self): return {"choices": [{"message": self.m}]} if self.m else {"error": {"message": "panne"}}
+    seq = [{"tool_calls": [{"id": "1", "function": {"name": "read_clipboard", "arguments": "{}"}}]},
+           {"content": "Vous avez copié une clé."}]
+    def post(url, json=None, **k):
+        sent.append(json); return R(seq.pop(0))
+    brain.requests.post = post
+    b = brain.Brain(dict(config.DEFAULTS, groq_api_key="x"), print, lambda q: True)
+    b._run_tool = lambda n, a: "ma clé gsk_abcdefghijklmnopqrstuvwxyz123456"
+    assert b.ask("lis ce que j'ai copié") == "Vous avez copié une clé."
+    tool_msg = [m for m in sent[-1]["messages"] if m.get("role") == "tool"][0]["content"]
+    assert "gsk_" not in tool_msg and "[masqué]" in tool_msg, tool_msg
+    # sans internet : Groq en panne -> IA locale Ollama si elle est installée
+    import requests as rq
+    old_get = rq.get
+    calls = []
+    def post2(url, json=None, **k):
+        calls.append(url)
+        if "groq" in url:
+            return R(code=503)
+        return R({"content": "Réponse locale."})
+    brain.requests.post = post2
+    class T:
+        def json(self): return {"models": [{"name": "nomic-embed-text"}, {"name": "phi3:mini"}, {"name": "qwen2.5:3b"}]}
+    rq.get = lambda url, **k: T()
+    try:
+        b = brain.Brain(dict(config.DEFAULTS, groq_api_key="x"), print, lambda q: True)
+        assert b.ask("bonjour") == "Réponse locale."
+        assert calls[-1] == "http://127.0.0.1:11434/v1/chat/completions", calls
+        def refuse(url, **k): raise ConnectionError("rien sur 11434")
+        rq.get = refuse
+        b = brain.Brain(dict(config.DEFAULTS, groq_api_key="x"), print, lambda q: True)
+        try:
+            b.ask("bonjour"); assert False, "aurait dû échouer"
+        except brain.GroqError as e:
+            assert "Ollama" not in str(e) and "503" in str(e), e  # pas d'Ollama sur ce PC : on n'en parle pas
+    finally:
+        rq.get = old_get
+    assert "read_clipboard" in {t["function"]["name"] for t in brain.TOOLS}
+
+
+def test_voiceid_offline():
+    """Reconnaissance de voix sans modèle : jamais sourd, calculs audio corrects."""
+    import tempfile, pathlib
+    import numpy as np
+    import jarvis.voiceid as V
+    V.PRINT = pathlib.Path(tempfile.mkdtemp()) / "voix.npy"; V._cache.pop("owner", None)
+    assert V.fbank(np.zeros(16000, dtype=np.float32)).shape == (98, 80)
+    t = np.arange(32000) / 16000.0
+    tone = (0.3 * np.sin(2 * np.pi * 220 * t) * (1 + 0.5 * np.sin(2 * np.pi * 3 * t))).astype(np.float32)
+    clip = np.concatenate([np.zeros(16000, np.float32), tone, np.zeros(24000, np.float32)])
+    kept = len(V.voiced(clip))
+    assert 30000 <= kept <= 36000, kept  # le silence autour est retiré, la voix gardée
+    assert not V.active() and V.score(clip) is None and V.is_owner(clip)
+    try:
+        V.enroll([np.zeros(16000, np.int16)] * 3); assert False
+    except ValueError as e:
+        assert "parlez plus fort" in str(e)
+    real_active, real_score = V.active, V.score
+    V.active = lambda: True
+    V.score = lambda pcm: (_ for _ in ()).throw(RuntimeError("modèle cassé"))
+    try:
+        assert V.is_owner(clip)  # modèle en panne : on laisse passer
+    finally:
+        V.active, V.score = real_active, real_score
+    assert not V.forget()
+
+
+def test_systeme_pure():
+    import os as _os, tempfile, time as _time
+    f = REAL_SYS
+    m = SYSM.parse_tasklist('"chrome.exe","1","Console","1","312 456 Ko"\n"chrome.exe","2","Console","1","100 000 Ko"\n'
+                            '"svchost.exe","4","Services","0","900 000 Ko"\n"Discord.exe","8","Console","1","250 000 Ko"\n'
+                            '"Code.exe","9","Console","1","1,200,000 K"\n')
+    assert SYSM.top_apps(m) == [("VS Code", 1228800000), ("Chrome", 422354944), ("Discord", 256000000)], SYSM.top_apps(m)
+    assert (SYSM._size(1024 ** 3), SYSM._size(1.53 * 1024 ** 3), SYSM._size(350 * 1024 ** 2)) == ("1 Go", "1,5 Go", "350 Mo")
+    assert SYSM.approved_enabled(None) and SYSM.approved_enabled(SYSM.approved_value(True))
+    assert not SYSM.approved_enabled(SYSM.approved_value(False)) and len(SYSM.approved_value(False)) == 12
+    es = [{"name": n} for n in ("Discord", "com.squirrel.Teams.Teams", "Spotify", "SpotifyWebHelper", "OneDrive", "Steam")]
+    for q, want in {"discord": "Discord", "teams": "com.squirrel.Teams.Teams", "steam": "Steam", "one drive": "OneDrive",
+                    "spotify web helper": "SpotifyWebHelper", "xbox": None}.items():
+        e = SYSM.match_entry(q, es); assert (e and e["name"]) == want, (q, e)
+    assert SYSM.match_entry("steam", [{"name": "com.squirrel.Teams.Teams"}]) is None  # « s-teams » n'est pas Steam
+    assert "Jarvis" in f["set_startup"]("Jarvis", False)
+    # nettoyage : seuls les vieux fichiers de Temp partent, jamais ceux de Jarvis, jamais hors de Temp
+    root = tempfile.mkdtemp(); sub = _os.path.join(root, "a"); _os.makedirs(sub)
+    def mk(p, mb, age_days):
+        open(p, "wb").write(b"x" * (mb * 1024 * 1024)); t = _time.time() - age_days * 86400; _os.utime(p, (t, t))
+    old, new, jv = _os.path.join(sub, "old.bin"), _os.path.join(root, "new.bin"), _os.path.join(root, "jarvis_voix.mp3")
+    mk(old, 2, 10); mk(new, 3, 1); mk(jv, 3, 10)
+    outside = tempfile.mkdtemp(); keep = _os.path.join(outside, "keep.bin"); mk(keep, 2, 10)
+    try:
+        _os.symlink(outside, _os.path.join(root, "lien"), target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pass  # Windows sans droit de créer un lien : le reste du test suffit
+    asked = []
+    assert f["clean_temp"](lambda q: asked.append(q) or False, roots=[root]) == "Nettoyage annulé." and _os.path.exists(old)
+    assert asked == ["Je peux libérer environ 2 Mo de fichiers temporaires. Je les supprime ?"], asked
+    assert f["clean_temp"](lambda q: True, roots=[root]) == "2 Mo libérés."
+    assert not _os.path.exists(old) and _os.path.exists(new) and _os.path.exists(jv) and _os.path.exists(keep)
+    assert f["clean_temp"](lambda q: True, roots=[root]).startswith("Rien à nettoyer")
+
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
+    test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

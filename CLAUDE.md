@@ -10,7 +10,8 @@ Assistant vocal Windows façon Iron Man (« Hey Jarvis »), en Python 3.11, dist
 - Plusieurs personnes utilisent Jarvis : chacun a ses propres clés.
 
 ## Où sont les choses
-- Code : `jarvis/` (app.py = boucle principale, router.py = règles locales 0 token, brain.py = IA + outils, actions.py = actions Windows, uiclick.py = clic précis par UI Automation, vision.py = clic par capture + IA, gemini.py = client Gemini natif, feedback.py = rapports d'erreurs).
+- Code : `jarvis/` (app.py = boucle principale, router.py = règles locales 0 token, brain.py = IA + outils (+ secours Ollama local), actions.py = actions Windows, uiclick.py = clic précis par UI Automation, vision.py = clic par capture + IA, gemini.py = client Gemini natif, feedback.py = rapports d'erreurs, voiceid.py = reconnaissance de la voix du propriétaire, systeme.py = état du PC / Temp / démarrage / presse-papiers / déplacement, privacy.py = masquage des secrets avant l'IA).
+- Reconnaissance de voix : modèle WeSpeaker téléchargé dans `%APPDATA%\Jarvis\models\voiceid`, empreinte dans `%APPDATA%\Jarvis\voix.npy` (jamais envoyée). Seuil 0,30 mesuré sur 30 voix réelles (`voice_id_threshold` dans config.json). Le clic sur l'orbe / Ctrl+Alt+J ne vérifie pas la voix. Le journal note « voix : ressemblance X » et « voix non reconnue ».
 - Journal de l'utilisateur : `%APPDATA%\Jarvis\jarvis.log`, `update.log`, `a_corriger.jsonl`. « Regarde le journal » = lire les dernières lignes USER / JARVIS / outil / clic précis / WARNING / ERROR.
 - Rapports d'erreurs anonymes : table `public.jarvis_reports` du projet Supabase `jkecsanrqktnrsibyiod` (types echec_outil, incompris, exception, correction). Ne touche à AUCUNE autre table : elles appartiennent à « Planning partagé ».
 
@@ -18,7 +19,8 @@ Assistant vocal Windows façon Iron Man (« Hey Jarvis »), en Python 3.11, dist
 1. Modifier le code.
 2. `python -m py_compile jarvis/*.py` puis `python tests/test_core.py` → doit afficher « TOUS LES TESTS OK ». Toute correction ajoute un test (la phrase d'origine dans CASES, ou un test dédié).
 3. Augmenter le dernier chiffre de `__version__` dans `jarvis/__init__.py` (c'est ce qui déclenche une release).
-4. Commit + push sur `main`. Le workflow `.github/workflows/release.yml` teste (dont `tests/ui_check.py` : vrai clic dans une appli Chrome, et `tests/stt_check.py`), construit l'exe x64 et ARM64, fait l'auto-test `--selftest`, puis publie la release. Attendre qu'il soit vert avant d'annoncer quoi que ce soit.
+4. Commit + push sur `main`. Le workflow `.github/workflows/release.yml` teste (dont `tests/ui_check.py` : vrai clic dans une appli Chrome, `tests/stt_check.py`, `tests/pc_check.py` : vrais outils PC, `tests/voiceid_check.py` : vraie reconnaissance de voix), construit l'exe x64 et ARM64, fait l'auto-test `--selftest`, puis publie la release. Attendre qu'il soit vert avant d'annoncer quoi que ce soit.
+   Sur une autre branche que `main`, `.github/workflows/check.yml` fait les mêmes tests réels sur Windows (+ captures de la fenêtre Réglages) SANS rien publier : artefacts « captures » et « Jarvis-Windows-test ».
 5. Les PC se mettent à jour seuls au démarrage (SHA256, auto-test du nouvel exe, retour arrière si échec).
 
 ## Pièges déjà rencontrés

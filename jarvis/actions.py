@@ -1269,5 +1269,5 @@ def set_timer(seconds: int, label: str, speak) -> str:
 SENSITIVE = {("system", "shutdown"), ("system", "restart"), ("system", "sleep"), ("organize_downloads", None),
              ("close_app", None), ("open_website", None), ("open_path", None)}
 # type_text : confirmé seulement pour un long texte (voir brain), un code ou un mot court se tape directement
-# outils qui lisent du contenu extérieur (web, écran) : après eux, plus d'action automatique dans le même tour
-READERS = {"ask_web", "look_at_screen"}
+# outils qui lisent du contenu extérieur (web, écran, presse-papiers) : après eux, plus d'action automatique dans le même tour
+READERS = {"ask_web", "look_at_screen", "read_clipboard"}

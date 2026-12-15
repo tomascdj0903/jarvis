@@ -33,6 +33,21 @@ puis chaque Jarvis installé la propose au lancement suivant.
 - « Cherche la météo à Nice » · « Ouvre youtube.com »
 - « Mets un minuteur de 10 minutes » · « Quelle heure est-il ? »
 - « Verrouille le PC » · « Éteins le PC » (Jarvis demande confirmation)
+- « Mon PC rame » / « État du PC » : processeur, mémoire, disque et applis qui consomment le plus
+- « Libère de l'espace » : supprime les fichiers temporaires vieux d'une semaine (taille annoncée, confirmation)
+- « Quelles applis se lancent au démarrage ? » · « Désactive Discord au démarrage » (réversible)
+- « Lis le presse-papiers » · « Résume ce que j'ai copié » · « Déplace mon fichier rapport dans Documents »
+
+## Reconnaissance de ta voix
+Dis **« Hey Jarvis, apprends ma voix »** (ou Réglages → « Apprendre ma voix ») et répète les trois phrases :
+Jarvis n'obéira plus qu'à toi. La télé, une vidéo, un invité ou sa propre voix sont ignorés.
+Ton empreinte vocale reste sur ton PC (chacun a la sienne). « Oublie ma voix » pour revenir en arrière.
+Un clic sur l'orbe ou Ctrl + Alt + J marche toujours, même avec une autre voix.
+
+## Sans internet
+La transcription locale (Réglages) et la voix Windows marchent hors ligne. Pour que Jarvis comprenne aussi
+sans internet, installe **Ollama** (ollama.com) puis un modèle (ex. `ollama pull qwen2.5:3b`) :
+Jarvis l'utilise tout seul en dernier secours.
 
 ## Icône près de l'horloge (clic droit)
 Micro en pause · Lancer au démarrage · Réindexer les applications · Réglages · Journal · Quitter
@@ -46,7 +61,9 @@ Micro en pause · Lancer au démarrage · Réindexer les applications · Réglag
 
 ## Sécurité
 - L'écoute du mot « Jarvis » est 100 % locale ; seule la phrase après le bip part chez Groq.
-- Arrêt, redémarrage et rangement demandent un « oui » vocal. Jarvis ne supprime jamais de fichier.
+- Arrêt, redémarrage, rangement, désactivation au démarrage et déplacement de fichier demandent un « oui » vocal.
+- Jarvis ne supprime jamais tes fichiers : seul « libère de l'espace » efface de vieux fichiers temporaires, après un « oui ».
+- Clés API, mots de passe, codes reçus par SMS et numéros de carte sont masqués avant d'être envoyés à l'IA.
 
 ## Si ça ne marche pas
 - Pas de réaction : Paramètres Windows → Confidentialité → Microphone → autoriser les applis de bureau.

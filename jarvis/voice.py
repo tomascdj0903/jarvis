@@ -30,6 +30,7 @@ class Voice:
         self.trigger = threading.Event()  # écoute forcée (raccourci / clic sur l'orbe)
         self.last_score = 0.0
         self.needs_verify = False
+        self.rejected = False       # dernière phrase : voix d'une autre personne (reconnaissance de voix)
         self.noise = 150.0          # bruit de fond mesuré en continu (calibrage automatique)
         self.stop_speech = threading.Event()
         from openwakeword.model import Model
@@ -151,15 +152,28 @@ class Voice:
     HALLU = ("sous-titrage", "sous titrage", "radio-canada", "radio canada", "amara.org", "merci d'avoir regardé",
              "sous-titres réalisés", "abonnez-vous", "st' 501", "sous-titres par", "♪")
 
-    def listen(self, start_timeout=5.0) -> str:
+    def listen(self, start_timeout=5.0, owner_only=False) -> str:
+        """owner_only : si la voix du propriétaire a été apprise, une autre voix est ignorée (self.rejected)."""
+        self.rejected = False
         wav = self.record_command(start_timeout=start_timeout)
         pcm = np.frombuffer(wav[44:], dtype=np.int16)
         if pcm.size == 0 or float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) < max(120.0, self.noise * 1.3):
             return ""  # silence : on n'envoie rien (évite les phrases inventées par Whisper)
+        if owner_only:
+            from . import voiceid
+            if voiceid.active() and not voiceid.is_owner(pcm, self.cfg.get("voice_id_threshold")):
+                self.rejected = True  # télé, vidéo, invité… : rien n'est transcrit ni envoyé
+                return ""
         text = self.transcribe(wav)
         if any(h in text.lower() for h in self.HALLU):
             return ""
         return text
+
+    def record_pcm(self, max_s=8.0, start_timeout=6.0) -> np.ndarray:
+        """Enregistre une phrase (jusqu'au silence) et renvoie l'audio brut 16 kHz (apprentissage de la voix)."""
+        self.preroll = []
+        wav = self.record_command(max_s=max_s, silence_s=1.3, start_timeout=start_timeout)
+        return np.frombuffer(wav[44:], dtype=np.int16).copy()
 
     # ---------- parole ----------
     def speak(self, text: str):

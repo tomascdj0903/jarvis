@@ -61,6 +61,14 @@ jobs:
         run: python tests/stt_check.py
       - name: Test réel du clic précis dans une appli Chrome (comme YouTube Music)
         run: python tests/ui_check.py
+      - name: Test réel des outils PC (état, démarrage, presse-papiers, nettoyage, déplacement)
+        run: python tests/pc_check.py
+        env:
+          PYTHONIOENCODING: utf-8
+      - name: Test réel de la reconnaissance de voix
+        run: python tests/voiceid_check.py
+        env:
+          PYTHONIOENCODING: utf-8
       - name: Construire Jarvis.exe
         shell: pwsh
         run: |

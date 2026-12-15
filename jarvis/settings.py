@@ -50,6 +50,14 @@ def checks(cfg):
     res.append((has_spotify, "Spotify installé" if has_spotify else "Spotify non installé (facultatif)",
                 None if has_spotify else "Installer Spotify",
                 None if has_spotify else (lambda: webbrowser.open("ms-windows-store://pdp/?productid=9NCBCSZSJRSB"))))
+    try:  # IA locale de secours (sans internet), facultative
+        tags = requests.get("http://127.0.0.1:11434/api/tags", timeout=1).json().get("models", [])
+        names = [m["name"] for m in tags if "embed" not in m.get("name", "")]
+        res.append((bool(names), f"IA locale Ollama prête ({names[0]}) : secours sans internet" if names
+                    else "Ollama installé mais sans modèle (ex. : ollama pull qwen2.5:3b)", None, None))
+    except Exception:
+        res.append((False, "IA locale Ollama non installée (facultatif : secours sans internet)", "Installer Ollama",
+                    lambda: webbrowser.open("https://ollama.com/download")))
     return res
 
 
@@ -208,6 +216,21 @@ class Wizard:
         except Exception:
             pass
 
+        label("3 ter · RECONNAÎTRE MA VOIX — Jarvis n'obéit qu'à vous (télé, vidéos, invités ignorés)")
+        vrow0 = tk.Frame(f, bg=BG); vrow0.pack(fill="x")
+        self._btn(vrow0, "Apprendre ma voix", self.learn_voice).pack(side="left")
+        self._btn(vrow0, "Oublier ma voix", self.forget_voice, GREY).pack(side="left", padx=(6, 0))
+        self.vid_status = tk.Label(f, text="", fg=GREY, bg=BG, font=("Segoe UI", 9), anchor="w", wraplength=520,
+                                   justify="left")
+        self.vid_status.pack(fill="x")
+        try:
+            from . import voiceid
+            self.vid_status.config(**({"text": "✓ Voix apprise : Jarvis n'obéit qu'à vous.", "fg": GREEN} if voiceid.active()
+                                      else {"text": "Pas encore apprise : tout le monde peut commander Jarvis. "
+                                                    "Ou dites « Hey Jarvis, apprends ma voix ».", "fg": GREY}))
+        except Exception:
+            pass
+
         label("4 · MUSIQUE — où lancer « mets du Dua Lipa »")
         self.services = [("youtube", "YouTube"), ("youtube_music", "YouTube Music"),
                          ("spotify", "Spotify (appli)"), ("deezer", "Deezer")]
@@ -262,6 +285,8 @@ class Wizard:
             "• Après le réveil, la phrase (audio) est envoyée à Groq pour être transcrite et comprise.\n"
             "• « Regarde mon écran » envoie une capture à Groq, seulement quand vous le demandez.\n"
             "• Votre clé est chiffrée par Windows (lisible seulement par votre compte sur ce PC).\n"
+            "• Votre empreinte vocale (si vous l'apprenez) reste sur ce PC, elle n'est jamais envoyée.\n"
+            "• Clés, mots de passe, codes SMS et numéros de carte sont masqués avant d'aller à l'IA.\n"
             "• Le journal est limité à 3 Mo et ne contient pas vos phrases, sauf si vous cochez la case.")
         ).pack(fill="x", pady=(4, 0))
         prow = tk.Frame(f, bg=BG); prow.pack(fill="x", pady=(6, 0))
@@ -360,6 +385,49 @@ class Wizard:
                 msg, col = f"✗ Transcription locale indisponible : {e}", RED
             self.w.after(0, lambda: self.stt_status.config(text=msg, fg=col))
         threading.Thread(target=run, daemon=True).start()
+
+    def learn_voice(self):
+        """Lit trois phrases au micro choisi et garde l'empreinte vocale (sur ce PC uniquement)."""
+        import numpy as np
+        import sounddevice as sd
+        if getattr(self, "_learning", False):
+            return
+        self._learning = True
+        dev = self.device()
+        if self.stream:
+            try: self.stream.close()
+            except Exception: pass
+            self.stream = None
+        ui = lambda txt, col=GREY: self.w.after(0, lambda: self.vid_status.config(text=txt, fg=col))  # noqa: E731
+
+        def run():
+            import time
+            from . import voiceid
+            try:
+                if not voiceid.ready():
+                    voiceid.download(lambda p: ui(f"Téléchargement du modèle de voix (~26 Mo)… {int(p * 100)} %"))
+                clips = []
+                for i, line in enumerate(voiceid.LINES, 1):
+                    ui(f"Phrase {i}/3 — préparez-vous à lire :\n« {line} »", GOLD)
+                    time.sleep(1.5)
+                    ui(f"● Phrase {i}/3 — LISEZ À VOIX HAUTE :\n« {line} »", RED)
+                    rec = sd.rec(int(5 * 16000), samplerate=16000, channels=1, dtype="int16", device=dev)
+                    sd.wait()
+                    clips.append(np.asarray(rec).ravel())
+                ui("Analyse de votre voix…")
+                voiceid.enroll(clips)
+                msg, col = "✓ Voix apprise : Jarvis n'obéit plus qu'à vous (un clic sur l'orbe marche toujours).", GREEN
+            except Exception as e:
+                msg, col = f"✗ {str(e)[:1].upper() + str(e)[1:]}. Réessayez.", RED
+            self._learning = False
+            self.w.after(0, lambda: (self.vid_status.config(text=msg, fg=col), self.start_meter()))
+        threading.Thread(target=run, daemon=True).start()
+
+    def forget_voice(self):
+        from . import voiceid
+        had = voiceid.forget()
+        self.vid_status.config(text="Voix oubliée : tout le monde peut de nouveau commander Jarvis." if had
+                               else "Aucune voix n'était apprise.", fg=GREEN if had else GREY)
 
     def test_planning(self):
         self.pstatus.config(text="Test en cours…", fg=GREY)

@@ -97,6 +97,29 @@ RULES = [
      lambda m: actions.power_mode("economie")),
     (r"\bmode (performances?|performance maximale|max)\b", lambda m: actions.power_mode("performance")),
     (r"\bmode equilibre\b", lambda m: actions.power_mode("equilibre")),
+    # outils PC (voir systeme.py)
+    (r"\b(nettoie|vide|supprime|efface)( moi)? (les |mes )?fichiers temporaires\b"
+     r"|\blibere( moi)? (de l'|un peu d'|un peu de |de la )?(espace|place)( disque| sur (le|mon) (disque|pc|ordi))?$"
+     r"|\bfais (le |du )?(menage|nettoyage) (sur|dans|du|de) (le |mon )?(pc|disque|ordi|ordinateur)\b",
+     lambda m: _sys().clean_temp(route.confirm) if getattr(route, "confirm", None) else None),
+    (r"\b(etat|sante|performances?|utilisation) (du |de mon |de l'|de la )?(pc|ordi|ordinateur|systeme|machine)\b"
+     r"|^comment (va|se porte) (le |mon |l')?(pc|ordi|ordinateur)$"
+     r"|\b(pc|ordi|ordinateur) (rame|lague|est lent|est tres lent|ralentit)\b"
+     r"|\b(utilisation|charge|consommation) (du |de la )?(processeur|cpu|memoire|ram)\b"
+     r"|\b(espace|place) (libre |restante? |disponible )?(sur |du |dans )?(le |mon )?(disque|ssd|disque dur)\b"
+     r"|\bqu'est ce qui (consomme|utilise|bouffe|prend) (le plus|toute la|la|de la) ?(memoire|ram|processeur|ressources)?",
+     lambda m: _sys().status()),
+    (r"^empeche (?P<n2>.+?) de (se lancer|demarrer|se lancer tout seul)( au demarrage)?( de windows| avec windows)?$"
+     r"|^(desactive|empeche|enleve|retire|supprime|coupe) (?P<n>.+?) (du|au|des) demarrage( de windows| du pc)?$",
+     lambda m: _sys().set_startup(m.group("n") or m.group("n2"), False, route.confirm) if getattr(route, "confirm", None) else None),
+    (r"^(active|ajoute|remets|reactive) (?P<n>.+?) (au|du) demarrage( de windows| du pc)?$",
+     lambda m: _sys().set_startup(m.group("n"), True)),
+    (r"\b(quelles?|quels?|liste|montre|affiche|dis moi)( moi)?( les| mes)? (applis?|applications?|programmes?|logiciels?)( qui)? "
+     r"(se lancent|se lance|demarrent|demarre|s'ouvrent|au demarrage)\b|^(applis?|applications?|programmes?) (au|du) demarrage$",
+     lambda m: _sys().startup_apps()),
+    (r"\b(lis|lit|relis|dis moi|qu'est ce qu'il y a dans|qu'y a t il dans|que contient|c'est quoi)( moi)? (le |mon |dans le )?presse ?papiers?\b"
+     r"|^(lis|lit|relis)( moi)? ce que j'ai copie$",
+     lambda m: _sys().clipboard_spoken(config.load())),
     (r"^(?:(?:non|allez|ok|bon|bah|eh|he)\s+)*(?:jarvis\s+)?(mets|met|place|deplace|range)( moi)? (?P<a>.+?) (a|sur|en|dans) (la partie |le cote |la moitie )?(?P<pa>(en )?(haut |bas )?(a )?(gauche|droite))( de l'ecran)?"
      r"( et (?P<b>.+?) (a|sur|en|dans) (la partie |le cote |la moitie )?(?P<pb>(en )?(haut |bas )?(a )?(gauche|droite))( de l'ecran)?)?$",
      lambda m: actions.arrange_two(m.group("a"), m.group("pa"), m.group("b"), m.group("pb")) if m.group("b")
@@ -179,6 +202,27 @@ RULES = [
     (r"^(ouvre|affiche|montre)( moi)? (mes |le dossier |mon dossier |les dossiers? )(?P<f>.+)$",
      lambda m: actions.open_folder(m.group("f"))),
 ]
+
+
+def _sys():
+    from . import systeme
+    return systeme
+
+
+VOICE_LEARN = re.compile(r"^((apprends|apprend|apprendre)( a reconnaitre)?|enregistrer?|memoriser?|retiens|retenir|"
+                         r"reconnais|reconnaitre|configurer?)( moi)? (ma voix|mon empreinte vocale)$")
+VOICE_FORGET = re.compile(r"^(oublier?|effacer?|supprimer?|desactiver?|reinitialiser?)( moi)? (ma voix|mon empreinte vocale|"
+                          r"la reconnaissance (de|de ma) voix)$")
+
+
+def voice_command(text: str):
+    """« apprends ma voix » -> "learn", « oublie ma voix » -> "forget", sinon None."""
+    t = clean(text)
+    if VOICE_LEARN.match(t):
+        return "learn"
+    if VOICE_FORGET.match(t):
+        return "forget"
+    return None
 
 
 SERVICES = {"youtube music": "youtube_music", "yt music": "youtube_music", "youtube": "youtube",
