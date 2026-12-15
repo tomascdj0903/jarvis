@@ -2,7 +2,6 @@
 vérifie que la section « Reconnaître ma voix » et le diagnostic Ollama s'affichent sans erreur."""
 import os
 import sys
-import time
 import tkinter as tk
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -20,10 +19,9 @@ wiz = Wizard(root, cfg, first_run=False)
 
 
 def pump(seconds):
-    end = time.time() + seconds
-    while time.time() < end:
-        root.update()
-        time.sleep(0.02)
+    # vraie boucle Tk (comme dans Jarvis) : les fils de fond (diagnostic) peuvent y parler à la fenêtre
+    root.after(int(seconds * 1000), root.quit)
+    root.mainloop()
 
 
 def shot(name):
@@ -35,7 +33,11 @@ def shot(name):
     print("capture :", name, img.size)
 
 
-pump(6)  # laisse le diagnostic (réseau, micros, applis, Ollama) se terminer
+for _ in range(30):  # laisse le diagnostic (réseau, micros, applis, Ollama) se terminer
+    pump(1)
+    if wiz.diag.winfo_children():
+        break
+pump(1)
 shot("reglages_haut.png")
 target = wiz.vid_status
 frame_h = target.master.winfo_height()
