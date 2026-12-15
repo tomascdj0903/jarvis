@@ -45,7 +45,7 @@ jobs:
         run: python tests/pc_check.py
       - name: Test réel de la reconnaissance de voix
         run: python tests/voiceid_check.py
-      - name: Test du téléphone (Discord : faux gateway + vrai Discord avec fausse clé)
+      - name: "Test du téléphone (Discord, faux gateway + vrai Discord avec fausse clé)"
         run: |
           pip install websockets
           python tests/discord_check.py --real
