@@ -38,6 +38,12 @@ puis chaque Jarvis installé la propose au lancement suivant.
 - « Quelles applis se lancent au démarrage ? » · « Désactive Discord au démarrage » (réversible)
 - « Lis le presse-papiers » · « Résume ce que j'ai copié » · « Déplace mon fichier rapport dans Documents »
 
+## Écrire au lieu de parler
+Clique sur la **bulle** de Jarvis (ou sur « ✎ Écrire » sous l'orbe, ou clic droit sur l'orbe, ou menu de l'icône
+près de l'horloge → « Écrire à Jarvis… ») : tape ta commande, Entrée pour envoyer, Échap pour fermer.
+Tout marche comme à la voix ; les confirmations (« je supprime ? ») s'affichent avec des boutons Oui / Non.
+Ça marche aussi sans micro.
+
 ## Tâches répétées
 - « Tous les soirs à 22 h, éteins l'ordi » : Jarvis prévient et laisse **2 minutes** pour dire « annule l'arrêt »
 - « En semaine à 7 h 30, mets de la musique » · « Chaque lundi à 18 h, rappelle-moi de sortir les poubelles »

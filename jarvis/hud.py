@@ -31,9 +31,14 @@ def rounded(c, x0, y0, x1, y1, r, **kw):
 class HUD:
     SIZE = 170
 
-    def __init__(self, root: tk.Tk, on_click=None, show_idle=True):
+    def __init__(self, root: tk.Tk, on_click=None, show_idle=True, on_type=None):
         self.root = root
         self.on_click = on_click
+        self.on_type = on_type        # clic sur une bulle / « ✎ Écrire » / clic droit : écrire au lieu de parler
+        self.bubble_box = None        # zone de la bulle affichée (pour savoir où l'on clique)
+        self.pen_box = None           # zone du bouton « ✎ Écrire »
+        self.hover_until = 0.0
+        self.box = None               # fenêtre de saisie ouverte
         self.show_idle = show_idle
         self.idle_until = 0
         self.q = queue.Queue()
@@ -52,13 +57,78 @@ class HUD:
         w.geometry(f"{self.W}x{self.H}+{sw - self.W - 24}+{sh - self.H - 70}")
         self.c = tk.Canvas(w, width=self.W, height=self.H, bg=BG, highlightthickness=0)
         self.c.pack()
-        self.c.bind("<Button-1>", lambda e: self.on_click and self.on_click())
+        self.c.bind("<Button-1>", self._clicked)
+        self.c.bind("<Button-3>", lambda e: self.on_type and self.on_type())  # clic droit : écrire
+        self.c.bind("<Motion>", lambda e: setattr(self, "hover_until", time.time() + 2.5))
         self.c.configure(cursor="hand2")
         self.win = w
         w.withdraw()
         self._tick()
 
     note, note_until = "", 0.0
+
+    @staticmethod
+    def _inside(box, x, y):
+        return bool(box) and box[0] <= x <= box[2] and box[1] <= y <= box[3]
+
+    def _clicked(self, e):
+        """Clic sur une bulle ou sur « ✎ Écrire » : saisie au clavier ; ailleurs (l'orbe) : écoute."""
+        if self.on_type and (self._inside(self.bubble_box, e.x, e.y) or self._inside(self.pen_box, e.x, e.y)):
+            self.on_type()
+        elif self.on_click:
+            self.on_click()
+
+    def ask_text(self, on_submit, x=None, y=None):
+        """Petite fenêtre « Écrire à Jarvis » posée à la place de la bulle. Entrée = envoyer, Échap = fermer."""
+        if self.box is not None and self.box.winfo_exists():
+            self.box.deiconify(); self.box.lift(); self.box.focus_force(); self.entry.focus_set()
+            return self.box
+        W, H = 340, 92
+        if x is None:
+            self.win.update_idletasks()
+            cx, cy = self._center()
+            x = self.win.winfo_rootx() + max(6, cx - 100 - W)
+            y = self.win.winfo_rooty() + cy - H // 2
+            if not self.win.winfo_viewable():  # orbe cachée : en bas à droite de l'écran
+                x, y = self.root.winfo_screenwidth() - W - 140, self.root.winfo_screenheight() - H - 150
+        b = self.box = tk.Toplevel(self.root)
+        b.overrideredirect(True)
+        b.attributes("-topmost", True)
+        b.configure(bg=CYAN)  # liseré de 1 px
+        b.geometry(f"{W}x{H}+{int(x)}+{int(y)}")
+        inner = tk.Frame(b, bg=PANEL); inner.pack(fill="both", expand=True, padx=1, pady=1)
+        top = tk.Frame(inner, bg=PANEL); top.pack(fill="x", padx=12, pady=(8, 4))
+        tk.Label(top, text="ÉCRIRE À JARVIS", fg=GOLD, bg=PANEL, font=("Segoe UI Black", 8)).pack(side="left")
+        x_btn = tk.Label(top, text="✕", fg=GREY, bg=PANEL, font=("Segoe UI", 9), cursor="hand2")
+        x_btn.pack(side="right")
+        row = tk.Frame(inner, bg=PANEL); row.pack(fill="x", padx=12)
+        e = self.entry = tk.Entry(row, bg="#0B1A2B", fg=WHITE, insertbackground=CYAN, relief="flat",
+                                  font=("Segoe UI", 11), highlightthickness=1, highlightbackground=DIM,
+                                  highlightcolor=CYAN)
+        e.pack(side="left", fill="x", expand=True, ipady=4)
+        send = tk.Label(row, text="➤", fg=BG, bg=CYAN, font=("Segoe UI Black", 11), width=3, cursor="hand2")
+        send.pack(side="left", padx=(6, 0), fill="y")
+        tk.Label(inner, text="Entrée pour envoyer · Échap pour fermer", fg=GREY, bg=PANEL,
+                 font=("Segoe UI", 8), anchor="w").pack(fill="x", padx=12, pady=(4, 0))
+
+        def close(_=None):
+            if self.box is not None:
+                self.box.destroy()
+                self.box = None
+
+        def submit(_=None):
+            text = e.get().strip()
+            close()
+            if text:
+                on_submit(text)
+
+        e.bind("<Return>", submit)
+        e.bind("<KP_Enter>", submit)
+        e.bind("<Escape>", close)
+        send.bind("<Button-1>", submit)
+        x_btn.bind("<Button-1>", close)
+        b.after(30, lambda: (b.focus_force(), e.focus_set()))  # le clavier va directement dans la case
+        return b
 
     def notify(self, text, seconds=6):
         self.note, self.note_until = text, time.time() + seconds
@@ -91,6 +161,16 @@ class HUD:
     def _center(self):
         return self.W - 92, 93
 
+    def _pen(self, cx, y):
+        """Petit bouton « ✎ Écrire » sous l'orbe (au survol) : pour commander sans parler."""
+        c = self.c
+        tid = c.create_text(cx, y, text="✎ Écrire", fill=CYAN, font=("Segoe UI Semibold", 8))
+        x0, y0, x1, y1 = c.bbox(tid)
+        box = (x0 - 9, y0 - 4, x1 + 9, y1 + 4)
+        rid = rounded(c, *box, 9, fill=PANEL, outline=mix(DISC, CYAN, 0.6), width=1)
+        c.tag_lower(rid, tid)
+        self.pen_box = box
+
     def _bubble(self, text, right, cy, border, header=None, header_col=CYAN):
         """Bulle de texte arrondie, avec une pointe vers l'orbe ; sa hauteur suit le texte."""
         c = self.c
@@ -112,12 +192,19 @@ class HUD:
         c.create_line(right - 1, cy - 7, right + 9, cy, right - 1, cy + 7, fill=border)
         c.tag_lower(tail)
         c.tag_lower(body)
+        self.bubble_box = (left, top, right + 9, bottom)
+        if self.on_type:  # cliquer sur la bulle = écrire
+            c.create_text(right - 10, bottom - 7, text="✎", fill=mix(PANEL, CYAN, 0.7), font=("Segoe UI", 8),
+                          anchor="e")
 
     def _draw_idle(self, orb=True):
         """Petite orbe de veille : respire doucement, réagit au micro, clic = écouter."""
         c, t = self.c, self.t
         c.delete("all")
+        self.bubble_box = self.pen_box = None
         cx, cy = self._center()
+        if orb and self.on_type and time.time() < self.hover_until:
+            self._pen(cx, cy + 52)
         if orb:
             b = 0.5 + 0.5 * math.sin(t * 1.5)
             r = 15 + 3 * b + 12 * self.smooth
@@ -134,6 +221,7 @@ class HUD:
     def _draw(self):
         c, t = self.c, self.t
         c.delete("all")
+        self.bubble_box = self.pen_box = None
         cx, cy = self._center()
         st = self.state
         lvl = self.smooth

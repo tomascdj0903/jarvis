@@ -3,6 +3,7 @@ vérifie que la section « Reconnaître ma voix » et le diagnostic Ollama s'aff
 puis capture l'orbe animée dans chaque état et l'écran de démarrage."""
 import os
 import sys
+import time
 import tkinter as tk
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -69,7 +70,9 @@ from PIL import ImageGrab  # noqa: E402
 from jarvis.hud import HUD  # noqa: E402
 from jarvis.app import splash  # noqa: E402
 
-hud = HUD(root)
+clicks = {"listen": 0, "type": 0}
+hud = HUD(root, on_click=lambda: clicks.__setitem__("listen", clicks["listen"] + 1),
+          on_type=lambda: clicks.__setitem__("type", clicks["type"] + 1))
 for name, st, lvl, txt, note in (
         ("orbe_veille.png", "idle", 0, None, "Dites « Hey Jarvis », appuyez sur Ctrl+Alt+J ou cliquez sur l'orbe"),
         ("orbe_ecoute.png", "listening", 0.7, "", None),
@@ -84,6 +87,110 @@ for name, st, lvl, txt, note in (
     x, y = hud.win.winfo_rootx(), hud.win.winfo_rooty()
     ImageGrab.grab(bbox=(x, y, x + hud.W, y + hud.H)).save(os.path.join(OUT, name))
     print("capture :", name)
+
+# --- écrire au lieu de parler ---
+# 1. clic sur la bulle = saisie ; clic sur l'orbe = écoute ; clic droit = saisie
+hb = hud.bubble_box
+assert hb, "pas de bulle affichée"
+cx, cy = hud._center()
+hud.c.event_generate("<Button-1>", x=(hb[0] + hb[2]) // 2, y=(hb[1] + hb[3]) // 2)
+hud.c.event_generate("<Button-1>", x=cx, y=cy)
+hud.c.event_generate("<Button-3>", x=cx, y=cy)
+pump(0.3)
+print("clics :", clicks)
+assert clicks == {"listen": 1, "type": 2}, clicks
+# 2. en veille, au survol : bouton « ✎ Écrire » sous l'orbe
+hud.note_until = 0
+hud.set("idle")
+hud.hover_until = time.time() + 30
+pump(0.5)
+assert hud.pen_box, "pas de bouton Écrire"
+pb = hud.pen_box
+hud.c.event_generate("<Button-1>", x=(pb[0] + pb[2]) // 2, y=(pb[1] + pb[3]) // 2)
+pump(0.2)
+assert clicks["type"] == 3, clicks
+x, y = hud.win.winfo_rootx(), hud.win.winfo_rooty()
+ImageGrab.grab(bbox=(x, y, x + hud.W, y + hud.H)).save(os.path.join(OUT, "orbe_ecrire.png"))
+print("capture : orbe_ecrire.png")
+# 3. la fenêtre de saisie reçoit VRAIMENT le clavier (vraies touches Windows), Entrée envoie
+got = []
+box = hud.ask_text(got.append)
+pump(0.8)
+bx, by = box.winfo_rootx(), box.winfo_rooty()
+ImageGrab.grab(bbox=(bx, by, bx + box.winfo_width(), by + box.winfo_height())).save(os.path.join(OUT, "saisie.png"))
+print("capture : saisie.png")
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    class KI(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class INP(ctypes.Structure):
+        class _U(ctypes.Union):
+            _fields_ = [("ki", KI), ("pad", ctypes.c_byte * 32)]
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+    def key(vk=0, scan=0, flags=0):
+        i = INP(type=1); i.ki = KI(vk, scan, flags, 0, 0)
+        ctypes.windll.user32.SendInput(1, ctypes.byref(i), ctypes.sizeof(INP))
+
+    for ch in "quelle heure est-il":
+        key(scan=ord(ch), flags=4); key(scan=ord(ch), flags=4 | 2)  # KEYEVENTF_UNICODE
+        pump(0.02)
+    pump(0.3)
+    print("case de saisie :", repr(hud.entry.get()) if hud.box else None)
+    key(vk=0x0D); key(vk=0x0D, flags=2)  # Entrée
+else:
+    hud.entry.insert(0, "quelle heure est-il")
+    hud.entry.event_generate("<Return>")
+pump(0.5)
+print("envoyé :", got)
+assert got == ["quelle heure est-il"], got
+assert hud.box is None, "la saisie n'est pas refermée"
+box = hud.ask_text(got.append)  # Échap ferme sans rien envoyer
+pump(0.3)
+hud.entry.insert(0, "rien")
+hud.entry.event_generate("<Escape>")
+pump(0.2)
+assert hud.box is None and got == ["quelle heure est-il"], got
+
+# 4. la phrase écrite est vraiment exécutée, et une confirmation passe par des boutons (pas par le micro)
+from tkinter import messagebox  # noqa: E402
+from jarvis import app as A  # noqa: E402
+J = A.Jarvis.__new__(A.Jarvis)
+said = []
+J.cfg, J.hud, J.root, J.voice = dict(config.load(), log_utterances=False), hud, root, None
+J._proc_lock, J._busy, J._ctx = threading.Lock(), False, threading.local()
+J.brain = type("B", (), {"ask": lambda self, t: "réponse de l'IA"})()
+J.say = said.append
+import jarvis.router as R  # noqa: E402
+R.route.confirm = J.confirm
+asked = []
+real_ask = messagebox.askyesno
+messagebox.askyesno = lambda title, q: asked.append(q) or False  # l'utilisateur clique « Non »
+try:
+    th = threading.Thread(target=J.handle_typed, args=("quelle heure est-il",)); th.start()
+    while th.is_alive():
+        pump(0.1)
+    print("réponse :", said[-1])
+    assert said[-1].startswith("Nous sommes ") and " il est " in said[-1], said
+    th = threading.Thread(target=J.handle_typed, args=("raconte-moi une blague",)); th.start()
+    while th.is_alive():
+        pump(0.1)
+    assert said[-1] == "réponse de l'IA", said
+    th = threading.Thread(target=J.handle_typed, args=("nettoie les fichiers temporaires",)); th.start()
+    while th.is_alive():
+        pump(0.1)
+    print("confirmation (bouton) :", asked, "->", said[-1])
+    assert asked and said[-1] in ("Nettoyage annulé.",) or said[-1].startswith("Rien à nettoyer"), (asked, said)
+finally:
+    messagebox.askyesno = real_ask
+    del R.route.confirm
+print("ÉCRIRE À JARVIS OK")
+
 done = threading.Event()
 splash(root, done)
 pump(1.0)

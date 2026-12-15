@@ -86,9 +86,84 @@ class Jarvis:
             self.root.iconbitmap(default=str(config.resource("assets/jarvis.ico")))
         except Exception:
             pass
-        self.hud = HUD(self.root, on_click=self.listen_now, show_idle=self.cfg.get("show_idle_orb", True))
+        self.hud = HUD(self.root, on_click=self.listen_now, show_idle=self.cfg.get("show_idle_orb", True),
+                       on_type=self.type_now)
+        self._proc_lock = threading.Lock()
+        self._busy = False
+        self._ctx = threading.local()
         self.ready = threading.Event()
         self.running = True
+
+    # ----- traitement d'une phrase (dite ou écrite) -----
+    def process(self, text, typed=False) -> bool:
+        """Comprend et exécute une phrase. Renvoie True si Jarvis doit écouter la suite (mode conversation)."""
+        with self._proc_lock:  # une phrase à la fois (voix et clavier peuvent arriver en même temps)
+            self._busy = True
+            try:
+                return self._process(text, typed)
+            finally:
+                self._busy = False
+                if typed:
+                    self.hud.set("idle")
+
+    def _process(self, text, typed):
+        self.hud.set("thinking", 0, text)
+        from . import feedback
+        feedback.check_complaint(self.cfg, text, *getattr(self, "_last_exchange", ("", "")))
+        from .router import route, voice_command
+        vc = voice_command(text)
+        follow_up = False
+        if vc:
+            reply = self.learn_voice() if vc == "learn" else self.forget_voice()
+        else:
+            reply = route(text)  # commandes courantes : instantané, 0 token
+        if reply is None:
+            reply = self.brain.ask(text)
+            # une question ou une discussion appelle souvent une suite : on réécoute brièvement
+            follow_up = not typed and self.cfg.get("conversation_mode", True) and (
+                reply.rstrip().endswith("?") or not any(k in reply.lower() for k in (
+                    "lancé", "ouvert", "fermé", "réglé", "lecture", "pause", "minuteur")))
+        else:
+            log.info("routeur local")
+        self.say(reply)
+        feedback.check_reply(self.cfg, text, reply)
+        self._last_exchange = (text, reply)
+        return follow_up
+
+    def type_now(self):
+        """Clic sur une bulle / « ✎ Écrire » / menu : écrire une commande au lieu de la dire."""
+        v = getattr(self, "voice", None)
+        if v and v.speaking.is_set():
+            v.stop_speech.set()
+        self.hud.ask_text(lambda t: threading.Thread(target=self.handle_typed, args=(t,), daemon=True).start())
+
+    def handle_typed(self, text):
+        if not getattr(self, "brain", None):
+            self.hud.notify("Jarvis démarre encore, réessayez dans quelques secondes.", 5)
+            return
+        self._ctx.typed = True  # confirmations par boutons (pas par le micro)
+        try:
+            log.info("USER (écrit): %s", _privacy(text, self.cfg))
+            self.process(text, typed=True)
+        except Exception as e:
+            log.exception("commande écrite")
+            self.hud.set("idle")
+            self.hud.notify(f"Erreur : {str(e)[:80]}", 8)
+        finally:
+            self._ctx.typed = False
+
+    def _ask_yes_no(self, question) -> bool:
+        """Confirmation par boutons Oui / Non (commande écrite) : affichée par le fil de Tk, on attend la réponse."""
+        done, ans = threading.Event(), {"ok": False}
+
+        def ask():
+            try:
+                ans["ok"] = messagebox.askyesno("J.A.R.V.I.S.", question)
+            finally:
+                done.set()
+        self.root.after(0, ask)
+        done.wait()
+        return ans["ok"]
 
     # ----- déclenchement manuel -----
     def listen_now(self):
@@ -131,15 +206,26 @@ class Jarvis:
 
     # ----- parole/écoute -----
     def on_state(self, state, level=0.0):
+        if state == "idle" and self._busy:  # une phrase est en cours : le micro ne remet pas l'orbe en veille
+            return
         if self.cfg.get("show_hud", True):
             self.hud.set(state, level)
 
     def say(self, text):
         log.info("JARVIS: %s", _privacy(text, self.cfg))
         self.hud.set("speaking", 0, text)
+        if getattr(self, "voice", None) is None:  # sans micro ni voix : la réponse reste affichée dans la bulle
+            import time as _t
+            _t.sleep(min(12, 2 + len(text) / 18))
+            self.hud.set("idle")
+            return
         self.voice.speak(text)
 
     def confirm(self, question) -> bool:
+        if getattr(self._ctx, "typed", False) or getattr(self, "voice", None) is None:
+            ok = self._ask_yes_no(question)
+            log.info("CONFIRM (bouton): %s", "oui" if ok else "non")
+            return ok
         self.say(question)
         self.voice.beep()
         ans = self.voice.listen(owner_only=True).lower()
@@ -188,13 +274,17 @@ class Jarvis:
             self.voice = Voice(self.cfg, self.on_state)
         except Exception as e:
             log.exception("voice init")
-            self.hud.notify("Micro ou détecteur indisponible — voir le Journal", 30)
+            self.voice = None
             self.root.after(0, lambda: messagebox.showerror("J.A.R.V.I.S.", f"Micro ou détecteur indisponible :\n{e}"))
-            self.ready.set()
-            return
         self.brain = Brain(self.cfg, self.say, self.confirm)
         from . import router as _r
         _r.route.confirm = self.confirm  # « clique sur… » demande toujours confirmation
+        if self.voice is None:  # pas de micro : on peut quand même écrire à Jarvis
+            from . import assistant
+            assistant.start_scheduler(self.say, self.hud.notify)
+            self.ready.set()
+            self.hud.notify("Micro indisponible : clic droit sur l'orbe (ou menu près de l'horloge) pour écrire à Jarvis", 30)
+            return
         try:  # au démarrage : ne remplace le modèle que s'il n'existe plus
             model = self.brain.pick_model(keep=self.cfg.get("llm_model"))
             if model != self.cfg.get("llm_model"):
@@ -212,7 +302,7 @@ class Jarvis:
         threading.Thread(target=self.hotkey_thread, daemon=True).start()
         hk = self.cfg.get("hotkey", "ctrl+alt+j").upper()
         self.say(f"Systèmes en ligne. À votre service, {self.cfg['user_name']}.")
-        self.hud.notify(f"Dites « Hey Jarvis », appuyez sur {hk} ou cliquez sur l'orbe", 10)
+        self.hud.notify(f"Dites « Hey Jarvis », appuyez sur {hk} ou cliquez sur l'orbe. Cliquez sur cette bulle pour écrire.", 10)
         self._voice_tip()
         fails, announced, follow_up = 0, False, False
         self._maybe_briefing()
@@ -262,26 +352,7 @@ class Jarvis:
                     self.hud.set("idle")
                     self.hud.notify("Je n'ai rien entendu.", 3)
                     continue
-                self.hud.set("thinking", 0, text)
-                from . import feedback
-                feedback.check_complaint(self.cfg, text, *getattr(self, "_last_exchange", ("", "")))
-                from .router import route, voice_command
-                vc = voice_command(text)
-                if vc:
-                    reply = self.learn_voice() if vc == "learn" else self.forget_voice()
-                else:
-                    reply = route(text)  # commandes courantes : instantané, 0 token
-                if reply is None:
-                    reply = self.brain.ask(text)
-                    # une question ou une discussion appelle souvent une suite : on réécoute brièvement
-                    follow_up = self.cfg.get("conversation_mode", True) and (
-                        reply.rstrip().endswith("?") or not any(k in reply.lower() for k in (
-                            "lancé", "ouvert", "fermé", "réglé", "lecture", "pause", "minuteur")))
-                else:
-                    log.info("routeur local")
-                self.say(reply)
-                feedback.check_reply(self.cfg, text, reply)
-                self._last_exchange = (text, reply)
+                follow_up = self.process(text)
             except Exception as e:
                 import time as _t
                 log.exception("loop")
@@ -420,6 +491,7 @@ class Jarvis:
             pystray.MenuItem("Réindexer les applications", rescan),
             pystray.MenuItem("Rechercher une mise à jour",
                              lambda i, it: threading.Thread(target=self.check_update, args=(True,), daemon=True).start()),
+            pystray.MenuItem("Écrire à Jarvis…", lambda i, it: self.root.after(0, self.type_now)),
             pystray.MenuItem("Réglages…", settings),
             pystray.MenuItem("Revenir à la version précédente", lambda i, it: self.root.after(0, self._rollback)),
             pystray.MenuItem("Désinstaller Jarvis…", lambda i, it: self.root.after(0, self._uninstall)),
