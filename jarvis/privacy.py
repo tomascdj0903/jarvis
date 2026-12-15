@@ -23,6 +23,7 @@ _PATTERNS = [
     re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),                     # Slack
     re.compile(r"\b\d{8,10}:AA[A-Za-z0-9_-]{30,}"),                    # bot Telegram
     re.compile(r"\bsb_secret_[A-Za-z0-9_-]{16,}"),                     # Supabase (clé secrète)
+    re.compile(r"\b[MNO][A-Za-z\d_-]{23,27}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,40}\b"),  # bot Discord
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),  # JWT
     re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,3})?\b"),  # IBAN
 ]

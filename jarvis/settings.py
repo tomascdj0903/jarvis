@@ -298,6 +298,31 @@ class Wizard:
         self._btn(prow0, "Tester", self.test_planning).pack(side="left", padx=(6, 0))
         self.pstatus = status()
 
+        # ---- 6 bis. téléphone (Discord) ----
+        section("Téléphone (Discord)", "Commandez Jarvis depuis votre téléphone, de n'importe où, en message privé "
+                                        "à votre propre bot Discord (texte ou vocal).")
+        tk.Label(f, justify="left", wraplength=WRAP, fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", text=(
+            "1. « Créer mon bot » → New Application → onglet Bot → Reset Token → copiez la clé ici, puis « Tester ».\n"
+            "2. « Inviter le bot » sur un de vos serveurs (ou créez-en un : + dans Discord, « Créer le mien »).\n"
+            "3. « Relier mon téléphone » : dans Discord, cliquez sur le bot → Message → envoyez le code affiché.")
+        ).pack(fill="x", pady=(8, 0))
+        drow = tk.Frame(f, bg=C); drow.pack(fill="x", pady=(8, 0))
+        self.dtoken = field(drow, cfg.get("discord_token", ""), "•", 10)
+        self.dtoken.pack(side="left", fill="x", expand=True, ipady=4)
+        self._btn(drow, "Créer mon bot", lambda: webbrowser.open("https://discord.com/developers/applications"),
+                  GOLD).pack(side="left", padx=(6, 0))
+        self._btn(drow, "Tester", self.test_discord).pack(side="left", padx=(6, 0))
+        drow2 = tk.Frame(f, bg=C); drow2.pack(fill="x", pady=(6, 0))
+        self.dinvite = self._btn(drow2, "Inviter le bot", self.invite_discord)
+        self.dinvite.pack(side="left")
+        self._btn(drow2, "Relier mon téléphone", self.pair_discord).pack(side="left", padx=(6, 0))
+        self._btn(drow2, "Délier", self.unlink_discord, GREY).pack(side="left", padx=(6, 0))
+        self.dcode = tk.Label(f, text="", fg=GOLD, bg=C, font=("Segoe UI Black", 18), anchor="w")
+        self.dcode.pack(fill="x")
+        self.dstatus = status()
+        self._discord_app = None
+        self._discord_status()
+
         # ---- 7. options ----
         section("Options")
         self.autostart = tk.BooleanVar(value=cfg.get("_autostart", True))
@@ -484,6 +509,67 @@ class Wizard:
         self.vid_status.config(text="Voix oubliée : tout le monde peut de nouveau commander Jarvis." if had
                                else "Aucune voix n'était apprise.", fg=GREEN if had else GREY)
 
+    # ---- téléphone (Discord) ----
+    def _discord_status(self):
+        from . import discordbot
+        owner = self.cfg.get("discord_owner_name") or self.cfg.get("discord_owner_id")
+        if not (self.dtoken.get().strip() or self.cfg.get("discord_token")):
+            txt, col = "Pas encore configuré.", GREY
+        elif owner:
+            txt, col = f"✓ Relié au compte Discord « {owner} » · bot : {discordbot.status()}", GREEN
+        else:
+            txt, col = f"Bot : {discordbot.status()} · aucun téléphone relié.", GREY
+        self.dstatus.config(text=txt, fg=col)
+
+    def test_discord(self, then=None):
+        self.dstatus.config(text="Test en cours…", fg=GREY)
+        tok = self.dtoken.get().strip()
+
+        def run():
+            from . import discordbot
+            ok, msg, info = discordbot.check_token(tok)
+            self._discord_app = info["id"] if ok else None
+            self.w.after(0, lambda: (self.dstatus.config(text=msg + (" Étape suivante : « Inviter le bot »." if ok else ""),
+                                                         fg=GREEN if ok else RED), then and ok and then()))
+        threading.Thread(target=run, daemon=True).start()
+
+    def invite_discord(self):
+        from . import discordbot
+        if self._discord_app:
+            webbrowser.open(discordbot.invite_url(self._discord_app))
+        else:
+            self.test_discord(then=lambda: webbrowser.open(discordbot.invite_url(self._discord_app)))
+
+    def pair_discord(self):
+        from . import discordbot
+        tok = self.dtoken.get().strip()
+        if not tok:
+            self.dstatus.config(text="Collez d'abord la clé du bot, puis « Tester ».", fg=RED)
+            return
+        self.cfg.update(discord_token=tok, discord_owner_id="", discord_owner_name="")  # relier = remplacer l'ancien compte
+        discordbot.ensure(self.cfg, tok)  # le bot se connecte tout de suite pour recevoir le code
+        code = discordbot.new_code(self.cfg)
+        self.dcode.config(text=f"{code[:3]} {code[3:]}")
+        self.dstatus.config(text=f"Dans Discord : cliquez sur votre bot → Message → envoyez ce code "
+                                 f"(valable {discordbot.CODE_MINUTES} min).", fg=GOLD)
+        self._watch_pairing(code)
+
+    def _watch_pairing(self, code, n=0):
+        if not self.w.winfo_exists():
+            return
+        if self.cfg.get("discord_owner_id") and not self.cfg.get("_discord_code"):
+            self.dcode.config(text="")
+            self._discord_status()
+            return
+        if n < 600:
+            self.w.after(1000, lambda: self._watch_pairing(code, n + 1))
+
+    def unlink_discord(self):
+        from . import discordbot
+        discordbot.unlink(self.cfg)
+        self.dcode.config(text="")
+        self.dstatus.config(text="Téléphone délié : le bot n'obéit plus à personne.", fg=GREEN)
+
     def test_planning(self):
         self.pstatus.config(text="Test en cours…", fg=GREY)
 
@@ -581,7 +667,7 @@ class Wizard:
                         home_city=self.city.get().strip(),
                         log_utterances=self.logu.get(), pause_when_locked=self.lockp.get(),
                         conversation_mode=self.conv.get(), duck_music=self.duck.get(),
-                        morning_briefing=self.brief.get(), send_reports=self.reports.get(), planning_key=self.pkey.get().strip(),
+                        morning_briefing=self.brief.get(), send_reports=self.reports.get(), planning_key=self.pkey.get().strip(), discord_token=self.dtoken.get().strip(),
                         stt_engine=self.stts[max(0, self.stt.current())][0],
                         language=self.langs[max(0, self.lang.current())][0],
                         personality=self.persos[max(0, self.perso.current())][0],

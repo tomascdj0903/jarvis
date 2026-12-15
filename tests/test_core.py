@@ -952,8 +952,114 @@ def test_systeme_pure():
     assert f["clean_temp"](lambda q: True, roots=[root]).startswith("Rien à nettoyer")
 
 
+
+def test_discord():
+    """Bot Discord : liaison par code, inconnus ignorés, commande -> réponse, boutons Oui/Non, vocal, écran."""
+    import threading, time as _t
+    from jarvis import discordbot as D
+    from jarvis.privacy import redact
+    saved = []
+    D.config.save = lambda c: saved.append(dict(c))
+    sent, files, calls_api = [], [], []
+
+    class Resp:
+        def __init__(self, data=None, status=200): self._d, self.status_code, self.ok = data or {}, status, status < 400
+        def json(self): return self._d
+
+    def fake_api(self, method, path, **kw):
+        calls_api.append((method, path, kw.get("json")))
+        if method == "POST" and path.endswith("/messages"):
+            if "files" in kw:
+                files.append(kw); return Resp({"id": "f"})
+            sent.append(kw["json"]); return Resp({"id": f"m{len(sent)}"})
+        return Resp({})
+    D.Bot.api = fake_api
+    run_now = lambda b: setattr(b, "_bg", None)
+    cfg = dict(config.DEFAULTS); cfg["discord_token"] = "x"
+    got = []
+    b = D.Bot(cfg, "x", handler=lambda text, ask: got.append(text) or f"OK:{text}")
+    orig_thread, orig_get = threading.Thread, D.requests.get
+    class Sync:  # exécute les fils tout de suite (test déterministe)
+        def __init__(self, target=None, args=(), daemon=None, **k): self.t, self.a = target, args
+        def start(self): self.t(*self.a)
+    D.threading.Thread = Sync
+    try:
+        me = {"id": "111", "username": "tomas", "global_name": "Tomas"}
+        dm = lambda content, who=me, **k: dict({"author": who, "channel_id": "C", "content": content}, **k)
+        # pas de code : on explique comment relier, rien n'est exécuté
+        b.on_message(dm("éteins le PC"))
+        assert not got and "Relier mon" in sent[-1]["content"], sent
+        code = D.new_code(cfg)
+        assert len(code) == 6 and code.isdigit() and saved
+        # mauvais code, puis bon code (avec espaces) -> relié
+        b.on_message(dm("000000" if code != "000000" else "111111"))
+        assert cfg["discord_owner_id"] == "" and "6 chiffres" in sent[-1]["content"]
+        b.on_message(dm(f"{code[:3]} {code[3:]}"))
+        assert cfg["discord_owner_id"] == "111" and cfg["discord_owner_name"] == "Tomas" and "Relié" in sent[-1]["content"]
+        assert sent[-1]["allowed_mentions"] == {"parse": []}
+        # inconnu, salon de serveur, autre bot : ignorés
+        n = len(sent)
+        b.on_message(dm("éteins le PC", who={"id": "666", "username": "pirate"}))
+        b.on_message(dm("éteins le PC", guild_id="G"))
+        b.on_message(dm("éteins le PC", who={"id": "111", "bot": True}))
+        assert not got and len(sent) == n
+        # le propriétaire : commande -> handler -> réponse
+        b.on_message(dm("monte le son"))
+        assert got == ["monte le son"] and sent[-1]["content"] == "OK:monte le son"
+        b.on_message(dm("aide"))
+        assert sent[-1]["content"] == D.HELP and got == ["monte le son"]
+        # « écran » : capture envoyée en pièce jointe
+        D.screenshot_png = lambda: b"PNG"
+        b.on_message(dm("envoie moi l'écran"))
+        assert files and files[-1]["files"]["files[0]"][1] == b"PNG"
+        # message vocal : transcrit puis exécuté
+        D.requests.get = lambda url, timeout=0: type("R", (), {"content": b"OGG"})()
+        D.transcribe = lambda c, data, name, mime: "mets du Stromae" if data == b"OGG" else ""
+        b.on_message(dm("", attachments=[{"url": "u", "content_type": "audio/ogg", "filename": "voice-message.ogg"}]))
+        assert got[-1] == "mets du Stromae" and "🎙️" in sent[-2]["content"] and sent[-1]["content"] == "OK:mets du Stromae"
+        # le handler plante -> message d'excuse, pas de crash
+        b.handler = lambda t, a: 1 / 0
+        b.on_message(dm("plante"))
+        assert "problème" in sent[-1]["content"]
+        # 5 mauvais codes -> code annulé
+        D.unlink(cfg); D.new_code(cfg)
+        for _ in range(D.MAX_TRIES):
+            b.on_message(dm("123"))
+        assert cfg["_discord_code"] == "" and "Trop d'essais" in sent[-1]["content"]
+        # code expiré
+        code = D.new_code(cfg); cfg["_discord_code_until"] = _t.time() - 1
+        b.on_message(dm(code))
+        assert cfg["discord_owner_id"] == "" and "Relier mon" in sent[-1]["content"]
+    finally:
+        D.threading.Thread, D.requests.get = orig_thread, orig_get
+    # boutons Oui / Non (vrais fils : ask attend le clic)
+    cfg.update(discord_owner_id="111")
+    def click(who, choice, delay=0.05):
+        _t.sleep(delay)
+        nonce = [c for c in sent[-1]["components"][0]["components"]][0]["custom_id"].split(":")[1]
+        b.on_interaction({"type": 3, "id": "I", "token": "T", "user": {"id": who},
+                          "data": {"custom_id": f"{choice}:{nonce}"}, "message": {"content": "Éteindre ?"}})
+    for who, choice, want in (("111", "oui", True), ("111", "non", False)):
+        th = threading.Thread(target=click, args=(who, choice)); th.start()
+        assert b.ask("C", "Éteindre ?", timeout=3) is want
+        th.join()
+    assert calls_api[-1][2]["type"] == 7 and "Non" in calls_api[-1][2]["data"]["content"]
+    # un inconnu clique : refusé, et sans réponse ça s'annule tout seul
+    th = threading.Thread(target=click, args=("666", "oui")); th.start()
+    assert b.ask("C", "Éteindre ?", timeout=0.5) is False
+    th.join()
+    assert any(c[2] and c[2].get("data", {}).get("flags") == 64 for c in calls_api)
+    assert calls_api[-1][0] == "PATCH" and "Pas de réponse" in calls_api[-1][2]["content"]
+    assert not b.pending
+    # la clé du bot ne part jamais vers l'IA
+    tok = "MTA" + "x" * 23 + ".Gabcde." + "y" * 38
+    assert redact(f"ma clé {tok} ok") == "ma clé [masqué] ok"
+    assert D.invite_url("123").endswith("client_id=123&scope=bot&permissions=0")
+    assert D.check_token("   ")[0] is False
+    assert D.status() == "désactivé" and D.ensure(dict(config.DEFAULTS)) is None
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches()
+    test_design_assets(); test_taches(); test_discord()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

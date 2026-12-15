@@ -69,6 +69,12 @@ jobs:
         run: python tests/voiceid_check.py
         env:
           PYTHONIOENCODING: utf-8
+      - name: Test du téléphone (Discord : faux gateway + vrai Discord avec fausse clé)
+        run: |
+          pip install websockets
+          python tests/discord_check.py --real
+        env:
+          PYTHONIOENCODING: utf-8
       - name: Construire Jarvis.exe
         shell: pwsh
         run: |

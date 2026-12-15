@@ -152,6 +152,29 @@ class Jarvis:
         finally:
             self._ctx.typed = False
 
+    def remote_command(self, text, ask) -> str:
+        """Commande reçue du téléphone (Discord) : même traitement, réponse renvoyée au lieu d'être dite."""
+        if not getattr(self, "brain", None):
+            return "Jarvis démarre encore, réessayez dans quelques secondes."
+        ctx = self._ctx
+        ctx.typed, ctx.ask, ctx.quiet, ctx.said = True, ask, True, []
+        try:
+            log.info("USER (téléphone): %s", _privacy(text, self.cfg))
+            self.hud.notify(f"📱 Commande depuis le téléphone : {text[:70]}", 6)
+            self.process(text, typed=True)
+            return "\n".join(ctx.said) or "C'est fait."
+        finally:
+            ctx.typed, ctx.ask, ctx.quiet, ctx.said = False, None, False, []
+
+    def _start_remote(self):
+        """Bot Discord (contrôle depuis le téléphone), si une clé est réglée."""
+        try:
+            from . import discordbot
+            discordbot.HANDLER = self.remote_command
+            discordbot.ensure(self.cfg)
+        except Exception:
+            log.exception("Discord")
+
     def _ask_yes_no(self, question) -> bool:
         """Confirmation par boutons Oui / Non (commande écrite) : affichée par le fil de Tk, on attend la réponse."""
         done, ans = threading.Event(), {"ok": False}
@@ -200,6 +223,8 @@ class Jarvis:
             if saved:
                 set_autostart(self.cfg.get("_autostart", True))
                 self.hud.show_idle = self.cfg.get("show_idle_orb", True)
+                if getattr(self, "brain", None):
+                    self._start_remote()  # clé Discord ajoutée / changée
             if then:
                 then(saved)
         Wizard(self.root, self.cfg, first_run=first_run, on_done=done)
@@ -212,6 +237,10 @@ class Jarvis:
             self.hud.set(state, level)
 
     def say(self, text):
+        if getattr(self._ctx, "quiet", False):  # commande venue du téléphone : la réponse part dans Discord
+            log.info("JARVIS (téléphone): %s", _privacy(text, self.cfg))
+            self._ctx.said.append(text)
+            return
         log.info("JARVIS: %s", _privacy(text, self.cfg))
         self.hud.set("speaking", 0, text)
         if getattr(self, "voice", None) is None:  # sans micro ni voix : la réponse reste affichée dans la bulle
@@ -222,6 +251,11 @@ class Jarvis:
         self.voice.speak(text)
 
     def confirm(self, question) -> bool:
+        ask = getattr(self._ctx, "ask", None)
+        if ask:  # téléphone : boutons Oui / Non dans Discord
+            ok = ask(question)
+            log.info("CONFIRM (téléphone): %s", "oui" if ok else "non")
+            return ok
         if getattr(self._ctx, "typed", False) or getattr(self, "voice", None) is None:
             ok = self._ask_yes_no(question)
             log.info("CONFIRM (bouton): %s", "oui" if ok else "non")
@@ -279,6 +313,7 @@ class Jarvis:
         self.brain = Brain(self.cfg, self.say, self.confirm)
         from . import router as _r
         _r.route.confirm = self.confirm  # « clique sur… » demande toujours confirmation
+        self._start_remote()
         if self.voice is None:  # pas de micro : on peut quand même écrire à Jarvis
             from . import assistant
             assistant.start_scheduler(self.say, self.hud.notify)
@@ -615,11 +650,12 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot")] and "ok")
     step("masquage des secrets", lambda: __import__("jarvis.privacy", fromlist=["x"]).redact("code : 482913") == "code : [masqué]" or 1/0)
     step("état du PC", lambda: __import__("jarvis.systeme", fromlist=["x"]).status()[:90])
     step("tâches répétées", lambda: (lambda t: f"{t['time']} {t['action']}" if t and t.get("action") == "shutdown" else 1/0)(
         __import__("jarvis.taches", fromlist=["x"]).parse("tous les soirs à 22h éteins l'ordi")))
+    step("téléphone (Discord)", lambda: __import__("websocket") and __import__("jarvis.discordbot", fromlist=["x"]).invite_url("1")[:40])
     step("applis au démarrage", lambda: f"{len(__import__('jarvis.systeme', fromlist=['x']).startup_entries())} entrée(s)")
 
     def voice_id():

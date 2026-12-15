@@ -63,6 +63,9 @@ DEFAULTS = {
     "stt_engine": "auto",
     "planning_url": "https://planning-partage-xi.vercel.app",
     "planning_key": "",
+    "discord_token": "",        # bot Discord personnel (contrôle depuis le téléphone), chiffré comme les autres clés
+    "discord_owner_id": "",     # le seul compte Discord auquel Jarvis obéit (relié par un code)
+    "discord_owner_name": "",
     "show_hud": True,
     "log_utterances": False,
     "pause_when_locked": True,
@@ -88,7 +91,7 @@ def _dpapi(data: bytes, encrypt: bool) -> bytes:
     return res
 
 
-SECRETS = ("groq_api_key", "gemini_api_key", "openrouter_api_key", "planning_key")
+SECRETS = ("groq_api_key", "gemini_api_key", "openrouter_api_key", "planning_key", "discord_token")
 
 
 def _protect(v: str) -> str:

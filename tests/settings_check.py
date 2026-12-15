@@ -192,6 +192,22 @@ try:
     assert asked and asked[0].endswith("Je les supprime ?") and said[-1] == "Nettoyage annulé.", (asked, said)
     assert os.path.exists(old), "« Non » cliqué : rien ne doit être supprimé"
     os.remove(old)
+    # 5. commande venue du téléphone (Discord) : réponse renvoyée (pas dite), confirmation par le téléphone
+    J.say = A.Jarvis.say.__get__(J)
+    phone = []
+    rep = J.remote_command("quelle heure est-il", lambda q: phone.append(q) or True)
+    print("téléphone :", rep)
+    assert rep.startswith("Nous sommes ") and not phone, rep
+    open(old, "wb").write(b"x" * 1024 * 1024)
+    os.utime(old, (time.time() - 30 * 86400,) * 2)
+    n = len(asked)
+    rep = J.remote_command("nettoie les fichiers temporaires", lambda q: phone.append(q) or False)
+    print("téléphone, confirmation :", phone, "->", rep)
+    assert phone and phone[0].endswith("Je les supprime ?") and rep == "Nettoyage annulé.", (phone, rep)
+    assert len(asked) == n, "la question doit partir sur le téléphone, pas dans une fenêtre du PC"
+    assert os.path.exists(old)
+    os.remove(old)
+    assert not getattr(J._ctx, "quiet", False) and not getattr(J._ctx, "ask", None)
 finally:
     messagebox.askyesno = real_ask
     del R.route.confirm

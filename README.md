@@ -54,6 +54,19 @@ Jarvis doit être lancé (il démarre avec Windows). Une tâche manquée (PC ét
 jamais rattrapée : l'ordinateur ne s'éteint pas tout seul juste après l'allumage. Seules des actions sûres
 sont acceptées (rien qui supprime, clique ou tape à ta place).
 
+## Depuis ton téléphone (Discord)
+Écris (ou envoie un message vocal) à **ton propre bot Discord**, de n'importe où : Jarvis exécute sur le PC
+et te répond. « éteins le PC », « mets du Stromae », « état du PC », « écran » (capture du PC)…
+Les actions sensibles demandent une confirmation par boutons **Oui / Non** dans Discord.
+
+Réglages → carte « Téléphone (Discord) » :
+1. **Créer mon bot** → New Application → onglet Bot → Reset Token → colle la clé, puis **Tester**.
+2. **Inviter le bot** sur un de tes serveurs (Discord n'autorise les messages privés qu'entre membres d'un serveur).
+3. **Relier mon téléphone** : un code à 6 chiffres s'affiche ; envoie-le en message privé au bot.
+
+Le bot n'obéit qu'à ton compte (code valable 10 min, 5 essais). Les autres comptes et les salons de serveur
+sont ignorés. Chacun crée son propre bot ; la clé reste chiffrée sur le PC. Jarvis doit être allumé.
+
 ## Reconnaissance de ta voix
 Dis **« Hey Jarvis, apprends ma voix »** (ou Réglages → « Apprendre ma voix ») et répète les trois phrases :
 Jarvis n'obéira plus qu'à toi. La télé, une vidéo, un invité ou sa propre voix sont ignorés.
