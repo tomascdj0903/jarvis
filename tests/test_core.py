@@ -491,6 +491,27 @@ def test_speakable():
     assert sp("Il fait 13°C 🙂") == "Il fait 13 degrésC" or "degrés" in sp("Il fait 13°C")
 
 
+def test_design_assets():
+    """Logo régénéré : icône multi-tailles (barre des tâches nette), logo 512, icône de zone de notification."""
+    from PIL import Image
+    ico = Image.open("assets/jarvis.ico")
+    assert {(16, 16), (24, 24), (32, 32), (48, 48), (256, 256)} <= set(ico.info["sizes"]), ico.info["sizes"]
+    assert Image.open("assets/logo.png").size == (512, 512)
+    tray = Image.open("assets/tray.png")
+    assert tray.size == (64, 64) and tray.mode == "RGBA" and tray.getpixel((32, 32))[3] == 255
+    # le générateur est pur (sans réseau) et redonne bien une image carrée
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("make_icons", "assets/make_icons.py")
+    mk = importlib.util.module_from_spec(spec); spec.loader.exec_module(mk)
+    assert mk.render(32, simple=True).size == (32, 32)
+    # couleurs du HUD : mélange correct (sans tkinter : on lit la fonction dans le source)
+    src = open("jarvis/hud.py", encoding="utf-8").read()
+    ns = {}
+    exec(src[src.index("def mix"):src.index("def rounded")], ns)
+    assert ns["mix"]("#000000", "#ffffff", 0.5) == "#808080" and ns["mix"]("#29D8FF", "#000000", 0) == "#29d8ff"
+    assert ns["mix"]("#000000", "#ffffff", 2) == "#ffffff"
+
+
 if __name__ == "__main__":
     pass
 
@@ -791,4 +812,5 @@ def test_systeme_pure():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
+    test_design_assets()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

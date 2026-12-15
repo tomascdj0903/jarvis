@@ -12,6 +12,8 @@ from . import config
 
 BG, CARD, CYAN, GOLD, WHITE, GREY, RED, GREEN = (
     "#03060C", "#07101C", "#29D8FF", "#FFB547", "#E8FBFF", "#8FA8B8", "#FF6B6B", "#4ADE80")
+FIELD, LINE = "#0B1A2B", "#12324A"  # fond des champs, liserés
+WRAP = 470  # largeur des textes dans les cartes
 
 
 def list_mics():
@@ -81,148 +83,170 @@ class Wizard:
         w.attributes("-topmost", True)
         style = ttk.Style(w)
         style.theme_use("clam")
-        style.configure("J.TCombobox", fieldbackground=CARD, background=CARD, foreground=WHITE,
-                        arrowcolor=CYAN, bordercolor="#12324A")
+        style.configure("J.TCombobox", fieldbackground=FIELD, background=FIELD, foreground=WHITE,
+                        arrowcolor=CYAN, bordercolor=LINE, lightcolor=FIELD, darkcolor=FIELD, padding=4)
+        style.map("J.TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", WHITE)],
+                  selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", WHITE)],
+                  bordercolor=[("focus", CYAN)])
+        w.option_add("*TCombobox*Listbox.background", FIELD)
+        w.option_add("*TCombobox*Listbox.foreground", WHITE)
+        w.option_add("*TCombobox*Listbox.selectBackground", CYAN)
+        w.option_add("*TCombobox*Listbox.selectForeground", BG)
+        style.configure("J.Vertical.TScrollbar", background=LINE, troughcolor=BG, bordercolor=BG,
+                        arrowcolor=CYAN, lightcolor=LINE, darkcolor=LINE, gripcount=0)
+        style.map("J.Vertical.TScrollbar", background=[("active", CYAN)])
         self.level = 0.0
         self.stream = None
 
-        tk.Label(w, text="J.A.R.V.I.S.", fg=WHITE, bg=BG, font=("Segoe UI Black", 22)).pack(pady=(18, 0))
-        tk.Label(w, text="Configuration" if not first_run else "Configurons votre assistant — 1 minute",
-                 fg=CYAN, bg=BG, font=("Segoe UI", 10)).pack(pady=(0, 10))
+        # ---- en-tête : logo + titre + version ----
+        head = tk.Frame(w, bg=BG); head.pack(fill="x", padx=28, pady=(16, 10))
+        try:
+            self._logo = tk.PhotoImage(file=str(config.resource("assets/logo.png"))).subsample(8, 8)
+            tk.Label(head, image=self._logo, bg=BG).pack(side="left", padx=(0, 12))
+        except Exception:
+            pass
+        ttl = tk.Frame(head, bg=BG); ttl.pack(side="left", fill="x")
+        tk.Label(ttl, text="J.A.R.V.I.S.", fg=WHITE, bg=BG, font=("Segoe UI Black", 20), anchor="w").pack(fill="x")
+        from . import __version__
+        tk.Label(ttl, text=("Configurons votre assistant — 1 minute" if first_run else "Réglages")
+                 + f"  ·  v{__version__}", fg=CYAN, bg=BG, font=("Segoe UI", 10), anchor="w").pack(fill="x")
+        tk.Frame(w, bg=LINE, height=1).pack(fill="x")
 
         # barre du bas fixe : le bouton reste toujours visible
-        bar = tk.Frame(w, bg=CARD, highlightthickness=1, highlightbackground="#12324A")
+        bar = tk.Frame(w, bg=CARD, highlightthickness=1, highlightbackground=LINE)
         bar.pack(side="bottom", fill="x")
         self._btn(bar, "Terminer" if first_run else "Enregistrer", self.save, CYAN, big=True).pack(side="right", padx=16, pady=10)
         self._btn(bar, "Annuler", self.close, GREY).pack(side="right", pady=10)
-        tk.Label(bar, text="Faites défiler pour tout voir · fenêtre agrandissable", fg=GREY, bg=CARD,
+        tk.Label(bar, text="Faites défiler pour tout voir", fg=GREY, bg=CARD,
                  font=("Segoe UI", 9)).pack(side="left", padx=16)
         # zone de réglages défilante
         holder = tk.Frame(w, bg=BG); holder.pack(fill="both", expand=True)
         cv = tk.Canvas(holder, bg=BG, highlightthickness=0)
-        sb = tk.Scrollbar(holder, orient="vertical", command=cv.yview)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=cv.yview, style="J.Vertical.TScrollbar")
         cv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y"); cv.pack(side="left", fill="both", expand=True)
-        f = tk.Frame(cv, bg=BG)
-        win = cv.create_window((28, 0), window=f, anchor="nw")
-        f.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
-        cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width - 56))
-        self._cv = cv
+        page = tk.Frame(cv, bg=BG)
+        win = cv.create_window((20, 0), window=page, anchor="nw")
+        page.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width - 40))
+        self._cv, self._page = cv, page
         w.bind_all("<MouseWheel>", lambda e: cv.yview_scroll(int(-e.delta / 120), "units") if self.w.winfo_exists() else None)
         # une liste déroulante survolée ne doit JAMAIS changer de valeur à la molette (bug du réglage musique)
         w.bind_class("TCombobox", "<MouseWheel>", lambda e: (cv.yview_scroll(int(-e.delta / 120), "units"), "break")[1])
 
-        def label(t):
-            tk.Label(f, text=t, fg=GREY, bg=BG, font=("Segoe UI Semibold", 9), anchor="w").pack(fill="x", pady=(10, 2))
+        C = CARD  # fond des cartes
+        f = page
 
-        def entry(val, show=None):
-            e = tk.Entry(f, bg=CARD, fg=WHITE, insertbackground=CYAN, relief="flat", font=("Segoe UI", 11),
-                         highlightthickness=1, highlightbackground="#12324A", highlightcolor=CYAN, show=show)
-            e.insert(0, val); e.pack(fill="x", ipady=6)
+        def section(title, sub=None):
+            """Carte d'un thème : liseré cyan, titre, sous-titre ; renvoie le cadre où placer les réglages."""
+            nonlocal f
+            card = tk.Frame(page, bg=C, highlightthickness=1, highlightbackground=LINE)
+            card.pack(fill="x", pady=(12, 0))
+            tk.Frame(card, bg=CYAN, width=3).pack(side="left", fill="y")
+            body = tk.Frame(card, bg=C); body.pack(side="left", fill="both", expand=True, padx=16, pady=(12, 14))
+            tk.Label(body, text=title, fg=WHITE, bg=C, font=("Segoe UI Semibold", 12), anchor="w").pack(fill="x")
+            if sub:
+                tk.Label(body, text=sub, fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", justify="left",
+                         wraplength=WRAP).pack(fill="x")
+            f = body
+            return body
+
+        def label(t):
+            tk.Label(f, text=t, fg=CYAN, bg=C, font=("Segoe UI Semibold", 8), anchor="w").pack(fill="x", pady=(10, 3))
+
+        def field(parent, val="", show=None, size=11):
+            e = tk.Entry(parent, bg=FIELD, fg=WHITE, insertbackground=CYAN, relief="flat", font=("Segoe UI", size),
+                         highlightthickness=1, highlightbackground=LINE, highlightcolor=CYAN, show=show)
+            e.insert(0, val)
             return e
 
-        label("1 · CLÉ API GROQ (gratuite)")
-        row = tk.Frame(f, bg=BG); row.pack(fill="x")
-        self.key = tk.Entry(row, bg=CARD, fg=WHITE, insertbackground=CYAN, relief="flat", font=("Segoe UI", 11),
-                            highlightthickness=1, highlightbackground="#12324A", highlightcolor=CYAN, show="•")
-        self.key.insert(0, cfg.get("groq_api_key", "")); self.key.pack(side="left", fill="x", expand=True, ipady=6)
+        def entry(val, show=None):
+            e = field(f, val, show); e.pack(fill="x", ipady=6)
+            return e
+
+        def combo(values, parent=None):
+            return ttk.Combobox(parent or f, values=values, state="readonly", style="J.TCombobox", font=("Segoe UI", 10))
+
+        def status(**kw):
+            lb = tk.Label(f, text="", fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=WRAP, **kw)
+            lb.pack(fill="x", pady=(3, 0))
+            return lb
+
+        def checks_(items):
+            for var, txt in items:
+                tk.Checkbutton(f, text=txt, variable=var, bg=C, fg=WHITE, selectcolor=FIELD, activebackground=C,
+                               activeforeground=WHITE, font=("Segoe UI", 10), anchor="w", justify="left",
+                               wraplength=WRAP, cursor="hand2", highlightthickness=0, bd=0).pack(fill="x", pady=1)
+
+        # ---- 1. intelligence artificielle ----
+        section("Intelligence artificielle", "Les clés restent chiffrées sur ce PC.")
+        label("CLÉ GROQ (GRATUITE, OBLIGATOIRE)")
+        row = tk.Frame(f, bg=C); row.pack(fill="x")
+        self.key = field(row, cfg.get("groq_api_key", ""), "•")
+        self.key.pack(side="left", fill="x", expand=True, ipady=6)
         self._btn(row, "Obtenir", lambda: webbrowser.open("https://console.groq.com/keys"), GOLD).pack(side="left", padx=(6, 0))
         self._btn(row, "Tester", self.test_key).pack(side="left", padx=(6, 0))
-        self.key_status = tk.Label(f, text="", fg=GREY, bg=BG, font=("Segoe UI", 9), anchor="w")
-        self.key_status.pack(fill="x")
+        self.key_status = status()
 
-        label("1 bis · CLÉS DE SECOURS (facultatif) — si Groq est saturé, Jarvis passe sur celles-ci")
+        label("CLÉS DE SECOURS (FACULTATIF) — SI GROQ EST SATURÉ")
         self.extra = {}
         for k, nm, link in (("gemini_api_key", "Gemini", "https://aistudio.google.com/apikey"),
                             ("openrouter_api_key", "OpenRouter", "https://openrouter.ai/settings/keys")):
-            r = tk.Frame(f, bg=BG); r.pack(fill="x", pady=(2, 0))
-            tk.Label(r, text=nm, width=11, anchor="w", fg=WHITE, bg=BG, font=("Segoe UI", 10)).pack(side="left")
-            e = tk.Entry(r, bg=CARD, fg=WHITE, insertbackground=CYAN, relief="flat", font=("Segoe UI", 10),
-                         highlightthickness=1, highlightbackground="#12324A", highlightcolor=CYAN, show="•")
-            e.insert(0, cfg.get(k, "")); e.pack(side="left", fill="x", expand=True, ipady=4)
+            r = tk.Frame(f, bg=C); r.pack(fill="x", pady=(2, 2))
+            tk.Label(r, text=nm, width=11, anchor="w", fg=WHITE, bg=C, font=("Segoe UI", 10)).pack(side="left")
+            e = field(r, cfg.get(k, ""), "•", 10)
+            e.pack(side="left", fill="x", expand=True, ipady=4)
             self._btn(r, "Obtenir", (lambda u=link: webbrowser.open(u)), GOLD).pack(side="left", padx=(6, 0))
             if k == "gemini_api_key":
                 self._btn(r, "Tester", self.test_gemini).pack(side="left", padx=(6, 0))
             self.extra[k] = e
-        tk.Label(f, text="Gemini : clé « AIza… » ou nouvelle clé « AQ.… » ; plusieurs clés possibles, séparées par une virgule",
-                 fg=GREY, bg=BG, font=("Segoe UI", 8), anchor="w").pack(fill="x")
-        self.gem_status = tk.Label(f, text="", fg=GREY, bg=BG, font=("Segoe UI", 9), anchor="w", justify="left",
-                                   wraplength=520)
-        self.gem_status.pack(fill="x")
+        tk.Label(f, text="Gemini : clé « AIza… » ou « AQ.… » ; plusieurs clés possibles, séparées par une virgule",
+                 fg=GREY, bg=C, font=("Segoe UI", 8), anchor="w").pack(fill="x")
+        self.gem_status = status()
 
-        label("1 quater · PLANNING PARTAGÉ — clé du raccourci iPhone (RAPPELS_SECRET)")
-        prow0 = tk.Frame(f, bg=BG); prow0.pack(fill="x")
-        self.pkey = tk.Entry(prow0, bg=CARD, fg=WHITE, insertbackground=CYAN, relief="flat", font=("Segoe UI", 10),
-                             highlightthickness=1, highlightbackground="#12324A", highlightcolor=CYAN, show="•")
-        self.pkey.insert(0, cfg.get("planning_key", "")); self.pkey.pack(side="left", fill="x", expand=True, ipady=4)
-        self._btn(prow0, "Tester", self.test_planning).pack(side="left", padx=(6, 0))
-        self.pstatus = tk.Label(f, text="", fg=GREY, bg=BG, font=("Segoe UI", 9), anchor="w"); self.pstatus.pack(fill="x")
-
-        label("1 ter · LANGUE")
+        # ---- 2. vous ----
+        section("Vous", "Comment Jarvis vous parle.")
+        label("COMMENT DOIS-JE VOUS APPELER ?")
+        self.name = entry(cfg.get("user_name", "Monsieur"))
+        label("VOTRE VILLE (MÉTÉO) — VIDE = POSITION AUTOMATIQUE")
+        self.city = entry(cfg.get("home_city", ""))
+        label("LANGUE")
         self.langs = [("fr", "Français"), ("pt", "Português"), ("en", "English")]
-        self.lang = ttk.Combobox(f, values=[n for _, n in self.langs], state="readonly", style="J.TCombobox",
-                                 font=("Segoe UI", 10))
+        self.lang = combo([n for _, n in self.langs])
         self.lang.current(next((i for i, (c, _) in enumerate(self.langs) if c == cfg.get("language", "fr")), 0))
         self.lang.pack(fill="x", ipady=4)
-
-        label("1 quinquies · CARACTÈRE DE JARVIS")
+        label("CARACTÈRE DE JARVIS")
         self.persos = [("poli", "Poli — majordome classique, vouvoiement"),
                        ("complice", "Complice — humour, taquin, tutoie si vous tutoyez"),
                        ("cash", "Cash — du répondant, parle cru, vannes et gros mots s'il le faut")]
-        self.perso = ttk.Combobox(f, values=[n for _, n in self.persos], state="readonly", style="J.TCombobox",
-                                  font=("Segoe UI", 10))
+        self.perso = combo([n for _, n in self.persos])
         self.perso.current(next((i for i, (c, _) in enumerate(self.persos) if c == cfg.get("personality", "cash")), 2))
         self.perso.pack(fill="x", ipady=4)
 
-        label("2 · COMMENT DOIS-JE VOUS APPELER ?")
-        self.name = entry(cfg.get("user_name", "Monsieur"))
-
-        label("2 bis · VOTRE VILLE (météo) — vide = position automatique de l'ordinateur")
-        self.city = entry(cfg.get("home_city", ""))
-
-        label("3 · MICRO — parlez : la barre doit bouger")
+        # ---- 3. micro ----
+        section("Micro", "Parlez : la barre doit bouger.")
         self.mics = list_mics()
         names = ["Micro par défaut de Windows"] + [n for _, n in self.mics]
-        self.mic = ttk.Combobox(f, values=names, state="readonly", style="J.TCombobox", font=("Segoe UI", 10))
+        self.mic = combo(names)
         cur = cfg.get("input_device")
         idx = next((k + 1 for k, (i, _) in enumerate(self.mics) if i == cur), 0)
         self.mic.current(idx)
-        self.mic.pack(fill="x", ipady=4)
+        self.mic.pack(fill="x", ipady=4, pady=(8, 0))
         self.mic.bind("<<ComboboxSelected>>", lambda e: self.start_meter())
-        self.meter = tk.Canvas(f, height=10, bg="#12324A", highlightthickness=0); self.meter.pack(fill="x", pady=(6, 0))
-        trow = tk.Frame(f, bg=BG); trow.pack(fill="x", pady=(6, 0))
+        self.meter = tk.Canvas(f, height=8, bg=FIELD, highlightthickness=0); self.meter.pack(fill="x", pady=(8, 0))
+        trow = tk.Frame(f, bg=C); trow.pack(fill="x", pady=(8, 0))
         self._btn(trow, "Tester ce micro", self.test_mic).pack(side="left")
         self.mic_status = tk.Label(trow, text="Enregistre 3 s puis te fait réécouter ta voix",
-                                   fg=GREY, bg=BG, font=("Segoe UI", 9))
+                                   fg=GREY, bg=C, font=("Segoe UI", 9))
         self.mic_status.pack(side="left", padx=8)
 
-        label("3 bis · TRANSCRIPTION DE LA VOIX")
-        self.stts = [("auto", "Auto : Groq, et locale si pas d'internet ou quota épuisé"),
-                     ("local", "Locale uniquement (rien n'est envoyé, puce IA ou processeur)"),
-                     ("groq", "Groq uniquement (en ligne)")]
-        self.stt = ttk.Combobox(f, values=[n for _, n in self.stts], state="readonly", style="J.TCombobox",
-                                font=("Segoe UI", 10))
-        self.stt.current(next((i for i, (c, _) in enumerate(self.stts) if c == cfg.get("stt_engine", "auto")), 0))
-        self.stt.pack(fill="x", ipady=4)
-        srow2 = tk.Frame(f, bg=BG); srow2.pack(fill="x", pady=(4, 0))
-        self._btn(srow2, "Installer / tester la transcription locale", self.setup_local_stt).pack(side="left")
-        self.stt_status = tk.Label(f, text="", fg=GREY, bg=BG, font=("Segoe UI", 9), anchor="w", wraplength=520,
-                                   justify="left")
-        self.stt_status.pack(fill="x")
-        try:
-            from . import stt_local
-            if stt_local.ready():
-                self.stt_status.config(text="Modèle local installé.", fg=GREEN)
-        except Exception:
-            pass
-
-        label("3 ter · RECONNAÎTRE MA VOIX — Jarvis n'obéit qu'à vous (télé, vidéos, invités ignorés)")
-        vrow0 = tk.Frame(f, bg=BG); vrow0.pack(fill="x")
+        # ---- 4. votre voix ----
+        section("Votre voix", "Jarvis peut n'obéir qu'à vous, et comprendre sans internet.")
+        label("RECONNAÎTRE MA VOIX — TÉLÉ, VIDÉOS ET INVITÉS IGNORÉS")
+        vrow0 = tk.Frame(f, bg=C); vrow0.pack(fill="x")
         self._btn(vrow0, "Apprendre ma voix", self.learn_voice).pack(side="left")
         self._btn(vrow0, "Oublier ma voix", self.forget_voice, GREY).pack(side="left", padx=(6, 0))
-        self.vid_status = tk.Label(f, text="", fg=GREY, bg=BG, font=("Segoe UI", 9), anchor="w", wraplength=520,
-                                   justify="left")
-        self.vid_status.pack(fill="x")
+        self.vid_status = status()
         try:
             from . import voiceid
             self.vid_status.config(**({"text": "✓ Voix apprise : Jarvis n'obéit qu'à vous.", "fg": GREEN} if voiceid.active()
@@ -230,57 +254,83 @@ class Wizard:
                                                     "Ou dites « Hey Jarvis, apprends ma voix ».", "fg": GREY}))
         except Exception:
             pass
+        label("TRANSCRIPTION DE LA VOIX")
+        self.stts = [("auto", "Auto : Groq, et locale si pas d'internet ou quota épuisé"),
+                     ("local", "Locale uniquement (rien n'est envoyé, puce IA ou processeur)"),
+                     ("groq", "Groq uniquement (en ligne)")]
+        self.stt = combo([n for _, n in self.stts])
+        self.stt.current(next((i for i, (c, _) in enumerate(self.stts) if c == cfg.get("stt_engine", "auto")), 0))
+        self.stt.pack(fill="x", ipady=4)
+        srow2 = tk.Frame(f, bg=C); srow2.pack(fill="x", pady=(6, 0))
+        self._btn(srow2, "Installer / tester la transcription locale", self.setup_local_stt).pack(side="left")
+        self.stt_status = status()
+        try:
+            from . import stt_local
+            if stt_local.ready():
+                self.stt_status.config(text="Modèle local installé.", fg=GREEN)
+        except Exception:
+            pass
 
-        label("4 · MUSIQUE — où lancer « mets du Dua Lipa »")
+        # ---- 5. voix de jarvis et musique ----
+        section("Voix de Jarvis et musique")
+        label("VOIX DE JARVIS")
+        self.voices = [("fr-FR-HenriNeural", "Henri (homme, défaut)"), ("fr-FR-RemyMultilingualNeural", "Rémy (homme)"),
+                       ("fr-FR-DeniseNeural", "Denise (femme)"), ("fr-FR-VivienneMultilingualNeural", "Vivienne (femme)"),
+                       ("en-GB-RyanNeural", "Ryan (anglais britannique, façon film)")]
+        vrow = tk.Frame(f, bg=C); vrow.pack(fill="x")
+        self.voice = combo([n for _, n in self.voices], vrow)
+        self.voice.current(next((k for k, (v, _) in enumerate(self.voices) if v == cfg.get("voice")), 0))
+        self.voice.pack(side="left", fill="x", expand=True, ipady=4)
+        self._btn(vrow, "Écouter", self.test_voice).pack(side="left", padx=(6, 0))
+        label("OÙ LANCER « METS DU DUA LIPA »")
         self.services = [("youtube", "YouTube"), ("youtube_music", "YouTube Music"),
                          ("spotify", "Spotify (appli)"), ("deezer", "Deezer")]
-        self.music = ttk.Combobox(f, values=[n for _, n in self.services], state="readonly",
-                                  style="J.TCombobox", font=("Segoe UI", 10))
+        self.music = combo([n for _, n in self.services])
         self.music.current(next((k for k, (v, _) in enumerate(self.services)
                                  if v == cfg.get("music_service", "youtube")), 0))
         self.music.pack(fill="x", ipady=4)
 
-        label("5 · VOIX DE JARVIS")
-        self.voices = [("fr-FR-HenriNeural", "Henri (homme, défaut)"), ("fr-FR-RemyMultilingualNeural", "Rémy (homme)"),
-                       ("fr-FR-DeniseNeural", "Denise (femme)"), ("fr-FR-VivienneMultilingualNeural", "Vivienne (femme)"),
-                       ("en-GB-RyanNeural", "Ryan (anglais britannique, façon film)")]
-        vrow = tk.Frame(f, bg=BG); vrow.pack(fill="x")
-        self.voice = ttk.Combobox(vrow, values=[n for _, n in self.voices], state="readonly",
-                                  style="J.TCombobox", font=("Segoe UI", 10))
-        self.voice.current(next((k for k, (v, _) in enumerate(self.voices) if v == cfg.get("voice")), 0))
-        self.voice.pack(side="left", fill="x", expand=True, ipady=4)
-        self._btn(vrow, "Écouter", self.test_voice).pack(side="left", padx=(6, 0))
+        # ---- 6. planning partagé ----
+        section("Planning partagé", "Clé du raccourci iPhone (RAPPELS_SECRET), facultative.")
+        prow0 = tk.Frame(f, bg=C); prow0.pack(fill="x", pady=(8, 0))
+        self.pkey = field(prow0, cfg.get("planning_key", ""), "•", 10)
+        self.pkey.pack(side="left", fill="x", expand=True, ipady=4)
+        self._btn(prow0, "Tester", self.test_planning).pack(side="left", padx=(6, 0))
+        self.pstatus = status()
 
-        label("6 · OPTIONS")
+        # ---- 7. options ----
+        section("Options")
         self.autostart = tk.BooleanVar(value=cfg.get("_autostart", True))
         self.orb = tk.BooleanVar(value=cfg.get("show_idle_orb", True))
         self.conv = tk.BooleanVar(value=cfg.get("conversation_mode", True))
         self.duck = tk.BooleanVar(value=cfg.get("duck_music", True))
         self.brief = tk.BooleanVar(value=cfg.get("morning_briefing", True))
-        for var, txt in ((self.autostart, "Lancer Jarvis au démarrage de Windows (en arrière-plan)"),
-                         (self.orb, "Afficher l'orbe de veille en bas à droite"),
-                         (self.conv, "Mode conversation : après une réponse, écouter la suite sans « Hey Jarvis »"),
-                         (self.duck, "Mettre la musique en pause pendant que Jarvis m'écoute"),
-                         (self.brief, "Briefing du matin (météo, rappels) au premier allumage entre 6 h et 11 h")):
-            tk.Checkbutton(f, text=txt, variable=var, bg=BG, fg=WHITE, selectcolor=CARD, activebackground=BG,
-                           activeforeground=WHITE, font=("Segoe UI", 10), anchor="w").pack(fill="x")
-        srow = tk.Frame(f, bg=BG); srow.pack(fill="x", pady=(4, 0))
-        tk.Label(srow, text="Sensibilité de « Hey Jarvis »", fg=WHITE, bg=BG, font=("Segoe UI", 10)).pack(side="left")
-        self.sens = tk.Scale(srow, from_=1, to=10, orient="horizontal", bg=BG, fg=WHITE, troughcolor=CARD,
-                             highlightthickness=0, length=200, showvalue=False)
+        tk.Frame(f, bg=C, height=6).pack()
+        checks_(((self.autostart, "Lancer Jarvis au démarrage de Windows (en arrière-plan)"),
+                 (self.orb, "Afficher l'orbe de veille en bas à droite"),
+                 (self.conv, "Mode conversation : après une réponse, écouter la suite sans « Hey Jarvis »"),
+                 (self.duck, "Mettre la musique en pause pendant que Jarvis m'écoute"),
+                 (self.brief, "Briefing du matin (météo, rappels) au premier allumage entre 6 h et 11 h")))
+        srow = tk.Frame(f, bg=C); srow.pack(fill="x", pady=(8, 0))
+        tk.Label(srow, text="Sensibilité de « Hey Jarvis »", fg=WHITE, bg=C, font=("Segoe UI", 10)).pack(side="left")
+        tk.Label(srow, text="plus", fg=GREY, bg=C, font=("Segoe UI", 8)).pack(side="right")
+        self.sens = tk.Scale(srow, from_=1, to=10, orient="horizontal", bg=CYAN, fg=WHITE, troughcolor=FIELD,
+                             activebackground=WHITE, highlightthickness=0, length=180, showvalue=False,
+                             sliderrelief="flat", bd=0, width=10, sliderlength=22, cursor="hand2")
         self.sens.set(round((0.75 - cfg.get("wake_threshold", 0.35)) / 0.06))
-        self.sens.pack(side="right")
+        self.sens.pack(side="right", padx=4)
+        tk.Label(srow, text="moins", fg=GREY, bg=C, font=("Segoe UI", 8)).pack(side="right")
 
-        label("7 · VIE PRIVÉE")
+        # ---- 8. vie privée ----
+        section("Vie privée")
         self.logu = tk.BooleanVar(value=cfg.get("log_utterances", False))
         self.lockp = tk.BooleanVar(value=cfg.get("pause_when_locked", True))
         self.reports = tk.BooleanVar(value=cfg.get("send_reports", True))
-        for var, txt in ((self.lockp, "Ne pas écouter quand la session Windows est verrouillée"),
-                         (self.reports, "Envoyer les erreurs qui reviennent (anonymes) pour que Jarvis se corrige tout seul"),
-                         (self.logu, "Journal détaillé : enregistrer mes phrases (pour le débogage)")):
-            tk.Checkbutton(f, text=txt, variable=var, bg=BG, fg=WHITE, selectcolor=CARD, activebackground=BG,
-                           activeforeground=WHITE, font=("Segoe UI", 10), anchor="w").pack(fill="x")
-        tk.Label(f, justify="left", wraplength=500, fg=GREY, bg=BG, font=("Segoe UI", 9), anchor="w", text=(
+        tk.Frame(f, bg=C, height=6).pack()
+        checks_(((self.lockp, "Ne pas écouter quand la session Windows est verrouillée"),
+                 (self.reports, "Envoyer les erreurs qui reviennent (anonymes) pour que Jarvis se corrige tout seul"),
+                 (self.logu, "Journal détaillé : enregistrer mes phrases (pour le débogage)")))
+        tk.Label(f, justify="left", wraplength=WRAP, fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", text=(
             "• « Hey Jarvis » est détecté sur ce PC : rien n'est envoyé tant que Jarvis ne s'est pas réveillé.\n"
             "• Après le réveil, la phrase (audio) est envoyée à Groq pour être transcrite et comprise.\n"
             "• « Regarde mon écran » envoie une capture à Groq, seulement quand vous le demandez.\n"
@@ -288,25 +338,30 @@ class Wizard:
             "• Votre empreinte vocale (si vous l'apprenez) reste sur ce PC, elle n'est jamais envoyée.\n"
             "• Clés, mots de passe, codes SMS et numéros de carte sont masqués avant d'aller à l'IA.\n"
             "• Le journal est limité à 3 Mo et ne contient pas vos phrases, sauf si vous cochez la case.")
-        ).pack(fill="x", pady=(4, 0))
-        prow = tk.Frame(f, bg=BG); prow.pack(fill="x", pady=(6, 0))
+        ).pack(fill="x", pady=(8, 0))
+        prow = tk.Frame(f, bg=C); prow.pack(fill="x", pady=(10, 0))
         self._btn(prow, "Effacer le journal", self.clear_log, GREY).pack(side="left")
         self._btn(prow, "Ouvrir le dossier Jarvis", lambda: __import__("os").startfile(str(config.APP_DIR)), GREY
                   ).pack(side="left", padx=6)
 
-        label("8 · VÉRIFICATION DU PC")
-        self.diag = tk.Frame(f, bg=CARD); self.diag.pack(fill="x")
+        # ---- 9. vérification ----
+        section("Vérification du PC", "Ce qui manque est signalé en or, avec un bouton pour le régler.")
+        self.diag = tk.Frame(f, bg=C); self.diag.pack(fill="x", pady=(6, 0))
+        tk.Label(self.diag, text="Vérification en cours…", fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w").pack(fill="x")
         threading.Thread(target=self.run_checks, daemon=True).start()
 
-        tk.Frame(f, bg=BG, height=20).pack()
+        tk.Frame(page, bg=BG, height=20).pack()
         w.protocol("WM_DELETE_WINDOW", self.close)
         self.start_meter()
         self.draw_meter()
 
     def _btn(self, parent, text, cmd, color=CYAN, big=False):
-        return tk.Button(parent, text=text, command=cmd, bg=color, fg=BG, activebackground=WHITE, relief="flat",
-                         font=("Segoe UI Black" if big else "Segoe UI Semibold", 11 if big else 9),
-                         padx=26 if big else 10, pady=8 if big else 4, cursor="hand2")
+        b = tk.Button(parent, text=text, command=cmd, bg=color, fg=BG, activebackground=WHITE, activeforeground=BG,
+                      relief="flat", bd=0, highlightthickness=0, font=("Segoe UI Black" if big else "Segoe UI Semibold", 11 if big else 9),
+                      padx=26 if big else 12, pady=8 if big else 4, cursor="hand2")
+        b.bind("<Enter>", lambda e: b.config(bg=WHITE))  # survol : le bouton s'éclaire
+        b.bind("<Leave>", lambda e: b.config(bg=color))
+        return b
 
     # ---- micro ----
     def device(self):
@@ -493,13 +548,16 @@ class Wizard:
     def run_checks(self):
         res = checks(self.cfg)
         def show():
+            for old in self.diag.winfo_children():  # retire « Vérification en cours… »
+                old.destroy()
             for ok, txt, act, fn in res:
-                r = tk.Frame(self.diag, bg=CARD); r.pack(fill="x", padx=10, pady=3)
+                r = tk.Frame(self.diag, bg=CARD); r.pack(fill="x", pady=2)
                 tk.Label(r, text="✓" if ok else "!", fg=GREEN if ok else GOLD, bg=CARD,
                          font=("Segoe UI Black", 10), width=2).pack(side="left")
                 tk.Label(r, text=txt, fg=WHITE, bg=CARD, font=("Segoe UI", 9), anchor="w").pack(side="left")
                 if act and fn:
-                    tk.Button(r, text=act, command=fn, bg=CARD, fg=CYAN, relief="flat", cursor="hand2",
+                    tk.Button(r, text=act, command=fn, bg=CARD, fg=CYAN, activebackground=CARD, activeforeground=WHITE,
+                              relief="flat", bd=0, highlightthickness=0, cursor="hand2",
                               font=("Segoe UI Semibold", 8)).pack(side="right")
         if self.w.winfo_exists():
             self.w.after(0, show)

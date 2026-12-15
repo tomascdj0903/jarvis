@@ -25,27 +25,36 @@ from .util import is_yes, has_wake_word, strip_wake_word, _privacy, session_lock
 
 # ---------- Écran de démarrage ----------
 def splash(root, done):
+    from . import __version__
     s = tk.Toplevel(root)
     s.overrideredirect(True)
-    s.configure(bg="#03060C")
-    W, H = 460, 340
+    s.configure(bg="#03060C", highlightthickness=1, highlightbackground="#12324A")
+    W, H = 460, 360
     s.geometry(f"{W}x{H}+{(s.winfo_screenwidth()-W)//2}+{(s.winfo_screenheight()-H)//2}")
     s.attributes("-topmost", True)
     try:
         img = tk.PhotoImage(file=str(config.resource("assets/logo.png"))).subsample(3, 3)
-        lbl = tk.Label(s, image=img, bg="#03060C"); lbl.image = img; lbl.pack(pady=(30, 10))
+        lbl = tk.Label(s, image=img, bg="#03060C"); lbl.image = img; lbl.pack(pady=(28, 8))
     except Exception:
         pass
     tk.Label(s, text="J.A.R.V.I.S.", fg="#E8FBFF", bg="#03060C", font=("Segoe UI Black", 22)).pack()
-    bar = tk.Canvas(s, width=280, height=4, bg="#12324A", highlightthickness=0); bar.pack(pady=14)
+    tk.Label(s, text=f"ASSISTANT VOCAL  ·  v{__version__}", fg="#29D8FF", bg="#03060C",
+             font=("Segoe UI", 8)).pack()
+    BW = 300
+    bar = tk.Canvas(s, width=BW, height=6, bg="#03060C", highlightthickness=0); bar.pack(pady=(16, 10))
     msg = tk.Label(s, text="INITIALISATION DES SYSTÈMES…", fg="#8FA8B8", bg="#03060C", font=("Segoe UI", 9))
     msg.pack()
     state = {"p": 0}
 
     def step():
-        state["p"] = min(280, state["p"] + 7)
-        bar.delete("all"); bar.create_rectangle(0, 0, state["p"], 4, fill="#29D8FF", width=0)
-        if state["p"] < 280 or not done.is_set():
+        state["p"] = min(BW, state["p"] + 7)
+        p = state["p"]
+        bar.delete("all")
+        bar.create_rectangle(0, 2, BW, 4, fill="#12324A", width=0)
+        bar.create_rectangle(0, 1, p, 5, fill="#1FA9CC", width=0)  # lueur
+        bar.create_rectangle(0, 2, p, 4, fill="#29D8FF", width=0)
+        bar.create_rectangle(max(0, p - 18), 2, p, 4, fill="#E8FBFF", width=0)  # tête lumineuse
+        if p < BW or not done.is_set():
             s.after(30, step)
         else:
             s.destroy()

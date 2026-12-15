@@ -1,5 +1,6 @@
 """Ouvre la vraie fenêtre Réglages sur Windows (GitHub) et en prend des captures d'écran :
-vérifie que la section « Reconnaître ma voix » et le diagnostic Ollama s'affichent sans erreur."""
+vérifie que la section « Reconnaître ma voix » et le diagnostic Ollama s'affichent sans erreur,
+puis capture l'orbe animée dans chaque état et l'écran de démarrage."""
 import os
 import sys
 import tkinter as tk
@@ -33,15 +34,20 @@ def shot(name):
     print("capture :", name, img.size)
 
 
-for _ in range(30):  # laisse le diagnostic (réseau, micros, applis, Ollama) se terminer
+def diag_texts():
+    return [w.cget("text") for row in wiz.diag.winfo_children() if isinstance(row, tk.Frame)
+            for w in row.winfo_children() if isinstance(w, tk.Label)]
+
+
+for _ in range(40):  # laisse le diagnostic (réseau, micros, applis, Ollama) se terminer
     pump(1)
-    if wiz.diag.winfo_children():
+    if any("Ollama" in t for t in diag_texts()):
         break
 pump(1)
 shot("reglages_haut.png")
-target = wiz.vid_status
-frame_h = target.master.winfo_height()
-wiz._cv.yview_moveto(max(0.0, (target.winfo_y() - 160) / max(1, frame_h)))
+page = wiz._page
+y = wiz.vid_status.winfo_rooty() - page.winfo_rooty()
+wiz._cv.yview_moveto(max(0.0, (y - 160) / max(1, page.winfo_height())))
 pump(0.8)
 shot("reglages_voix.png")
 wiz._cv.yview_moveto(1.0)
@@ -50,11 +56,43 @@ shot("reglages_bas.png")
 status = wiz.vid_status.cget("text")
 print("section voix :", status)
 assert "Pas encore apprise" in status or "Voix apprise" in status, status
-diag = [w.cget("text") for row in wiz.diag.winfo_children() for w in row.winfo_children() if isinstance(w, tk.Label)]
+diag = diag_texts()
 print("diagnostic :", diag)
 assert any("Ollama" in t for t in diag), diag
 assert not errors, errors
 wiz.close()
 pump(0.3)
+
+# orbe animée (HUD) dans chaque état, et écran de démarrage
+import threading  # noqa: E402
+from PIL import ImageGrab  # noqa: E402
+from jarvis.hud import HUD  # noqa: E402
+from jarvis.app import splash  # noqa: E402
+
+hud = HUD(root)
+for name, st, lvl, txt, note in (
+        ("orbe_veille.png", "idle", 0, None, "Dites « Hey Jarvis », appuyez sur Ctrl+Alt+J ou cliquez sur l'orbe"),
+        ("orbe_ecoute.png", "listening", 0.7, "", None),
+        ("orbe_analyse.png", "thinking", 0, "mets la musique de Stromae et baisse un peu le volume", None),
+        ("orbe_parle.png", "speaking", 0, "C'est parti : Alors on danse de Stromae, volume à 40 %.", None)):
+    if note:
+        hud.notify(note, 30)
+    else:
+        hud.note_until = 0
+    hud.set(st, lvl, txt)
+    pump(1.2)
+    x, y = hud.win.winfo_rootx(), hud.win.winfo_rooty()
+    ImageGrab.grab(bbox=(x, y, x + hud.W, y + hud.H)).save(os.path.join(OUT, name))
+    print("capture :", name)
+done = threading.Event()
+splash(root, done)
+pump(1.0)
+sp = [t for t in root.winfo_children() if isinstance(t, tk.Toplevel) and t is not hud.win][-1]
+x, y = sp.winfo_rootx(), sp.winfo_rooty()
+ImageGrab.grab(bbox=(x, y, x + sp.winfo_width(), y + sp.winfo_height())).save(os.path.join(OUT, "demarrage.png"))
+print("capture : demarrage.png")
+done.set()
+pump(0.5)
+assert not errors, errors
 root.destroy()
 print("RÉGLAGES OK")
