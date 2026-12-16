@@ -85,6 +85,23 @@ print("transitous, arrêts « Masséna » :", gs.status_code, _json.dumps(gs.jso
 cfg = {"home_address": "Place Masséna, Nice", "work_address": "Aéroport Nice Côte d'Azur", "school_address": "",
        "other_places": "plage = Promenade des Anglais, Nice"}
 print("trajet (Nice, transports) :", trajet.answer(cfg, "travail", mode="transit"))
+for o_, d_ in (("Place Masséna, Nice", "Gare de Nice-Ville"), ("Place Garibaldi, Nice", "Hôpital Pasteur, Nice"),
+               ("Gare de Nice-Ville", "Port de Nice"), ("Place Masséna, Nice", "Aéroport Nice Côte d'Azur Terminal 2")):
+    go, gd = trajet.geocode(o_), trajet.geocode(d_)
+    for when in ("", "2026-12-17T08:00:00Z"):
+        q = {"fromPlace": f"{go[0]},{go[1]}", "toPlace": f"{gd[0]},{gd[1]}", "detailedTransfers": "false"}
+        if when:
+            q["time"] = when
+        j = requests.get(f"{trajet.TRANSITOUS}/v6/plan", params=q, headers=trajet.UA, timeout=25).json()
+        its = j.get("itineraries") or []
+        dbg = j.get("debugOutput") or {}
+        print(f"NICE {o_} -> {d_} {when or 'maintenant'} : {len(its)} trajets, direct {len(j.get('direct') or [])}, "
+              f"dest_offsets {dbg.get('n_dest_offsets')}, start_offsets {dbg.get('n_start_offsets')}",
+              [(l.get("mode"), l.get("routeShortName")) for l in (its[0]["legs"] if its else []) if l.get("mode") != "WALK"])
+ids = [x["id"] for x in requests.get(f"{trajet.TRANSITOUS}/v1/geocode", params={"text": t_, "type": "STOP", "place": "43.70,7.26"},
+                                     headers=trajet.UA, timeout=25).json()[:1] for t_ in ("Masséna", "Gare Thiers")]
+j = requests.get(f"{trajet.TRANSITOUS}/v6/plan", params={"fromPlace": ids[0], "toPlace": ids[1]}, headers=trajet.UA, timeout=25)
+print("NICE arrêt à arrêt", ids, j.status_code, len((j.json() if j.ok else {}).get("itineraries") or []), j.text[:300] if not j.ok else "")
 # transports : Paris, très bien couvert par Transitous -> les lignes doivent être données
 pa, pb = trajet.geocode("Gare du Nord, Paris"), trajet.geocode("Tour Eiffel, Paris")
 t = trajet.transit(pa, pb)
