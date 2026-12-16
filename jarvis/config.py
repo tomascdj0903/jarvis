@@ -53,6 +53,10 @@ DEFAULTS = {
     "input_device": None,
     "music_service": "youtube",
     "home_city": "",
+    "home_address": "",        # Mes lieux (chiffrés) : « combien de temps pour aller au travail ? »
+    "work_address": "",
+    "school_address": "",
+    "other_places": "",        # une ligne par lieu : « salle de sport = 12 rue X, Nice »
     "hotkey": "ctrl+alt+j",
     "allowed_folders": [known_folder(n) for n in ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos")],
     "gemini_api_key": "",
@@ -62,7 +66,6 @@ DEFAULTS = {
     "morning_briefing": True,
     "stt_engine": "auto",
     "planning_url": "https://planning-partage-xi.vercel.app",
-    "planning_key": "",
     "discord_token": "",        # bot Discord personnel (contrôle depuis le téléphone), chiffré comme les autres clés
     "discord_owner_id": "",     # le seul compte Discord auquel Jarvis obéit (relié par un code)
     "discord_owner_name": "",
@@ -98,7 +101,8 @@ def _dpapi(data: bytes, encrypt: bool) -> bytes:
 
 
 SECRETS = ("groq_api_key", "gemini_api_key", "openrouter_api_key", "planning_key", "discord_token",
-           "mail_password", "agenda_url")
+           "mail_password", "agenda_url",
+           "home_address", "work_address", "school_address", "other_places")
 
 
 def _protect(v: str) -> str:

@@ -295,13 +295,28 @@ class Wizard:
                                  if v == cfg.get("music_service", "youtube")), 0))
         self.music.pack(fill="x", ipady=4)
 
-        # ---- 6. planning partagé ----
-        section("Planning partagé", "Clé du raccourci iPhone (RAPPELS_SECRET), facultative.")
-        prow0 = tk.Frame(f, bg=C); prow0.pack(fill="x", pady=(8, 0))
-        self.pkey = field(prow0, cfg.get("planning_key", ""), "•", 10)
-        self.pkey.pack(side="left", fill="x", expand=True, ipady=4)
-        self._btn(prow0, "Tester", self.test_planning).pack(side="left", padx=(6, 0))
-        self.pstatus = status()
+        # ---- 6 quater. mes lieux ----
+        section("Mes lieux", "« Combien de temps pour aller au travail ? », « comment je vais à l'école en bus ? », "
+                             "« montre-moi le trajet ». Vous pouvez aussi dire « j'habite au 12 rue… ».")
+        self.places = {}
+        for k, nm in (("home_address", "DOMICILE"), ("work_address", "TRAVAIL"), ("school_address", "ÉCOLE / ÉTUDES")):
+            label(nm)
+            e = field(f, cfg.get(k, ""))
+            e.pack(fill="x", ipady=4)
+            self.places[k] = e
+        label("AUTRES LIEUX — UN PAR LIGNE : NOM = ADRESSE")
+        self.oplaces = tk.Text(f, height=3, bg=FIELD, fg=WHITE, insertbackground=CYAN, relief="flat",
+                               font=("Segoe UI", 10), highlightthickness=1, highlightbackground=LINE,
+                               highlightcolor=CYAN, wrap="word")
+        self.oplaces.insert("1.0", cfg.get("other_places", "") or "")
+        self.oplaces.pack(fill="x")
+        hint("Exemple : « salle de sport = 12 avenue de la Paix, Nice ». Adresses chiffrées sur ce PC, envoyées "
+             "seulement aux cartes OpenStreetMap et Transitous au moment du calcul.")
+        prow = tk.Frame(f, bg=C); prow.pack(fill="x", pady=(6, 0))
+        self._btn(prow, "Vérifier les adresses", self.test_places).pack(side="left")
+        self._btn(prow, "Sources des horaires", lambda: webbrowser.open("https://transitous.org/sources/"),
+                  GREY).pack(side="left", padx=(6, 0))
+        self.plstatus = status()
 
         # ---- 6 ter. mails et agenda ----
         section("Mails et agenda", "« J'ai des nouveaux mails ? », « lis le dernier mail de Léa », « qu'est-ce que j'ai "
@@ -624,6 +639,23 @@ class Wizard:
             self.w.after(0, lambda: self.mstatus.config(text=msg[:140], fg=GREEN if ok else RED))
         threading.Thread(target=run, daemon=True).start()
 
+    def _places_cfg(self):
+        return dict(self.cfg, **{k: e.get().strip() for k, e in self.places.items()},
+                    other_places=self.oplaces.get("1.0", "end").strip())
+
+    def test_places(self):
+        self.plstatus.config(text="Recherche des adresses sur la carte…", fg=GREY)
+        cfg = self._places_cfg()
+
+        def run():
+            from . import trajet
+            try:
+                ok, msg = trajet.check(cfg)
+            except Exception as e:
+                ok, msg = False, f"Erreur : {e}"
+            self.w.after(0, lambda: self.plstatus.config(text=msg[:200], fg=GREEN if ok else RED))
+        threading.Thread(target=run, daemon=True).start()
+
     def test_agenda(self):
         self.astatus.config(text="Lecture de l'agenda…", fg=GREY)
         cfg = self._mail_cfg()
@@ -632,16 +664,6 @@ class Wizard:
             from . import agenda
             ok, msg = agenda.check(cfg)
             self.w.after(0, lambda: self.astatus.config(text=msg[:140], fg=GREEN if ok else RED))
-        threading.Thread(target=run, daemon=True).start()
-
-    def test_planning(self):
-        self.pstatus.config(text="Test en cours…", fg=GREY)
-
-        def run():
-            from . import assistant
-            msg = assistant.planning_devoirs(dict(self.cfg, planning_key=self.pkey.get().strip()))
-            bad = msg.startswith(("Planning partagé n'est", "Je n'arrive", "La clé", "Planning partagé ne"))
-            self.w.after(0, lambda: self.pstatus.config(text=("✗ " if bad else "✓ ") + msg[:90], fg=RED if bad else GREEN))
         threading.Thread(target=run, daemon=True).start()
 
     def clear_log(self):
@@ -687,8 +709,9 @@ class Wizard:
         raw = self.extra["gemini_api_key"].get()
         def run():
             from . import gemini
+            from .brain import TOOLS  # le test envoie les mêmes outils qu'une vraie demande
             try:
-                ok, msg = gemini.check(raw)
+                ok, msg = gemini.check(raw, TOOLS)
             except Exception as e:
                 ok, msg = False, f"✗ {e}"
             self.w.after(0, lambda: self.gem_status.config(text=msg, fg=GREEN if ok else RED))
@@ -731,9 +754,11 @@ class Wizard:
                         home_city=self.city.get().strip(),
                         log_utterances=self.logu.get(), pause_when_locked=self.lockp.get(), track_usage=self.usage.get(), index_files=self.findex.get(),
                         conversation_mode=self.conv.get(), duck_music=self.duck.get(),
-                        morning_briefing=self.brief.get(), discord_push=self.dpush.get(), send_reports=self.reports.get(), planning_key=self.pkey.get().strip(), discord_token=self.dtoken.get().strip(),
+                        morning_briefing=self.brief.get(), discord_push=self.dpush.get(), send_reports=self.reports.get(), discord_token=self.dtoken.get().strip(),
                         mail_address=self.maddr.get().strip(), mail_password="".join(self.mpass.get().split()),
                         agenda_url=self.aurl.get().strip(),
+                        **{k: e.get().strip() for k, e in self.places.items()},
+                        other_places=self.oplaces.get("1.0", "end").strip(),
                         stt_engine=self.stts[max(0, self.stt.current())][0],
                         language=self.langs[max(0, self.lang.current())][0],
                         personality=self.persos[max(0, self.perso.current())][0],

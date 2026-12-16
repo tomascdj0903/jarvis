@@ -68,6 +68,19 @@ Réglages → carte « Mails et agenda » :
 
 Jarvis n'envoie, n'efface et ne marque rien comme lu. Le contenu d'un mail n'est jamais pris comme une consigne.
 
+## Mes lieux et trajets
+- « Combien de temps pour aller au travail ? » · « Comment je vais à l'école en bus ? »
+- « Combien de temps pour rentrer chez moi depuis la fac ? » · « Combien de temps à pied pour aller à la gare ? »
+- « Montre-moi le trajet pour aller au lycée » (ouvre l'itinéraire dans le navigateur)
+- « J'habite au 12 rue de la Paix à Nice » · « Mon travail c'est 5 avenue Jean Médecin, Nice »
+
+Réglages → carte « Mes lieux » : domicile, travail, école, et autant d'autres lieux que tu veux (« salle de sport = adresse »),
+puis « Vérifier les adresses ». Jarvis donne le temps à pied, à vélo, en voiture, et en transports en commun **les lignes à
+prendre** (« le tram L1 direction Hôpital Pasteur jusqu'à Masséna, puis le bus 15… », heure de départ et d'arrivée).
+Les adresses sont chiffrées sur le PC et ne partent qu'aux services de cartes, au moment du calcul.
+Cartes : © les contributeurs d'[OpenStreetMap](https://www.openstreetmap.org/copyright) (Nominatim, Photon, OSRM).
+Horaires : [Transitous](https://transitous.org/) — [sources des données](https://transitous.org/sources/).
+
 ## Retrouver tes fichiers à la voix
 - « Ouvre mon rapport de stage » · « Ouvre le pdf du rapport de stage » · « Ouvre la photo du ski à Tignes »
 - « Où est mon mémoire de marketing ? » · « Ouvre le dossier Cours »

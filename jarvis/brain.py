@@ -11,7 +11,7 @@ import requests
 
 log = logging.getLogger("jarvis")
 
-from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, usage, vision, weather  # imports statiques : embarqués dans le .exe
+from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, usage, vision, weather  # imports statiques : embarqués dans le .exe
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -33,6 +33,7 @@ OLLAMA_PREF = ("qwen3", "qwen2.5", "llama3.2", "llama3.1", "mistral", "gemma3", 
 
 
 # Fournisseurs compatibles OpenAI, essayés dans l'ordre si le précédent échoue (quota, panne, réseau)
+_COOL = {}  # fournisseur -> heure jusqu'à laquelle on le saute (quota atteint)
 PROVIDERS = [
     {"name": "Groq", "key": "groq_api_key", "url": API_URL, "model_cfg": "llm_model"},
     {"name": "Gemini", "key": "gemini_api_key", "native": True},  # API native : clés AIza… et AQ.…
@@ -42,9 +43,15 @@ PROVIDERS = [
 
 
 def _tool(name, desc, props=None, required=None):
+    props = {k: dict(v) for k, v in (props or {}).items()}
+    for k, v in props.items():
+        # paramètre facultatif : les modèles Groq envoient souvent « null » -> refus 400 « tool call validation failed »
+        # si le schéma ne l'accepte pas (c'est ce qui cassait « lis mes mails »). Gemini : converti en « nullable ».
+        if k not in (required or []) and isinstance(v.get("type"), str) and "enum" not in v:
+            v["type"] = [v["type"], "null"]
     return {"type": "function", "function": {
         "name": name, "description": desc,
-        "parameters": {"type": "object", "properties": props or {}, "required": required or []}}}
+        "parameters": {"type": "object", "properties": props, "required": required or []}}}
 
 
 S = {"type": "string"}
@@ -69,7 +76,7 @@ TOOLS = [
           {"query": S}, ["query"]),
     _tool("open_file", "Ouvre un fichier ou dossier de l'utilisateur d'après son nom, même approximatif ou mal entendu "
           "(« mon rapport de stage », « la photo du ski »). Jarvis connaît tous les fichiers du PC. À préférer à "
-          "find_files + open_path.", {"name": S, "kind": {"type": "string", "enum": ["", "photo", "video", "pdf", "word", "excel", "powerpoint", "audio"]}}, ["name"]),
+          "find_files + open_path.", {"name": S, "kind": {"type": "string", "description": "facultatif", "enum": ["photo", "video", "pdf", "word", "excel", "powerpoint", "audio", "dossier"]}}, ["name"]),
     _tool("find_files", "Cherche des fichiers par nom sur tout le PC (index des noms de fichiers).", {"query": S}, ["query"]),
     _tool("open_path", "Ouvre un fichier ou dossier par son chemin complet.", {"path": S}, ["path"]),
     _tool("open_folder", "Ouvre un DOSSIER de fichiers par son nom, seulement si l'utilisateur dit « dossier » (bureau, téléchargements… ou n'importe quel dossier de l'utilisateur, "
@@ -115,7 +122,6 @@ TOOLS = [
     _tool("read_notes", "Lit les dernières notes."),
     _tool("briefing", "Point du jour : date, météo, rappels du jour, batterie."),
     _tool("battery", "Niveau de batterie et autonomie."),
-    _tool("planning_devoirs", "Devoirs et contrôles du jour depuis l'application Planning partagé."),
     _tool("system_status", "État du PC : processeur, mémoire, espace disque et applis qui consomment le plus "
           "(« mon PC rame », « il me reste combien de place »)."),
     _tool("clean_temp_files", "Libère de l'espace disque en supprimant les vieux fichiers temporaires "
@@ -128,6 +134,14 @@ TOOLS = [
           "dossier de l'utilisateur). Confirmation demandée.", {"name": S, "folder": S}, ["name", "folder"]),
     _tool("check_mail", "Nouveaux mails non lus (nombre, expéditeurs, objets). Lecture seule.", {}),
     _tool("read_mail", "Lit le dernier mail reçu, ou le dernier d'un expéditeur (sender = nom ou adresse).", {"sender": S}),
+    _tool("travel_time", "Temps de trajet et lignes de bus/tram/métro/train à prendre. destination / origin = « maison », "
+          "« travail », « école », un lieu perso ou une adresse ; origin vide = depuis la maison. mode = walk, bike, car, "
+          "transit ou vide (tous). show_map = ouvrir l'itinéraire dans le navigateur.",
+          {"destination": S, "origin": S, "mode": {"type": "string", "enum": ["walk", "bike", "car", "transit"]},
+           "show_map": {"type": "boolean"}}, ["destination"]),
+    _tool("set_place", "Enregistre une adresse de l'utilisateur (kind = maison, travail, ecole ou le nom d'un lieu perso "
+          "comme « salle de sport »). Pour « j'habite au… », « mon école c'est… ».", {"kind": S, "address": S},
+          ["kind", "address"]),
     _tool("agenda", "Agenda de l'utilisateur (rendez-vous, cours, événements). when = « aujourd'hui », « demain », "
           "« vendredi », « cette semaine », « le 24 décembre »…", {"when": S}),
     _tool("app_usage", "Temps passé sur les applis (temps d'écran). app = une appli précise (vide = toutes), "
@@ -179,7 +193,7 @@ class Brain:
               "read_mail": "lit le mail", "agenda": "lit l'agenda", "clean_temp_files": "fait le ménage",
               "move_file": "déplace le fichier", "show_images": "cherche des images", "system_status": "examine le PC",
               "briefing": "prépare le point", "app_usage": "compte le temps d'écran", "history": "relit l'historique",
-              "remember": "retient", "forget": "oublie", "add_reminder": "note le rappel"}
+              "remember": "retient", "forget": "oublie", "travel_time": "calcule le trajet", "set_place": "note l'adresse", "add_reminder": "note le rappel"}
 
     def _status(self, state, detail=None):
         try:
@@ -225,6 +239,7 @@ class Brain:
             "« Économie d'énergie » = power_mode economie (pas le volume ni la luminosité). "
             "Tes réponses sont LUES À VOIX HAUTE : une ou deux phrases courtes, sans markdown, sans liste, sans emoji. "
             "État du PC, lenteur, mémoire, place sur le disque = system_status. « Ce que j'ai copié » = read_clipboard. "
+            "Temps de trajet, itinéraire, « comment je vais à… », bus/tram à prendre = travel_time ; « j'habite au… » = set_place (jamais ask_web). "
             "Mails = check_mail / read_mail ; rendez-vous, emploi du temps, « qu'est-ce que j'ai demain » = agenda. "
             "« Retiens / souviens-toi / n'oublie pas que… » ou une info durable sur l'utilisateur qu'il veut que tu gardes = remember. "
             "Tout ce qui se répète (« tous les soirs », « chaque lundi », « en semaine ») = recurring_task, jamais l'action immédiate. "
@@ -259,18 +274,31 @@ class Brain:
         return requests.post(API_URL, timeout=30, headers=self._headers(), json=body)
 
     def _call(self, messages, tools=True):
-        """Groq d'abord ; si quota épuisé, panne ou réseau coupé : Gemini puis OpenRouter (si clés fournies)."""
+        """Groq d'abord ; si quota épuisé, panne ou réseau coupé : Gemini puis OpenRouter (si clés fournies).
+        Groq saturé (429) : on le saute pendant une minute et on va DIRECTEMENT au secours (pas 7 s d'attente)."""
+        import time
         errors = []
+        others = any((self.cfg.get(p["key"]) or "").strip() for p in PROVIDERS[1:])
         for prov in PROVIDERS:
             key = (self.cfg.get(prov["key"]) or "").strip()
             if not key:
                 continue
+            if prov["name"] == "Groq" and others and _COOL.get("Groq", 0) > time.time():
+                errors.append("Groq: quota atteint il y a moins d'une minute")
+                continue
             try:
                 if prov["name"] == "Groq":
-                    return self._call_groq(messages, tools)
-                return self._call_other(prov, key, messages, tools)
+                    msg = self._call_groq(messages, tools, quick=others)
+                else:
+                    msg = self._call_other(prov, key, messages, tools)
+                if prov["name"] != "Groq":
+                    log.info("IA de secours utilisée : %s", prov["name"])
+                return msg
             except Exception as e:
-                errors.append(f"{prov['name']}: {e}")
+                if prov["name"] == "Groq" and "429" in str(e):
+                    _COOL["Groq"] = time.time() + 60
+                errors.append(f"{prov['name']}: {str(e)[:180]}")
+                log.warning("IA %s indisponible : %s", prov["name"], str(e)[:300])
                 if "401" in str(e) and prov["name"] == "Groq" and len(errors) == 1 and not any(
                         self.cfg.get(p["key"]) for p in PROVIDERS[1:]):
                     raise
@@ -332,11 +360,11 @@ class Brain:
                 break
         raise GroqError(last or "échec")
 
-    def _call_groq(self, messages, tools=True):
+    def _call_groq(self, messages, tools=True, quick=False):
         import time
         r = self._post(messages, tools)
-        for wait in (2, 5):  # quota momentané : on patiente un peu au lieu d'échouer
-            if r.status_code != 429:
+        for wait in (2, 5):  # quota momentané : on patiente un peu au lieu d'échouer (sauf si un secours existe)
+            if r.status_code != 429 or quick:
                 break
             time.sleep(min(float(r.headers.get("retry-after", wait) or wait), 8))
             r = self._post(messages, tools)
@@ -410,7 +438,6 @@ class Brain:
             "read_notes": lambda: assistant.read_notes(),
             "briefing": lambda: assistant.briefing(cfg.get("user_name", "")),
             "battery": lambda: assistant.battery(),
-            "planning_devoirs": lambda: assistant.planning_devoirs(cfg),
             "system_status": lambda: systeme.status(),
             "clean_temp_files": lambda: systeme.clean_temp(self.confirm),
             "startup_apps": lambda: systeme.startup_apps(),
@@ -423,6 +450,10 @@ class Brain:
             "app_usage": lambda: (usage.app_time(args["app"], args.get("when") or "aujourd'hui") if args.get("app")
                                   else usage.summary(args.get("when") or "aujourd'hui")),
             "history": lambda: historique.summary(args.get("when") or "aujourd'hui"),
+            "travel_time": lambda: (trajet.show_map(cfg, args["destination"], args.get("origin"), args.get("mode"))
+                                    if args.get("show_map") else
+                                    trajet.answer(cfg, args["destination"], args.get("origin"), args.get("mode"))),
+            "set_place": lambda: trajet.set_place(args["kind"], args["address"], cfg),
             "remember": lambda: memoire.remember(args["fact"], cfg),
             "forget": lambda: memoire.forget(args["what"]),
             "recurring_task": lambda: taches.handle(args["request"], self.confirm) or (
@@ -478,6 +509,7 @@ class Brain:
                     args = json.loads(c["function"].get("arguments") or "{}")
                 except json.JSONDecodeError:
                     args = {}
+                args = {k: v for k, v in (args if isinstance(args, dict) else {}).items() if v is not None}
                 if tainted and name not in actions.READERS:
                     result = "Refusé : action bloquée après lecture d'un contenu extérieur."
                 else:

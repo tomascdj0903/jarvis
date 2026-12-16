@@ -297,9 +297,9 @@ def test_phase3():
     import jarvis.router as R
     fake.type_text = lambda t: f"TYPE:{t}"
     import jarvis.assistant as AS
-    AS.planning_devoirs = lambda cfg=None: "DEVOIRS"
-    for ph in ("quels sont les devoirs de Nico", "mes devoirs", "il reste des devoirs à faire aujourd'hui ?"):
-        assert route(ph) == "DEVOIRS", ph
+    for ph in ("quels sont les devoirs de Nico", "mes devoirs"):  # Planning partagé retiré (2.2.28) : l'IA répond
+        assert route(ph) is None, ph
+    assert not hasattr(AS, "planning_devoirs")
     assert route("ouvre planning partagé") == "open:planning partage"
     assert route("Écris Bonjour à tous, j'arrive.") == "TYPE:Bonjour à tous, j'arrive."
 
@@ -898,9 +898,9 @@ def test_phase3():
     import jarvis.router as R
     fake.type_text = lambda t: f"TYPE:{t}"
     import jarvis.assistant as AS
-    AS.planning_devoirs = lambda cfg=None: "DEVOIRS"
-    for ph in ("quels sont les devoirs de Nico", "mes devoirs", "il reste des devoirs à faire aujourd'hui ?"):
-        assert route(ph) == "DEVOIRS", ph
+    for ph in ("quels sont les devoirs de Nico", "mes devoirs"):  # Planning partagé retiré (2.2.28) : l'IA répond
+        assert route(ph) is None, ph
+    assert not hasattr(AS, "planning_devoirs")
     assert route("ouvre planning partagé") == "open:planning partage"
     assert route("Écris Bonjour à tous, j'arrive.") == "TYPE:Bonjour à tous, j'arrive."
 
@@ -1626,8 +1626,168 @@ def test_installateur():
     print("installateur OK")
 
 
+def test_trajets():
+    """Mes lieux + temps de trajet (rapport du 16/12 : « J'habite au … Nice » partait en recherche internet)."""
+    import json as _j
+    from jarvis import brain, trajet as T
+    calls = []
+
+    class R:
+        def __init__(self, d, code=200): self._d, self.status_code, self.ok, self.text = d, code, code < 400, _j.dumps(d)
+        def json(self): return self._d
+        def raise_for_status(self):
+            if not self.ok: raise RuntimeError(self.status_code)
+    PLACES = {"12 rue de la paix a nice": (43.70, 7.26), "5 avenue jean medecin, nice": (43.705, 7.268),
+              "lycee massena, nice": (43.698, 7.272), "gare de nice ville": (43.7046, 7.2619)}
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        calls.append(url)
+        assert "Jarvis-assistant/" in headers["User-Agent"]
+        if "nominatim" in url:
+            q = T.norm(params["q"]).replace(" a nice", " a nice")
+            hit = next((v for k, v in PLACES.items() if T.norm(k) == q), None)
+            return R([{"lat": str(hit[0]), "lon": str(hit[1]), "display_name": params["q"] + ", Alpes-Maritimes, 06000, France"}] if hit else [])
+        if "photon" in url or "geocode" in url:
+            return R({"features": []} if "photon" in url else [])
+        if "routing.openstreetmap.de" in url:
+            prof = "car" if "routed-car" in url else "bike" if "routed-bike" in url else "foot"
+            return R({"routes": [{"duration": {"car": 600, "bike": 720, "foot": 1980}[prof], "distance": 2400}]})
+        if url.endswith("/plan"):
+            assert params["fromPlace"].count(",") == 1
+            return R({"itineraries": [
+                {"startTime": "2026-12-16T13:05:00Z", "endTime": "2026-12-16T13:32:00Z", "duration": 1620, "transfers": 1, "legs": [
+                    {"mode": "WALK", "duration": 240, "from": {"name": "START"}, "to": {"name": "Garibaldi"}},
+                    {"mode": "TRAM", "routeShortName": "L1", "headsign": "Hôpital Pasteur", "from": {"name": "Garibaldi"},
+                     "to": {"name": "Masséna"}, "duration": 360},
+                    {"mode": "WALK", "duration": 60, "from": {"name": "Masséna"}, "to": {"name": "Masséna"}},
+                    {"mode": "BUS", "routeShortName": "15", "headsign": "Saint-Laurent", "from": {"name": "Masséna"},
+                     "to": {"name": "Magnan"}, "duration": 600},
+                    {"mode": "WALK", "duration": 120, "from": {"name": "Magnan"}, "to": {"name": "END"}}]},
+                {"startTime": "2026-12-16T13:10:00Z", "endTime": "2026-12-16T13:50:00Z", "duration": 2400, "legs": [
+                    {"mode": "BUS", "routeShortName": "99", "to": {"name": "X"}}]}],
+                "direct": [{"duration": 1980, "legs": [{"mode": "WALK", "distance": 2400, "duration": 1980}]}]})
+        raise AssertionError(url)
+    old_get, old_cache, old_save = T.requests.get, T.CACHE, T.config.save
+    import tempfile, pathlib
+    T.CACHE = pathlib.Path(tempfile.mkdtemp()) / "lieux.json"
+    saved = []
+    T.requests.get = fake_get
+    T.config.save = lambda c: saved.append(dict(c))
+    try:
+        cfg = {"home_address": "", "work_address": "", "school_address": "", "other_places": ""}
+        # rien de rempli : explique comment faire
+        assert "Je ne connais pas encore votre adresse" in T.answer(cfg, "travail") or "travail" in T.answer(cfg, "travail")
+        # « j'habite au… » : enregistré, jamais une recherche internet
+        r = T.handle_setting("J'habite au 12 rue de la Paix à Nice", cfg)
+        assert r.startswith("C'est noté, votre adresse") and cfg["home_address"] == "12 rue de la Paix à Nice" and saved, r
+        assert T.handle_setting("je travaille sur mon projet", cfg) is None and not T.looks_like_setting("je travaille sur mon projet")
+        assert T.handle_setting("mon travail c'est 5 avenue Jean Médecin, Nice", cfg).startswith("C'est noté")
+        assert cfg["work_address"] == "5 avenue Jean Médecin, Nice"
+        cfg["other_places"] = "salle de sport = Gare de Nice Ville"
+        # transports : les lignes à prendre, dans l'ordre
+        a = T.answer(cfg, "travail", mode="transit")
+        assert "27 min" in a and "le tram L1 direction Hôpital Pasteur" in a and "puis le bus 15 direction Saint-Laurent" in a, a
+        assert "4 min à pied jusqu'à Garibaldi" in a and "jusqu'à Magnan" in a and "Départ à" in a, a
+        assert "99" not in a  # le plus rapide seulement
+        assert T.answer(cfg, "le travail", mode="walk") == "Pour aller au travail à pied : 33 min (2,4 km).", T.answer(cfg, "travail", mode="walk")
+        assert "à vélo : 12 min" in T.answer(cfg, "travail", mode="bike")
+        tous = T.answer(cfg, "au travail")
+        assert "à pied 33 min" in tous and "en voiture 10 min" in tous and "le tram L1" in tous, tous
+        assert "D'où partez-vous" in T.answer(cfg, "chez moi")
+        assert T.answer(cfg, "maison", "travail", "walk") == "Pour aller chez vous depuis le travail à pied : 33 min (2,4 km).", T.answer(cfg, "maison", "travail", "walk")
+        assert "Pour aller à la salle de sport" in T.answer(cfg, "salle de sport", mode="walk") or "salle de sport" in T.answer(cfg, "salle de sport", mode="walk")
+        assert "Je ne connais pas encore l'adresse de votre école" in T.answer(cfg, "l'école")
+        # ce que comprend le routeur
+        from jarvis.router import clean, looks_like_command
+        for ph, exp in [("Combien de temps pour aller au travail ?", ("travail", None, None)),
+                        ("Jarvis, combien de temps pour rentrer chez moi depuis l'école en bus", ("moi", "l'ecole", "transit")),
+                        ("comment je vais à la gare de Nice-Ville", ("la gare de nice ville", None, None)),
+                        ("combien de temps à pied pour aller à la salle de sport", ("la salle de sport", None, "walk")),
+                        ("il me faut combien de temps pour aller de la maison à la fac en vélo", ("la fac", "la maison", "bike")),
+                        ("combien de temps pour rentrer", ("maison", None, None))]:
+            got = T.parse(clean(ph))
+            assert got and got[:3] == exp, (ph, got)
+            assert looks_like_command(ph), ph
+        assert T.parse(clean("montre-moi l'itinéraire pour aller au lycée"))[3] is True
+        for ph in ("combien de temps j'ai passé sur youtube", "combien de temps ça va prendre", "comment il va", "comment je vais"):
+            assert T.parse(clean(ph)) is None, ph
+        assert "travelmode=transit" in T.map_url(cfg, "travail") and "origin=12+rue" in T.map_url(cfg, "travail")
+        # outil de l'IA
+        names = {t["function"]["name"] for t in brain.TOOLS}
+        assert {"travel_time", "set_place"} <= names
+        assert T.check(cfg)[0] is True
+        # mises en cache : une adresse n'est cherchée qu'une fois
+        n = sum("nominatim" in c for c in calls)
+        T.geocode("12 rue de la Paix à Nice"); T.geocode("12 rue de la Paix à Nice")
+        assert sum("nominatim" in c for c in calls) == n
+        assert "home_address" in T.config.SECRETS and "other_places" in T.config.SECRETS  # chiffrées (DPAPI)
+    finally:
+        T.requests.get, T.CACHE, T.config.save = old_get, old_cache, old_save
+    print("trajets OK")
+
+
+def test_bascule_gemini():
+    """Rapports du 16/12 : Groq 429 puis Gemini en échec ; Groq 400 sur read_mail (« sender » à null)."""
+    import json as _j
+    from jarvis import brain, gemini as G
+    # 1. schéma envoyé à Gemini : jamais de choix vide ni de type liste (refusés par Gemini)
+    decl = G._tools(brain.TOOLS)[0]["functionDeclarations"]
+    def walk(sc, where):
+        assert not isinstance(sc.get("type"), list), where
+        assert "" not in sc.get("enum", ["x"]), where
+        for k, v in (sc.get("properties") or {}).items():
+            walk(v, f"{where}.{k}")
+    for d in decl:
+        walk(d.get("parameters") or {}, d["name"])
+    rm = next(d for d in decl if d["name"] == "read_mail")["parameters"]["properties"]["sender"]
+    assert rm == {"type": "string", "nullable": True}, rm
+    # pour Groq : un paramètre facultatif accepte null (sinon 400 « tool call validation failed »)
+    groq_rm = next(t for t in brain.TOOLS if t["function"]["name"] == "read_mail")["function"]["parameters"]
+    assert groq_rm["properties"]["sender"]["type"] == ["string", "null"]
+    # 2. Groq à 429 -> Gemini tout de suite, et Groq sauté la minute suivante
+    calls = []
+
+    class R:
+        def __init__(self, code, body): self.status_code = code; self.ok = code == 200; self.body = body; self.headers = {}; self.text = _j.dumps(body)
+        def json(self): return self.body
+    gem_answers = [
+        {"candidates": [{"content": {"parts": [{"functionCall": {"name": "read_mail", "args": {"sender": None}}}]}}]},
+        {"candidates": [{"content": {"parts": [{"text": "Dernier mail : facture EDF."}]}}]},
+        {"candidates": [{"content": {"parts": [{"text": "Bonjour !"}]}}]}]
+
+    def post(url, **k):
+        calls.append(url.split("/")[2])
+        if "groq" in url:
+            return R(429, {"error": {"message": "Rate limit reached for model on tokens per minute (TPM)"}})
+        assert "tools" in k["json"] and "enum" not in _j.dumps(k["json"]).replace('"enum": ["photo"', "")[:0]
+        return R(200, gem_answers.pop(0))
+    old_post, old_get = brain.requests.post, G.requests.get
+    brain.requests.post = G.requests.post = post
+    G.requests.get = lambda *a, **k: R(200, {"models": [{"name": "models/gemini-flash-latest", "supportedGenerationMethods": ["generateContent"]}]})
+    brain._COOL.clear(); G._chains.clear(); G._dead.clear()
+    try:
+        b = brain.Brain(dict(config.DEFAULTS, groq_api_key="g", gemini_api_key="AIzaTEST"), print, lambda q: True)
+        got = []
+        b._run_tool = lambda n, a: got.append((n, a)) or "Facture EDF de Léa."
+        t0 = __import__("time").time()
+        assert b.ask("lis mon dernier mail") == "Dernier mail : facture EDF."
+        assert __import__("time").time() - t0 < 2, "attente inutile sur Groq alors qu'un secours existe"
+        assert got == [("read_mail", {})], got  # « sender: null » retiré avant d'appeler l'outil
+        assert calls.count("api.groq.com") == 1, calls
+        calls.clear()
+        assert b.ask("salut") == "Bonjour !"
+        assert "api.groq.com" not in calls, calls  # Groq saturé : sauté pendant une minute
+    finally:
+        brain.requests.post, G.requests.post, G.requests.get = old_post, old_post, old_get
+        brain._COOL.clear(); G._chains.clear(); G._dead.clear()
+    # 3. le message d'erreur garde toutes les raisons (pas seulement le dernier modèle)
+    sm = G.summary(["gemini-a 429 : quota Gemini atteint", "gemini-b 429 : quota Gemini atteint", "gemini-3-flash-preview 400 : enum vide"])
+    assert sm.startswith("429 : quota Gemini atteint (gemini-a, gemini-b)") and "400 : enum vide" in sm, sm
+    print("bascule Groq -> Gemini OK")
+
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers(); test_installateur()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

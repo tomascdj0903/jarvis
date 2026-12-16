@@ -182,8 +182,6 @@ RULES = [
     (r"^(cherche|recherche|tape)( moi)? (?P<q>.+?) sur google$", lambda m: actions.web_search(m.group("q"))),
     (r"(nouveau|nouvelle) (chat|conversation|discussion|session)( (sur|avec|dans))? (?P<ai>claude code|claude|chat ?gpt|gemini|perplexity|mistral|le chat)\b",
      _new_chat),
-    (r"\b(devoirs?|controles?)\b.*\b(aujourd'hui|demain|a faire|du jour|de nico|reste|rappel)|^(mes |les |quels sont les |c'est quoi les )?devoirs\b",
-     lambda m: __import__("jarvis.assistant", fromlist=["x"]).planning_devoirs()),
     (r"^(ouvre|lance|affiche)( le| mon)? planning( partage)?$", lambda m: actions.open_app("planning partage")),
     (r"^(clique|clic|appuie|tape) (sur )?(?P<c>.+)$", lambda m: _click(m.group("c"))),
     (r"^(ouvre|selectionne|choisis|lance)( moi)? (?P<c>(le profil|la video|la conversation|la discussion|le lien|la playlist|la chaine|l'article|le message) .+)$",
@@ -386,6 +384,17 @@ def route(text: str):
     except Exception:
         import logging
         logging.getLogger("jarvis").exception("mémoire")
+    try:  # mes lieux (« j'habite au 12 rue X ») et trajets (« combien de temps pour aller au travail en bus ? »)
+        from . import trajet
+        cfg = config.load()
+        res = trajet.handle_setting(text, cfg)
+        if res is None:
+            res = trajet.from_text(t, cfg)
+        if res is not None:
+            return res
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("trajet")
     for pat, fn in RULES:
         m = re.search(pat, t)
         if m:
@@ -405,4 +414,6 @@ def looks_like_command(text: str) -> bool:
         return False
     from . import taches
     from . import memoire
-    return bool(taches.looks_like_task(text)) or memoire.looks_like(text) or any(re.search(pat, t) for pat, _ in RULES)
+    from . import trajet
+    return (bool(taches.looks_like_task(text)) or memoire.looks_like(text) or trajet.looks_like_setting(text)
+            or trajet.parse(t) is not None) or any(re.search(pat, t) for pat, _ in RULES)

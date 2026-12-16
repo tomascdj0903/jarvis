@@ -46,4 +46,41 @@ evs = agenda.events({"agenda_url": url}, dt.date.today(), 366)
 print(f"agenda : {len(evs)} jours fériés dans l'année, ex. {evs[0]['title']} le {evs[0]['start']:%d/%m}")
 assert len(evs) >= 8 and all(e["all_day"] for e in evs), evs[:3]
 print(agenda.summary({"agenda_url": url}, "le 25 décembre"))
+# 4. trajets : vraies cartes (OpenStreetMap) et vrais horaires (Transitous), à Nice
+import json as _json
+import requests
+from jarvis import trajet
+trajet.CACHE = trajet.APP_DIR / "lieux_cache_test.json"
+trajet.CACHE.unlink(missing_ok=True)
+t0 = time.time()
+a = trajet.geocode("Place Masséna, Nice")
+b = trajet.geocode("Aéroport Nice Côte d'Azur")
+print(f"trajet : adresses trouvées en {time.time() - t0:.1f} s : {a} / {b}")
+assert a and 43.6 < a[0] < 43.8 and 7.1 < a[1] < 7.4, a
+assert b and 43.6 < b[0] < 43.7 and 7.1 < b[1] < 7.3, b
+w = trajet.osrm(a, b, "walk")
+c = trajet.osrm(a, b, "car")
+print(f"trajet : à pied {w}, en voiture {c}")
+assert w and c and w[0] > c[0] > 60, (w, c)
+raw = requests.get(f"{trajet.TRANSITOUS}/v6/plan", params={"fromPlace": f"{a[0]},{a[1]}", "toPlace": f"{b[0]},{b[1]}",
+                   "detailedTransfers": "false"}, headers=trajet.UA, timeout=25)
+print("transitous :", raw.status_code, list(raw.json())[:12] if raw.ok else raw.text[:300])
+if raw.ok and raw.json().get("itineraries"):
+    leg = next((l for l in raw.json()["itineraries"][0]["legs"] if l.get("mode") != "WALK"), {})
+    print("transitous, étape :", _json.dumps({k: leg.get(k) for k in ("mode", "routeShortName", "displayName", "headsign",
+                                                                     "from", "to", "duration", "startTime")}, ensure_ascii=False)[:500])
+t = trajet.transit(a, b)
+assert t and t.get("best"), t
+cfg = {"home_address": "Place Masséna, Nice", "work_address": "Aéroport Nice Côte d'Azur", "school_address": "",
+       "other_places": "plage = Promenade des Anglais, Nice"}
+rep = trajet.answer(cfg, "travail", mode="transit")
+print("trajet :", rep)
+assert "Pour aller au travail en transports" in rep and any(m in rep for m in ("tram", "bus", "train")), rep
+print("trajet :", trajet.answer(cfg, "travail"))
+print("trajet :", trajet.answer(cfg, "plage", mode="walk"))
+from jarvis.router import clean
+rr = trajet.from_text(clean("combien de temps pour aller à la plage à pied"), cfg)
+print("trajet (phrase) :", rr)
+assert rr and "à pied" in rr, rr
+trajet.CACHE.unlink(missing_ok=True)
 print("SERVICES OK")

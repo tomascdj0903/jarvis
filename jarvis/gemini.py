@@ -75,6 +75,15 @@ def models(key) -> list:
 # ---------- conversion format OpenAI <-> Gemini ----------
 def _schema(p):
     out = {k: v for k, v in p.items() if k in ("type", "description", "enum", "items", "properties", "required")}
+    if isinstance(out.get("type"), list):  # ["string", "null"] (JSON Schema) -> type simple + nullable (Gemini)
+        real = [t for t in out["type"] if t != "null"]
+        out["type"] = real[0] if real else "string"
+        if len(real) < len(p["type"]):
+            out["nullable"] = True
+    if "enum" in out:  # Gemini refuse une valeur vide dans une liste de choix
+        out["enum"] = [e for e in out["enum"] if e not in ("", None)]
+        if not out["enum"]:
+            out.pop("enum")
     if "properties" in out:
         out["properties"] = {k: _schema(v) for k, v in out["properties"].items()}
     if "items" in out:
@@ -216,11 +225,21 @@ def chat(raw_keys, messages, tools=None, temperature=0.4, max_tokens=250, timeou
                 _dead[(key, model)] = time.time() + (3600 if "aujourd'hui" in why else 60)
             elif r.status_code in (403, 404):
                 _dead[(key, model)] = time.time() + 86400  # modèle non ouvert à ce compte
-    raise GeminiError(errors[-1] if errors else "aucun modèle Gemini disponible")
+    raise GeminiError(summary(errors) if errors else "aucun modèle Gemini disponible")
 
 
-def check(raw_keys) -> tuple:
-    """Pour le bouton « Tester » des Réglages : (ok, message)."""
+def summary(errors) -> str:
+    """Toutes les raisons différentes (pas seulement la dernière) : « 429 quota (2 modèles) ; 400 … »."""
+    seen = {}
+    for e in errors:
+        model, _, why = e.partition(" ")
+        seen.setdefault(why, []).append(model)
+    return " ; ".join(f"{why} ({', '.join(ms[:2])}{'…' if len(ms) > 2 else ''})" for why, ms in seen.items())[:400]
+
+
+def check(raw_keys, tools=None) -> tuple:
+    """Pour le bouton « Tester » des Réglages : (ok, message). Avec les VRAIS outils de Jarvis : un test sans eux
+    disait « OK » alors que les vraies demandes (avec outils) étaient refusées."""
     ks = keys(raw_keys)
     if not ks:
         return False, "✗ Aucune clé"
@@ -231,7 +250,7 @@ def check(raw_keys) -> tuple:
     for i, k in enumerate(ks, 1):
         _chains.pop(k, None)
         try:
-            chat(k, [{"role": "user", "content": "Réponds juste : OK"}], max_tokens=10, timeout=20)
+            chat(k, [{"role": "user", "content": "Réponds juste : OK"}], tools=tools, max_tokens=20, timeout=25)
             out.append((True, f"clé {i} ✓ {LAST['model']}"))
         except Exception as e:
             out.append((False, f"clé {i} ✗ {e}"))
