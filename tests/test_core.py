@@ -1864,6 +1864,8 @@ def test_feuille_de_route():
     assert FN.label("chrome.exe", "YouTube - Google Chrome") == "Chrome : YouTube"
     assert FN.label("winword.exe", "Rapport de stage - Word") == "Word : Rapport de stage"
     assert FN.label("discord.exe", "Discord") == "Discord"
+    assert FN.label("notepad.exe", "Untitled - Notepad") == "Bloc-notes : Untitled"  # Windows en anglais (vu sur GitHub)
+    assert FN.label("notepad.exe", "Sans titre - Bloc-notes") == "Bloc-notes : Sans titre"
     got = []
     old = (FN.previous_window, FN.list_windows, FN.set_output, FN.list_outputs, O.read_screen)
     FN.previous_window = lambda: got.append("prev") or "PREV"

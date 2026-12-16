@@ -14,7 +14,8 @@ SKIP_TITLES = {"program manager", "jarvis", "j.a.r.v.i.s.", "microsoft text inpu
 NAMES = {"chrome.exe": "Chrome", "msedge.exe": "Edge", "firefox.exe": "Firefox", "explorer.exe": "Explorateur",
          "winword.exe": "Word", "excel.exe": "Excel", "powerpnt.exe": "PowerPoint", "discord.exe": "Discord",
          "spotify.exe": "Spotify", "code.exe": "VS Code", "notepad.exe": "Bloc-notes", "steam.exe": "Steam",
-         "whatsapp.exe": "WhatsApp", "teams.exe": "Teams", "ms-teams.exe": "Teams", "outlook.exe": "Outlook"}
+         "whatsapp.exe": "WhatsApp", "teams.exe": "Teams", "ms-teams.exe": "Teams", "outlook.exe": "Outlook",
+         "windowsterminal.exe": "Terminal", "cmd.exe": "Invite de commandes", "powershell.exe": "PowerShell"}
 BROWSER_TAILS = (" - google chrome", " - microsoft edge", " - brave", " - opera", " - mozilla firefox", " — mozilla firefox",
                  " – google chrome")
 
@@ -59,8 +60,9 @@ def label(exe, title) -> str:
             break
     app = NAMES.get(exe) or (exe.removesuffix(".exe").capitalize() if exe else "")
     parts = [p.strip() for p in re.split(r"\s+[-—–|]\s+", t) if p.strip()]
-    if parts and app and _norm(parts[-1]).startswith(_norm(app)[:4]):
-        parts = parts[:-1]
+    stem = _norm(exe.removesuffix(".exe")) if exe else ""
+    if len(parts) > 1 and app and (_norm(parts[-1]).startswith(_norm(app)[:4]) or (stem and _norm(parts[-1]) == stem)):
+        parts = parts[:-1]  # « Untitled - Notepad » : le nom de l'appli, en anglais ou en français, ne se répète pas
     doc = " - ".join(parts)[:50]
     if not doc or _norm(doc) == _norm(app):
         return app or t[:50]
