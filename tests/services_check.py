@@ -69,6 +69,16 @@ if raw.ok and raw.json().get("itineraries"):
     leg = next((l for l in raw.json()["itineraries"][0]["legs"] if l.get("mode") != "WALK"), {})
     print("transitous, étape :", _json.dumps({k: leg.get(k) for k in ("mode", "routeShortName", "displayName", "headsign",
                                                                      "from", "to", "duration", "startTime")}, ensure_ascii=False)[:500])
+for extra in ({}, {"fromPlace": f"{a[0]},{a[1]},0", "toPlace": f"{b[0]},{b[1]},0"},
+              {"time": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+              {"timetableView": "false", "maxPreTransitTime": "1800", "maxDirectTime": "7200"}):
+    q = {"fromPlace": f"{a[0]},{a[1]}", "toPlace": f"{b[0]},{b[1]}", "detailedTransfers": "false", **extra}
+    rr = requests.get(f"{trajet.TRANSITOUS}/v6/plan", params=q, headers=trajet.UA, timeout=25)
+    j = rr.json() if rr.ok else {}
+    print("transitous essai", extra, "->", rr.status_code, "itin", len(j.get("itineraries") or []), "direct",
+          len(j.get("direct") or []), "| from", _json.dumps(j.get("from"), ensure_ascii=False)[:200],
+          "| debug", _json.dumps(j.get("debugOutput"), ensure_ascii=False)[:400], "| params",
+          _json.dumps(j.get("requestParameters"), ensure_ascii=False)[:300], rr.text[:200] if not rr.ok else "")
 t = trajet.transit(a, b)
 assert t and t.get("best"), t
 cfg = {"home_address": "Place Masséna, Nice", "work_address": "Aéroport Nice Côte d'Azur", "school_address": "",
@@ -83,4 +93,11 @@ rr = trajet.from_text(clean("combien de temps pour aller à la plage à pied"), 
 print("trajet (phrase) :", rr)
 assert rr and "à pied" in rr, rr
 trajet.CACHE.unlink(missing_ok=True)
+# 5. devoirs : la vraie page « Mes devoirs » lue comme le fera Jarvis à 17 h 30
+from jarvis import devoirs
+items = devoirs.fetch("https://planning-partage-xi.vercel.app/devoirs")
+print(f"devoirs : {len(items)} cartes lues, {len(devoirs._todo(items))} à faire")
+assert items and all(i["titre"] for i in items), items[:3]
+print(devoirs.discord_text(items, "https://planning-partage-xi.vercel.app/devoirs")[:700])
+print("devoirs (voix) :", devoirs.spoken(items)[:300])
 print("SERVICES OK")

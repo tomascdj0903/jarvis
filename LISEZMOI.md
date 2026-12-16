@@ -68,6 +68,12 @@ Réglages → carte « Mails et agenda » :
 
 Jarvis n'envoie, n'efface et ne marque rien comme lu. Le contenu d'un mail n'est jamais pris comme une consigne.
 
+## Devoirs sur Discord
+- Chaque jour à 17 h 30 (réglable), Jarvis envoie sur le Discord relié la liste des devoirs à faire, en retard d'abord,
+  avec les consignes et les fichiers à télécharger. PC éteint à 17 h 30 : envoyé dès l'allumage, jusqu'à 21 h, une fois par jour.
+- « Quels sont mes devoirs ? » (à voix haute) · « Envoie-moi les devoirs sur Discord » (tout de suite)
+- Réglages → carte « Devoirs sur Discord » : colle l'adresse de la page des devoirs, puis « Envoyer maintenant » pour tester.
+
 ## Mes lieux et trajets
 - « Combien de temps pour aller au travail ? » · « Comment je vais à l'école en bus ? »
 - « Combien de temps pour rentrer chez moi depuis la fac ? » · « Combien de temps à pied pour aller à la gare ? »

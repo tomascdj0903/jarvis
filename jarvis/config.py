@@ -53,6 +53,9 @@ DEFAULTS = {
     "input_device": None,
     "music_service": "youtube",
     "home_city": "",
+    "devoirs_url": "",          # page « Mes devoirs » (Planning partagé), envoyée chaque jour sur Discord
+    "devoirs_time": "17:30",
+    "devoirs_push": True,
     "home_address": "",        # Mes lieux (chiffrés) : « combien de temps pour aller au travail ? »
     "work_address": "",
     "school_address": "",

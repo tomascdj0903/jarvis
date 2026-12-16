@@ -455,6 +455,16 @@ def push(text) -> bool:
     return False
 
 
+def send_owner(text) -> bool:
+    """Message privé au propriétaire relié (devoirs du jour…), même si les notifications de rappels sont coupées."""
+    try:
+        if BOT and not BOT.stop_ev.is_set() and BOT.cfg.get("discord_owner_id"):
+            return BOT.dm(text)
+    except Exception:
+        log.exception("Discord : envoi")
+    return False
+
+
 def status() -> str:
     if not BOT:
         return "désactivé"

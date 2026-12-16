@@ -370,6 +370,22 @@ class Wizard:
         self._discord_app = None
         self._discord_status()
 
+        # ---- 6 quinquies. devoirs ----
+        section("Devoirs sur Discord", "Chaque jour, Jarvis envoie sur le Discord relié la liste des devoirs à faire "
+                                        "(en retard d'abord). Aussi : « quels sont mes devoirs ? ».")
+        label("ADRESSE DE LA PAGE DES DEVOIRS")
+        self.hwurl = field(f, cfg.get("devoirs_url", ""))
+        self.hwurl.pack(fill="x", ipady=4)
+        hrow = tk.Frame(f, bg=C); hrow.pack(fill="x", pady=(6, 0))
+        tk.Label(hrow, text="Heure d'envoi", fg=WHITE, bg=C, font=("Segoe UI", 10)).pack(side="left")
+        self.hwtime = field(hrow, cfg.get("devoirs_time", "17:30"))
+        self.hwtime.config(width=6)
+        self.hwtime.pack(side="left", padx=(8, 0), ipady=3)
+        self._btn(hrow, "Envoyer maintenant", self.test_devoirs).pack(side="left", padx=(8, 0))
+        self.hwpush = tk.BooleanVar(value=cfg.get("devoirs_push", True))
+        checks_(((self.hwpush, "Envoyer les devoirs tous les jours (PC éteint à l'heure dite : dès l'allumage, jusqu'à 21 h)"),))
+        self.hwstatus = status()
+
         # ---- 7. options ----
         section("Options")
         self.autostart = tk.BooleanVar(value=cfg.get("_autostart", True))
@@ -656,6 +672,19 @@ class Wizard:
             self.w.after(0, lambda: self.plstatus.config(text=msg[:200], fg=GREEN if ok else RED))
         threading.Thread(target=run, daemon=True).start()
 
+    def test_devoirs(self):
+        self.hwstatus.config(text="Lecture des devoirs et envoi sur Discord…", fg=GREY)
+        cfg = dict(self.cfg, devoirs_url=self.hwurl.get().strip())
+
+        def run():
+            from . import devoirs
+            try:
+                ok, msg = devoirs.send_now(cfg)
+            except Exception as e:
+                ok, msg = False, f"Erreur : {e}"
+            self.w.after(0, lambda: self.hwstatus.config(text=msg[:200], fg=GREEN if ok else RED))
+        threading.Thread(target=run, daemon=True).start()
+
     def test_agenda(self):
         self.astatus.config(text="Lecture de l'agenda…", fg=GREY)
         cfg = self._mail_cfg()
@@ -759,6 +788,8 @@ class Wizard:
                         agenda_url=self.aurl.get().strip(),
                         **{k: e.get().strip() for k, e in self.places.items()},
                         other_places=self.oplaces.get("1.0", "end").strip(),
+                        devoirs_url=self.hwurl.get().strip(), devoirs_time=self.hwtime.get().strip() or "17:30",
+                        devoirs_push=self.hwpush.get(),
                         stt_engine=self.stts[max(0, self.stt.current())][0],
                         language=self.langs[max(0, self.lang.current())][0],
                         personality=self.persos[max(0, self.perso.current())][0],

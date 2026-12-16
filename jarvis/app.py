@@ -351,6 +351,11 @@ class Jarvis:
             usage.start(self.cfg)
         except Exception:
             log.exception("temps d'écran")
+        try:  # devoirs du jour envoyés sur Discord (17 h 30 par défaut)
+            from . import devoirs
+            devoirs.start(self.cfg)
+        except Exception:
+            log.exception("devoirs")
         try:  # noms et emplacements des fichiers du PC (jamais leur contenu), pour les retrouver à la voix
             from . import fichiers
             fichiers.start(self.cfg)
@@ -695,7 +700,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs")] and "ok")
     step("masquage des secrets", lambda: __import__("jarvis.privacy", fromlist=["x"]).redact("code : 482913") == "code : [masqué]" or 1/0)
     step("état du PC", lambda: __import__("jarvis.systeme", fromlist=["x"]).status()[:90])
     step("tâches répétées", lambda: (lambda t: f"{t['time']} {t['action']}" if t and t.get("action") == "shutdown" else 1/0)(

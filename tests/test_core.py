@@ -297,8 +297,8 @@ def test_phase3():
     import jarvis.router as R
     fake.type_text = lambda t: f"TYPE:{t}"
     import jarvis.assistant as AS
-    for ph in ("quels sont les devoirs de Nico", "mes devoirs"):  # Planning partagé retiré (2.2.28) : l'IA répond
-        assert route(ph) is None, ph
+    for ph in ("quels sont les devoirs de Nico", "mes devoirs"):  # page « Mes devoirs » pas encore réglée : on explique
+        assert "adresse de la page des devoirs" in route(ph), ph
     assert not hasattr(AS, "planning_devoirs")
     assert route("ouvre planning partagé") == "open:planning partage"
     assert route("Écris Bonjour à tous, j'arrive.") == "TYPE:Bonjour à tous, j'arrive."
@@ -898,8 +898,8 @@ def test_phase3():
     import jarvis.router as R
     fake.type_text = lambda t: f"TYPE:{t}"
     import jarvis.assistant as AS
-    for ph in ("quels sont les devoirs de Nico", "mes devoirs"):  # Planning partagé retiré (2.2.28) : l'IA répond
-        assert route(ph) is None, ph
+    for ph in ("quels sont les devoirs de Nico", "mes devoirs"):  # page « Mes devoirs » pas encore réglée : on explique
+        assert "adresse de la page des devoirs" in route(ph), ph
     assert not hasattr(AS, "planning_devoirs")
     assert route("ouvre planning partagé") == "open:planning partage"
     assert route("Écris Bonjour à tous, j'arrive.") == "TYPE:Bonjour à tous, j'arrive."
@@ -1726,6 +1726,71 @@ def test_trajets():
     print("trajets OK")
 
 
+def test_devoirs():
+    """Idée de Tomas (16/12) : les devoirs de la page « Mes devoirs » envoyés sur Discord tous les jours à 17 h 30."""
+    import datetime as _dt, tempfile, pathlib
+    from jarvis import devoirs as D, discordbot, brain
+    here = os.path.dirname(os.path.abspath(__file__))
+    page = open(os.path.join(here, "data", "devoirs.html"), encoding="utf-8").read()  # copie de la vraie page
+    it = D.parse(page)
+    assert [i["etat"] for i in it] == ["en-retard", "en-retard", "a-faire", "fait"], it
+    assert it[0] == {"etat": "en-retard", "titre": "Apprendre la présentation du mémoire",
+                     "detail": "Mémoire · Relis ta présentation plusieurs fois à voix haute.",
+                     "echeance": "en retard de 7 jours à 18h", "lien": ""}, it[0]
+    assert it[2]["lien"].endswith("facturation-garage-serie-2.xlsx") and "Télécharger" not in it[2]["detail"]
+    msg = D.discord_text(it, "https://x/devoirs")
+    assert "3 à faire" in msg and "En retard (2)" in msg and "vérin" not in msg and "<https://x/devoirs>" in msg, msg
+    assert msg.index("La porte d’un avion") < msg.index("Exercices de facturation"), msg
+    assert D.spoken(it).startswith("3 devoirs à faire, dont 2 en retard : Apprendre la présentation")
+    assert "rien à faire" in D.discord_text([it[3]])
+    big = [dict(it[0], titre=f"Exo {n}", detail="x" * 200) for n in range(40)]
+    assert len(D.discord_text(big)) <= 1900
+    # l'heure : 17 h 30, une seule fois par jour, rattrapé jusqu'à 21 h si le PC était éteint
+    old_state = D.STATE
+    D.STATE = pathlib.Path(tempfile.mkdtemp()) / "envoyes.json"
+    try:
+        cfg = {"devoirs_url": "https://x/devoirs", "devoirs_time": "17:30", "devoirs_push": True}
+        day = _dt.date.today()
+        at = lambda h, m: _dt.datetime.combine(day, _dt.time(h, m))
+        assert not D.due(cfg, at(17, 29)) and D.due(cfg, at(17, 30)) and D.due(cfg, at(20, 59)) and not D.due(cfg, at(21, 0))
+        assert not D.due(dict(cfg, devoirs_push=False), at(18, 0)) and not D.due(dict(cfg, devoirs_url=""), at(18, 0))
+        assert D._when({"devoirs_time": "18h"}) == _dt.time(18, 0) and D._when({"devoirs_time": "n'importe"}) == _dt.time(17, 30)
+        assert D.due(dict(cfg, devoirs_time="22:00"), at(22, 10)) and not D.due(dict(cfg, devoirs_time="22:00"), at(22, 31))
+        D._mark_sent()
+        assert not D.due(cfg, at(18, 0))  # déjà envoyé aujourd'hui
+    finally:
+        D.STATE = old_state
+    # envoi : vraie page lue, message privé au propriétaire relié
+    sent = []
+    old_get, old_send = D.requests.get, discordbot.send_owner
+
+    class R:
+        text, status_code = page, 200
+        def raise_for_status(self): pass
+    D.requests.get = lambda url, headers=None, timeout=None: R()
+    discordbot.send_owner = lambda t: sent.append(t) or True
+    try:
+        ok, txt = D.send_now({"devoirs_url": "https://x/devoirs"})
+        assert ok and txt == "Devoirs envoyés sur Discord : 3 à faire." and "📚" in sent[0], (ok, txt)
+        discordbot.send_owner = lambda t: False
+        ok, txt = D.send_now({"devoirs_url": "https://x/devoirs"})
+        assert not ok and "Discord n'est pas prêt" in txt
+        assert D.send_now({"devoirs_url": ""})[0] is False
+        assert D.say({"devoirs_url": "https://x/devoirs"}).startswith("3 devoirs à faire")
+    finally:
+        D.requests.get, discordbot.send_owner = old_get, old_send
+    discordbot.BOT = None
+    assert discordbot.send_owner("x") is False
+    # les phrases
+    from jarvis.router import clean, RULES
+    import re as _re
+    for ph in ("quels sont mes devoirs", "qu'est-ce que j'ai comme devoirs", "Jarvis, envoie-moi les devoirs sur Discord",
+               "mes devoirs pour demain"):
+        assert any(_re.search(p, clean(ph)) for p, _ in RULES), ph
+    assert "homework" in {t["function"]["name"] for t in brain.TOOLS}
+    print("devoirs OK")
+
+
 def test_bascule_gemini():
     """Rapports du 16/12 : Groq 429 puis Gemini en échec ; Groq 400 sur read_mail (« sender » à null)."""
     import json as _j
@@ -1789,5 +1854,5 @@ def test_bascule_gemini():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

@@ -182,6 +182,12 @@ RULES = [
     (r"^(cherche|recherche|tape)( moi)? (?P<q>.+?) sur google$", lambda m: actions.web_search(m.group("q"))),
     (r"(nouveau|nouvelle) (chat|conversation|discussion|session)( (sur|avec|dans))? (?P<ai>claude code|claude|chat ?gpt|gemini|perplexity|mistral|le chat)\b",
      _new_chat),
+    # devoirs (page « Mes devoirs ») : à voix haute, ou envoyés sur Discord
+    (r"^(envoie|renvoie|balance|mets)( moi)?( mes| les)? devoirs( du jour)? (sur|par|dans) (discord|mon telephone|le telephone|mon tel)$",
+     lambda m: (lambda c: __import__("jarvis.devoirs", fromlist=["x"]).send_now(c)[1])(config.load())),
+    (r"^(c'?est quoi |quels sont |qu'est ce que j'ai (comme|en) |j'ai quoi (comme|en) |dis moi |lis |donne moi )?"
+     r"(mes |les )?devoirs( de [a-z]+)?( a faire| du jour| pour demain| de la semaine)?$",
+     lambda m: __import__("jarvis.devoirs", fromlist=["x"]).say(config.load())),
     (r"^(ouvre|lance|affiche)( le| mon)? planning( partage)?$", lambda m: actions.open_app("planning partage")),
     (r"^(clique|clic|appuie|tape) (sur )?(?P<c>.+)$", lambda m: _click(m.group("c"))),
     (r"^(ouvre|selectionne|choisis|lance)( moi)? (?P<c>(le profil|la video|la conversation|la discussion|le lien|la playlist|la chaine|l'article|le message) .+)$",

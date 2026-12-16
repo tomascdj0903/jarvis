@@ -11,7 +11,7 @@ import requests
 
 log = logging.getLogger("jarvis")
 
-from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, usage, vision, weather  # imports statiques : embarqués dans le .exe
+from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, usage, vision, weather  # imports statiques : embarqués dans le .exe
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -142,6 +142,8 @@ TOOLS = [
     _tool("set_place", "Enregistre une adresse de l'utilisateur (kind = maison, travail, ecole ou le nom d'un lieu perso "
           "comme « salle de sport »). Pour « j'habite au… », « mon école c'est… ».", {"kind": S, "address": S},
           ["kind", "address"]),
+    _tool("homework", "Devoirs à faire (page « Mes devoirs »). send_discord = les envoyer sur Discord au lieu de les dire.",
+          {"send_discord": {"type": "boolean"}}),
     _tool("agenda", "Agenda de l'utilisateur (rendez-vous, cours, événements). when = « aujourd'hui », « demain », "
           "« vendredi », « cette semaine », « le 24 décembre »…", {"when": S}),
     _tool("app_usage", "Temps passé sur les applis (temps d'écran). app = une appli précise (vide = toutes), "
@@ -193,7 +195,7 @@ class Brain:
               "read_mail": "lit le mail", "agenda": "lit l'agenda", "clean_temp_files": "fait le ménage",
               "move_file": "déplace le fichier", "show_images": "cherche des images", "system_status": "examine le PC",
               "briefing": "prépare le point", "app_usage": "compte le temps d'écran", "history": "relit l'historique",
-              "remember": "retient", "forget": "oublie", "travel_time": "calcule le trajet", "set_place": "note l'adresse", "add_reminder": "note le rappel"}
+              "remember": "retient", "forget": "oublie", "travel_time": "calcule le trajet", "homework": "lit les devoirs", "set_place": "note l'adresse", "add_reminder": "note le rappel"}
 
     def _status(self, state, detail=None):
         try:
@@ -453,6 +455,7 @@ class Brain:
             "travel_time": lambda: (trajet.show_map(cfg, args["destination"], args.get("origin"), args.get("mode"))
                                     if args.get("show_map") else
                                     trajet.answer(cfg, args["destination"], args.get("origin"), args.get("mode"))),
+            "homework": lambda: devoirs.send_now(cfg)[1] if args.get("send_discord") else devoirs.say(cfg),
             "set_place": lambda: trajet.set_place(args["kind"], args["address"], cfg),
             "remember": lambda: memoire.remember(args["fact"], cfg),
             "forget": lambda: memoire.forget(args["what"]),
