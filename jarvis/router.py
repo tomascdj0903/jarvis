@@ -88,7 +88,35 @@ def _new_chat(m):
 
 from . import historique as _hist  # noqa: E402
 
+_FILE_WORDS = r"(?P<k>fichier|document|doc|photo|image|video|film|pdf|presentation|powerpoint|diapo|tableau|excel|word|texte)s?"
+_KIND = {"fichier": None, "document": None, "doc": None}
+
+
+def _files():
+    from . import fichiers
+    return fichiers
+
+
+def _open_file(m):
+    if m.group(1) == "lance" and m.group("k") in ("video", "film"):
+        return None  # « lance la vidéo de Squeezie » : c'est YouTube, pas un fichier
+    return _files().open_best(m.group("q"), _KIND.get(m.group("k"), m.group("k")), getattr(route, "confirm", None),
+                              config.load(), miss=False)
+
+
 RULES = [
+    # « le deuxième » : réponse à « J'en ai trouvé plusieurs, lequel ? » (seulement juste après la question)
+    (r"^(?:ouvre |prends |c'est |choisis )?(?:le |la )?(?:numero )?(?P<n>premier|premiere|1er|deuxieme|second|seconde|troisieme|1|2|3)(?: fichier| document| dossier)?$",
+     lambda m: _files().pick(m.group("n"), getattr(route, "confirm", None), config.load())),
+    # fichiers du PC par leur nom (index appris au démarrage) ; rien trouvé -> les autres règles / l'IA
+    (r"^(ouvre|affiche|montre|lance|retrouve moi et ouvre)( moi)? (le |la |les |l'|mon |ma |mes )" + _FILE_WORDS +
+     r" (de |du |d'|des |sur |qui s'appelle |nomme |intitule |appele )?(?P<q>.+)$",
+     lambda m: _open_file(m)),
+    (r"^(ou est|ou se trouve|ou sont|ou j'ai mis|ou ai je mis|trouve|retrouve|cherche)( moi)? (le |la |les |l'|mon |ma |mes )"
+     + _FILE_WORDS + r" (de |du |d'|des |sur |qui s'appelle |nomme |intitule |appele )?(?P<q>.+?)\??$",
+     lambda m: _files().where(m.group("q"), _KIND.get(m.group("k"), m.group("k")))),
+    (r"^(ou est|ou se trouve|ou sont|ou j'ai mis|ou ai je mis|ou j'ai range)( moi)? (mon |ma |mes |le |la |les |l')(?P<q>.+?)\??$",
+     lambda m: _files().where(m.group("q"))),
     (_hist.CLEAR, lambda m: _hist.clear()),
     (_hist.QUERY, lambda m: _hist.summary(m.group("w") or m.group("w2") or m.group("w3") or "aujourd'hui")),
     # temps passé sur les applis (avant la musique : « combien de temps j'ai joué à… »)
@@ -227,6 +255,9 @@ RULES = [
      lambda m: _open(m.group(2))),
     (r"^(ouvre|affiche|montre)( moi)? (mes |le dossier |mon dossier |les dossiers? )(?P<f>.+)$",
      lambda m: actions.open_folder(m.group("f"))),
+    # « ouvre mon rapport de stage » (sans dire « fichier ») : ni appli ni dossier -> fichiers du PC
+    (r"^(ouvre|affiche|montre)( moi)? (mon |ma |le |la |l')(?P<q>.+)$",
+     lambda m: _files().open_best(m.group("q"), None, getattr(route, "confirm", None), config.load(), miss=False)),
 ]
 
 

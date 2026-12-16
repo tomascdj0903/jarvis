@@ -894,6 +894,15 @@ def _key(name: str) -> str:
 
 
 def _search(query: str, cfg, dirs_only=False, limit=15, depth=4):
+    try:  # index des fichiers du PC (appris au démarrage) : instantané, tolère les fautes de reconnaissance
+        from . import fichiers
+        if fichiers.ready():
+            found = fichiers.paths(query, dirs_only=dirs_only, limit=limit)
+            if found:
+                return found
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("index des fichiers")
     q = _key(query)
     if not q:
         return []

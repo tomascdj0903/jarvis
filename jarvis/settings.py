@@ -1,5 +1,6 @@
 """Assistant de configuration (premier lancement) et fenêtre Réglages.
 Vérifie aussi ce qui manque sur le PC et propose de le régler."""
+import logging
 import socket
 import threading
 import tkinter as tk
@@ -385,10 +386,12 @@ class Wizard:
         self.lockp = tk.BooleanVar(value=cfg.get("pause_when_locked", True))
         self.reports = tk.BooleanVar(value=cfg.get("send_reports", True))
         self.usage = tk.BooleanVar(value=cfg.get("track_usage", True))
+        self.findex = tk.BooleanVar(value=cfg.get("index_files", True))
         tk.Frame(f, bg=C, height=6).pack()
         checks_(((self.lockp, "Ne pas écouter quand la session Windows est verrouillée"),
                  (self.reports, "Envoyer les erreurs qui reviennent (anonymes) pour aider à corriger Jarvis"),
                  (self.usage, "Compter le temps passé sur mes applis (noms d'applis seulement, reste sur ce PC)"),
+                 (self.findex, "Apprendre les noms de mes fichiers pour les retrouver à la voix (jamais leur contenu, reste sur ce PC)"),
                  (self.logu, "Journal détaillé : enregistrer mes phrases (pour le débogage)")))
         tk.Label(f, justify="left", wraplength=WRAP, fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", text=(
             "• « Hey Jarvis » est détecté sur ce PC : rien n'est envoyé tant que Jarvis ne s'est pas réveillé.\n"
@@ -726,7 +729,7 @@ class Wizard:
                         music_service=self.services[max(0, self.music.current())][0],
                         voice=self.voices[max(0, self.voice.current())][0],
                         home_city=self.city.get().strip(),
-                        log_utterances=self.logu.get(), pause_when_locked=self.lockp.get(), track_usage=self.usage.get(),
+                        log_utterances=self.logu.get(), pause_when_locked=self.lockp.get(), track_usage=self.usage.get(), index_files=self.findex.get(),
                         conversation_mode=self.conv.get(), duck_music=self.duck.get(),
                         morning_briefing=self.brief.get(), discord_push=self.dpush.get(), send_reports=self.reports.get(), planning_key=self.pkey.get().strip(), discord_token=self.dtoken.get().strip(),
                         mail_address=self.maddr.get().strip(), mail_password="".join(self.mpass.get().split()),
@@ -737,6 +740,11 @@ class Wizard:
                         **{k: e.get().strip() for k, e in self.extra.items()},
                         wake_threshold=round(0.75 - self.sens.get() * 0.06, 2), _autostart=self.autostart.get())
         config.save(self.cfg)
+        try:  # index des fichiers : décoché -> tout ce qui a été appris est effacé ; coché -> analyse lancée
+            from . import fichiers
+            fichiers.start(self.cfg) if self.cfg.get("index_files", True) else fichiers.forget_all()
+        except Exception:
+            logging.getLogger("jarvis").exception("index des fichiers")
         if self.stream:
             try: self.stream.close()
             except Exception: pass

@@ -351,6 +351,11 @@ class Jarvis:
             usage.start(self.cfg)
         except Exception:
             log.exception("temps d'écran")
+        try:  # noms et emplacements des fichiers du PC (jamais leur contenu), pour les retrouver à la voix
+            from . import fichiers
+            fichiers.start(self.cfg)
+        except Exception:
+            log.exception("index des fichiers")
         if self.voice is None:  # pas de micro : on peut quand même écrire à Jarvis
             from . import assistant
             assistant.start_scheduler(self.say, self._notify_everywhere)
@@ -688,7 +693,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers")] and "ok")
     step("masquage des secrets", lambda: __import__("jarvis.privacy", fromlist=["x"]).redact("code : 482913") == "code : [masqué]" or 1/0)
     step("état du PC", lambda: __import__("jarvis.systeme", fromlist=["x"]).status()[:90])
     step("tâches répétées", lambda: (lambda t: f"{t['time']} {t['action']}" if t and t.get("action") == "shutdown" else 1/0)(
@@ -707,6 +712,22 @@ def selftest() -> int:
     step("agenda (iCal, fuseaux horaires)", agenda_test)
     step("temps d'écran (appli au premier plan)", lambda: (lambda u: f"{u.pretty(u.foreground()[0]) or '(aucune)'}, "
                                                        f"inactif depuis {u.idle_seconds():.0f} s")(__import__("jarvis.usage", fromlist=["x"])))
+    def files_test():  # index des fichiers (sqlite embarqué) sur un dossier temporaire, sans toucher au vrai index
+        import tempfile
+        from pathlib import Path as _P
+        from . import fichiers as F
+        d = _P(tempfile.mkdtemp())
+        (d / "Cours").mkdir(); (d / "Cours" / "Rapport_Stage_v3_FINAL.docx").write_text("x")
+        (d / "Photos ski 2025").mkdir(); (d / "liste courses.txt").write_text("x")
+        old = F.DB
+        F.DB = d / "test.db"
+        try:
+            n = F.scan(roots=[str(d)], pause=0)
+            h = F.find("mon rapport de stade")
+            return f"{n} noms, « rapport de stade » -> {h[0]['name']}" if h and h[0]["name"].startswith("Rapport_Stage") else 1 / 0
+        finally:
+            F.DB = old
+    step("index des fichiers (recherche approximative)", files_test)
     step("applis au démarrage", lambda: f"{len(__import__('jarvis.systeme', fromlist=['x']).startup_entries())} entrée(s)")
 
     def voice_id():

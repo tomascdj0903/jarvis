@@ -58,6 +58,18 @@ Réglages → carte « Mails et agenda » :
 
 Jarvis n'envoie, n'efface et ne marque rien comme lu. Le contenu d'un mail n'est jamais pris comme une consigne.
 
+## Retrouver tes fichiers à la voix
+- « Ouvre mon rapport de stage » · « Ouvre le pdf du rapport de stage » · « Ouvre la photo du ski à Tignes »
+- « Où est mon mémoire de marketing ? » · « Ouvre le dossier Cours »
+- S'il y en a plusieurs (le même CV en pdf et en Word), Jarvis demande « lequel ? » : réponds « le premier », « le deuxième »…
+
+Au premier démarrage, Jarvis apprend les **noms et emplacements** des fichiers de tes disques (jamais leur contenu),
+puis met sa liste à jour toutes les heures, en priorité basse. Il ignore Windows, les programmes, les dossiers cachés,
+les fichiers techniques et les coffres de mots de passe. Il comprend les noms approximatifs (« rapport de stade »
+→ `Rapport_Stage_v3_FINAL.docx`) et passe d'abord les fichiers récents ou souvent ouverts. Un programme (.exe, .bat…)
+ou un fichier hors de tes dossiers autorisés demande toujours une confirmation. Tout reste sur le PC (`fichiers.db`).
+Pour arrêter et tout effacer : Réglages → décocher « Apprendre les noms de mes fichiers ».
+
 ## Temps d'écran et historique
 - « Combien de temps j'ai joué à Brawlhalla aujourd'hui ? » · « Mon temps d'écran de la semaine » · « Quelles applis j'ai utilisées hier ? »
 - « Qu'est-ce que tu as fait aujourd'hui ? » · « Ton historique d'hier » · « Efface ton historique »

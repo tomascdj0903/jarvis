@@ -124,4 +124,42 @@ try:
 finally:
     subprocess.run(["shutdown", "/a"], capture_output=True)  # sécurité : jamais d'extinction de la machine de test
     del R.route.confirm
+
+# 7. index des fichiers : VRAIE analyse de tous les disques de la machine, puis recherche à la voix (approximative)
+import sqlite3  # noqa: E402
+from jarvis import fichiers as F, config as C  # noqa: E402
+docs = C.known_folder("Documents")
+plant = [os.path.join(docs, "Cours Jarvis Test", "Rapport_Stage_v3_FINAL.docx"),
+         os.path.join(docs, "Exposé Histoire Révolution.pptx")]
+for p in plant:
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "w").write("x")
+F.DB = type(F.DB)(tempfile.mkdtemp()) / "fichiers.db"
+F.OPENS = F.DB.with_name("ouverts.json")
+roots = F.default_roots(C.load())
+t0 = time.time()
+n = F.scan(C.load(), pause=0)
+took = time.time() - t0
+print(f"7. index des fichiers : {n} noms appris en {took:.0f} s sur {roots}")
+assert n > 1000 and took < 900, (n, took)
+con = sqlite3.connect(str(F.DB))
+bad = con.execute("SELECT COUNT(*) FROM f WHERE lower(path) LIKE '%\\windows\\system32\\%' "
+                  "OR lower(path) LIKE '%\\appdata\\%' OR lower(path) LIKE '%\\program files%'").fetchone()[0]
+con.close()
+assert bad == 0, f"{bad} fichiers système indexés"
+t0 = time.time()
+h = F.find("mon rapport de stade")
+print(f"   « mon rapport de stade » -> {h[0]['path'] if h else None} ({(time.time() - t0) * 1000:.0f} ms)")
+assert h and h[0]["path"].lower() == plant[0].lower(), h
+h = F.find("expose histoire revolution", "powerpoint")
+assert h and h[0]["path"].lower() == plant[1].lower(), h
+print("   ", F.where("rapport de stage"))
+opened = []
+F._startfile = opened.append
+R.route.confirm = lambda q: True
+print("   ", R.route("ouvre mon exposé d'histoire sur la révolution"))
+assert opened and opened[-1].lower() == plant[1].lower(), opened
+del R.route.confirm
+for p in plant:
+    os.remove(p)
 print("OUTILS PC OK")

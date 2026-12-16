@@ -656,6 +656,98 @@ def test_taches():
     print("tâches répétées OK")
 
 
+def test_index_fichiers():
+    """Index des fichiers : noms appris, recherche approximative (fautes de reconnaissance), genres, choix, sécurité."""
+    import tempfile, pathlib, time as _t
+    from jarvis import fichiers as F, brain
+    from jarvis.router import looks_like_command
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    disk = tmp / "disque"
+    files = ["Documents/Cours/Rapport_Stage_v3_FINAL.docx", "Documents/Cours/Rapport stage annexes.pdf",
+             "Documents/Cours/Mémoire Marketing International.docx", "Documents/Budget 2026.xlsx",
+             "Images/Vacances Ski Tignes 2025/IMG_2041.jpg", "Images/Photo ski Tignes.jpg",
+             "Vidéos/Anniversaire Léa.mp4", "Bureau/CV Tomas.pdf", "Bureau/CV Tomas.docx",
+             "Bureau/Installer Jeu.exe", "Bureau/coffre.kdbx", "Jeux/Brawlhalla/data.pak",
+             "Windows/System32/notepad.exe", "AppData/Local/truc.txt", "node_modules/x/index.js",
+             ".cache/secret.txt", "Projets/Jarvis/LisezMoi.txt"]
+    for f in files:
+        p = disk / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("contenu jamais lu")
+    old_db, old_opens, old_start = F.DB, F.OPENS, F._startfile
+    F.DB, F.OPENS = tmp / "fichiers.db", tmp / "ouverts.json"
+    opened = []
+    F._startfile = opened.append
+    old_load, old_confirm = config.load, getattr(route, "confirm", None)
+    try:
+        assert F.find("rapport") == [] and not F.ready()
+        n = F.scan(roots=[str(disk)], pause=0)
+        names = {h[1] for h in __import__("sqlite3").connect(str(F.DB)).execute("SELECT path, name FROM f")}
+        assert "Rapport_Stage_v3_FINAL.docx" in names and "CV Tomas.pdf" in names and "Cours" in names, names
+        for bad in ("notepad.exe", "truc.txt", "index.js", "secret.txt", "data.pak", "coffre.kdbx"):
+            assert bad not in names, bad  # dossiers système, techniques, cachés ; fichiers de jeu ; coffre à mots de passe
+        assert n == len(names), (n, len(names))
+        # tokens et score
+        assert F.tokens("Rapport_StageV3-FINAL") == ["rapport", "stage", "v", "3", "final"]
+        # recherche : nom exact, approximatif (« stade » entendu pour « stage »), accents, majuscules
+        assert F.find("mon rapport de stage")[0]["name"] == "Rapport_Stage_v3_FINAL.docx"
+        assert F.find("rapport de stade")[0]["name"] == "Rapport_Stage_v3_FINAL.docx"
+        assert F.find("memoire marketing")[0]["name"].startswith("Mémoire Marketing")
+        assert F.find("le budget 2026")[0]["name"] == "Budget 2026.xlsx"
+        assert F.find("anniversaire de lea")[0]["name"] == "Anniversaire Léa.mp4"
+        assert F.find("zorglub xylophone") == []
+        # genre demandé : le pdf / la photo
+        assert F.find("rapport stage", "pdf")[0]["name"] == "Rapport stage annexes.pdf"
+        assert F.find("ski tignes", "photo")[0]["name"] in ("Photo ski Tignes.jpg", "Vacances Ski Tignes 2025")
+        # dossiers seulement (open_folder)
+        assert F.paths("cours", dirs_only=True)[0].endswith("Cours")
+        # ouvrir : dans les dossiers autorisés -> tout de suite
+        cfg = dict(config.DEFAULTS, allowed_folders=[str(disk)])
+        assert F.open_best("rapport de stade", None, None, cfg) == "J'ouvre Rapport_Stage_v3_FINAL."
+        assert opened[-1].endswith("Rapport_Stage_v3_FINAL.docx")
+        # plusieurs résultats presque pareils -> « lequel ? » puis « le deuxième »
+        r = F.open_best("cv tomas", None, None, cfg)
+        assert r.startswith("J'en ai trouvé plusieurs : le premier, CV Tomas dans") and "Lequel ?" in r, r
+        config.load = lambda: cfg
+        route.confirm = lambda q: True
+        assert route("le deuxième") in ("J'ouvre CV Tomas.", ) and opened[-1].endswith(("CV Tomas.docx", "CV Tomas.pdf"))
+        assert route("le deuxième") is None  # plus de question en attente : la phrase part ailleurs
+        # un programme ne se lance JAMAIS sans confirmation ; hors dossiers autorisés -> confirmation aussi
+        asked = []
+        assert F.open_best("installer jeu", None, lambda q: asked.append(q) or False, cfg) == "D'accord, je n'ouvre rien."
+        assert asked and "lancer le programme" in asked[0], asked
+        asked.clear()
+        assert F.open_best("rapport de stage", None, lambda q: asked.append(q) or True, dict(cfg, allowed_folders=[])) == "J'ouvre Rapport_Stage_v3_FINAL."
+        assert asked and "ouvrir « Rapport_Stage_v3_FINAL »" in asked[0], asked
+        # fichier déplacé depuis l'analyse
+        (disk / "Documents/Budget 2026.xlsx").unlink()
+        assert "n'est plus là" in F.open_best("budget 2026", None, None, cfg)
+        # le routeur : 0 token
+        n_open = len(opened)
+        assert route("ouvre mon rapport de stage") == "J'ouvre Rapport_Stage_v3_FINAL." and len(opened) == n_open + 1
+        assert route("Jarvis, ouvre le pdf du rapport de stage") == "J'ouvre Rapport stage annexes."
+        assert route("ouvre la vidéo anniversaire de Léa") == "J'ouvre Anniversaire Léa."
+        w = route("où est mon mémoire marketing ?")
+        assert w.startswith("Mémoire Marketing International est dans") and "Cours" in w, w
+        assert route("ouvre le fichier zorglub xylophone") is None  # rien trouvé : l'IA essaie
+        assert route("lance la vidéo de squeezie") is None  # comme avant : l IA (YouTube), jamais un fichier local
+        assert route("montre moi des photos de chats") == "IMG:chats"  # le web, comme avant
+        assert looks_like_command("ouvre mon rapport de stage") and looks_like_command("où est mon fichier budget")
+        # le cerveau : outil open_file
+        b = brain.Brain(dict(cfg), lambda t: None, lambda q: True)
+        assert b._run_tool("open_file", {"name": "memoire marketing"}) == "J'ouvre Mémoire Marketing International."
+        assert b._run_tool("open_file", {"name": "zorglub"}).startswith("Je ne trouve aucun fichier")
+        assert any(t["function"]["name"] == "open_file" for t in brain.TOOLS)
+        # les fichiers souvent ouverts passent devant
+        assert F._opens()[opened[-1]] >= 1
+        # case décochée : tout est effacé
+        assert F.forget_all() == "Liste des fichiers effacée." and not F.ready() and not F.OPENS.exists()
+    finally:
+        F.DB, F.OPENS, F._startfile = old_db, old_opens, old_start
+        config.load, route.confirm = old_load, old_confirm
+    print("index des fichiers OK")
+
+
 if __name__ == "__main__":
     pass
 
@@ -1410,8 +1502,100 @@ def test_etats_orbe():
         assert st in src, st
     print("états de l'orbe OK")
 
+def test_index_fichiers():
+    """Index des fichiers : noms appris, recherche approximative (fautes de reconnaissance), genres, choix, sécurité."""
+    import tempfile, pathlib, time as _t
+    from jarvis import fichiers as F, brain
+    from jarvis.router import looks_like_command
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    disk = tmp / "disque"
+    files = ["Documents/Cours/Rapport_Stage_v3_FINAL.docx", "Documents/Cours/Rapport stage annexes.pdf",
+             "Documents/Cours/Mémoire Marketing International.docx", "Documents/Budget 2026.xlsx",
+             "Images/Vacances Ski Tignes 2025/IMG_2041.jpg", "Images/Photo ski Tignes.jpg",
+             "Vidéos/Anniversaire Léa.mp4", "Bureau/CV Tomas.pdf", "Bureau/CV Tomas.docx",
+             "Bureau/Installer Jeu.exe", "Bureau/coffre.kdbx", "Jeux/Brawlhalla/data.pak",
+             "Windows/System32/notepad.exe", "AppData/Local/truc.txt", "node_modules/x/index.js",
+             ".cache/secret.txt", "Projets/Jarvis/LisezMoi.txt"]
+    for f in files:
+        p = disk / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("contenu jamais lu")
+    old_db, old_opens, old_start = F.DB, F.OPENS, F._startfile
+    F.DB, F.OPENS = tmp / "fichiers.db", tmp / "ouverts.json"
+    opened = []
+    F._startfile = opened.append
+    old_load, old_confirm = config.load, getattr(route, "confirm", None)
+    try:
+        assert F.find("rapport") == [] and not F.ready()
+        n = F.scan(roots=[str(disk)], pause=0)
+        names = {h[1] for h in __import__("sqlite3").connect(str(F.DB)).execute("SELECT path, name FROM f")}
+        assert "Rapport_Stage_v3_FINAL.docx" in names and "CV Tomas.pdf" in names and "Cours" in names, names
+        for bad in ("notepad.exe", "truc.txt", "index.js", "secret.txt", "data.pak", "coffre.kdbx"):
+            assert bad not in names, bad  # dossiers système, techniques, cachés ; fichiers de jeu ; coffre à mots de passe
+        assert n == len(names), (n, len(names))
+        # tokens et score
+        assert F.tokens("Rapport_StageV3-FINAL") == ["rapport", "stage", "v", "3", "final"]
+        # recherche : nom exact, approximatif (« stade » entendu pour « stage »), accents, majuscules
+        assert F.find("mon rapport de stage")[0]["name"] == "Rapport_Stage_v3_FINAL.docx"
+        assert F.find("rapport de stade")[0]["name"] == "Rapport_Stage_v3_FINAL.docx"
+        assert F.find("memoire marketing")[0]["name"].startswith("Mémoire Marketing")
+        assert F.find("le budget 2026")[0]["name"] == "Budget 2026.xlsx"
+        assert F.find("anniversaire de lea")[0]["name"] == "Anniversaire Léa.mp4"
+        assert F.find("zorglub xylophone") == []
+        # genre demandé : le pdf / la photo
+        assert F.find("rapport stage", "pdf")[0]["name"] == "Rapport stage annexes.pdf"
+        assert F.find("ski tignes", "photo")[0]["name"] in ("Photo ski Tignes.jpg", "Vacances Ski Tignes 2025")
+        # dossiers seulement (open_folder)
+        assert F.paths("cours", dirs_only=True)[0].endswith("Cours")
+        # ouvrir : dans les dossiers autorisés -> tout de suite
+        cfg = dict(config.DEFAULTS, allowed_folders=[str(disk)])
+        assert F.open_best("rapport de stade", None, None, cfg) == "J'ouvre Rapport_Stage_v3_FINAL."
+        assert opened[-1].endswith("Rapport_Stage_v3_FINAL.docx")
+        # plusieurs résultats presque pareils -> « lequel ? » puis « le deuxième »
+        r = F.open_best("cv tomas", None, None, cfg)
+        assert r.startswith("J'en ai trouvé plusieurs : le premier, CV Tomas dans") and "Lequel ?" in r, r
+        config.load = lambda: cfg
+        route.confirm = lambda q: True
+        assert route("le deuxième") in ("J'ouvre CV Tomas.", ) and opened[-1].endswith(("CV Tomas.docx", "CV Tomas.pdf"))
+        assert route("le deuxième") is None  # plus de question en attente : la phrase part ailleurs
+        # un programme ne se lance JAMAIS sans confirmation ; hors dossiers autorisés -> confirmation aussi
+        asked = []
+        assert F.open_best("installer jeu", None, lambda q: asked.append(q) or False, cfg) == "D'accord, je n'ouvre rien."
+        assert asked and "lancer le programme" in asked[0], asked
+        asked.clear()
+        assert F.open_best("rapport de stage", None, lambda q: asked.append(q) or True, dict(cfg, allowed_folders=[])) == "J'ouvre Rapport_Stage_v3_FINAL."
+        assert asked and "ouvrir « Rapport_Stage_v3_FINAL »" in asked[0], asked
+        # fichier déplacé depuis l'analyse
+        (disk / "Documents/Budget 2026.xlsx").unlink()
+        assert "n'est plus là" in F.open_best("budget 2026", None, None, cfg)
+        # le routeur : 0 token
+        n_open = len(opened)
+        assert route("ouvre mon rapport de stage") == "J'ouvre Rapport_Stage_v3_FINAL." and len(opened) == n_open + 1
+        assert route("Jarvis, ouvre le pdf du rapport de stage") == "J'ouvre Rapport stage annexes."
+        assert route("ouvre la vidéo anniversaire de Léa") == "J'ouvre Anniversaire Léa."
+        w = route("où est mon mémoire marketing ?")
+        assert w.startswith("Mémoire Marketing International est dans") and "Cours" in w, w
+        assert route("ouvre le fichier zorglub xylophone") is None  # rien trouvé : l'IA essaie
+        assert route("lance la vidéo de squeezie") is None  # comme avant : l IA (YouTube), jamais un fichier local
+        assert route("montre moi des photos de chats") == "IMG:chats"  # le web, comme avant
+        assert looks_like_command("ouvre mon rapport de stage") and looks_like_command("où est mon fichier budget")
+        # le cerveau : outil open_file
+        b = brain.Brain(dict(cfg), lambda t: None, lambda q: True)
+        assert b._run_tool("open_file", {"name": "memoire marketing"}) == "J'ouvre Mémoire Marketing International."
+        assert b._run_tool("open_file", {"name": "zorglub"}).startswith("Je ne trouve aucun fichier")
+        assert any(t["function"]["name"] == "open_file" for t in brain.TOOLS)
+        # les fichiers souvent ouverts passent devant
+        assert F._opens()[opened[-1]] >= 1
+        # case décochée : tout est effacé
+        assert F.forget_all() == "Liste des fichiers effacée." and not F.ready() and not F.OPENS.exists()
+    finally:
+        F.DB, F.OPENS, F._startfile = old_db, old_opens, old_start
+        config.load, route.confirm = old_load, old_confirm
+    print("index des fichiers OK")
+
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

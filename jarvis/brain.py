@@ -11,7 +11,7 @@ import requests
 
 log = logging.getLogger("jarvis")
 
-from . import actions, agenda, assistant, historique, mail, memoire, privacy, systeme, taches, usage, vision, weather  # imports statiques : embarqués dans le .exe
+from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, usage, vision, weather  # imports statiques : embarqués dans le .exe
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -67,7 +67,10 @@ TOOLS = [
           {"percent": {"type": "integer"}}, ["percent"]),
     _tool("play_music", "Lance un titre, un artiste ou un style de musique sur le service de musique de l'utilisateur.",
           {"query": S}, ["query"]),
-    _tool("find_files", "Cherche des fichiers par nom dans les dossiers autorisés.", {"query": S}, ["query"]),
+    _tool("open_file", "Ouvre un fichier ou dossier de l'utilisateur d'après son nom, même approximatif ou mal entendu "
+          "(« mon rapport de stage », « la photo du ski »). Jarvis connaît tous les fichiers du PC. À préférer à "
+          "find_files + open_path.", {"name": S, "kind": {"type": "string", "enum": ["", "photo", "video", "pdf", "word", "excel", "powerpoint", "audio"]}}, ["name"]),
+    _tool("find_files", "Cherche des fichiers par nom sur tout le PC (index des noms de fichiers).", {"query": S}, ["query"]),
     _tool("open_path", "Ouvre un fichier ou dossier par son chemin complet.", {"path": S}, ["path"]),
     _tool("open_folder", "Ouvre un DOSSIER de fichiers par son nom, seulement si l'utilisateur dit « dossier » (bureau, téléchargements… ou n'importe quel dossier de l'utilisateur, "
           "recherché automatiquement, même mal orthographié ou sans tirets).",
@@ -169,7 +172,7 @@ class Brain:
 
     # ce que l'orbe affiche pendant qu'un outil tourne
     STATUS = {"open_app": "ouvre l'appli", "close_app": "ferme l'appli", "play_music": "lance la musique",
-              "find_files": "cherche les fichiers", "open_path": "ouvre le fichier", "open_folder": "ouvre le dossier",
+              "find_files": "cherche les fichiers", "open_file": "cherche le fichier", "open_path": "ouvre le fichier", "open_folder": "ouvre le dossier",
               "click_on": "clique", "look_at_screen": "regarde l'écran", "ask_web": "cherche sur internet",
               "get_weather": "regarde la météo", "web_search": "cherche sur internet", "type_text": "écrit",
               "screenshot": "capture l'écran", "organize_downloads": "range", "check_mail": "lit les mails",
@@ -381,6 +384,7 @@ class Brain:
             "set_brightness": lambda: a.set_brightness(args["percent"]),
             "play_music": lambda: a.play_music(args["query"], cfg.get("music_service", "youtube")),
             "find_files": lambda: a.find_files(args["query"], cfg),
+            "open_file": lambda: fichiers.open_best(args["name"], args.get("kind") or None, self.confirm, cfg),
             "open_path": lambda: a.open_path(args["path"], cfg),
             "open_folder": lambda: a.open_folder(args["name"], cfg),
             "organize_downloads": lambda: a.organize_downloads(cfg),
