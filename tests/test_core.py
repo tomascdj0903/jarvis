@@ -1721,6 +1721,26 @@ def test_trajets():
         T.geocode("12 rue de la Paix à Nice"); T.geocode("12 rue de la Paix à Nice")
         assert sum("nominatim" in c for c in calls) == n
         assert "home_address" in T.config.SECRETS and "other_places" in T.config.SECRETS  # chiffrées (DPAPI)
+        # lieu sans chemin piéton vers un arrêt (vrai cas : l'aéroport de Nice) -> on se cale sur l'arrêt voisin
+        seen = []
+
+        def fake2(url, params=None, headers=None, timeout=None):
+            seen.append(dict(params or {}))
+            if url.endswith("/geocode"):
+                return R([{"id": "lda_aeroport_t2", "lat": 43.6600, "lon": 7.2140, "name": "Aéroport T2"}])
+            if params["toPlace"] == "lda_aeroport_t2":
+                return R({"itineraries": [{"startTime": "2026-12-16T13:00:00Z", "endTime": "2026-12-16T13:30:00Z", "duration": 1800,
+                                           "legs": [{"mode": "TRAM", "routeShortName": "L2", "headsign": "Aéroport", "to": {"name": "Aéroport T2"}}]}]})
+            return R({"itineraries": [], "direct": [], "debugOutput": {"n_start_offsets": 63, "n_dest_offsets": 0}})
+        T.requests.get = fake2
+        try:
+            tt = T.transit((43.697, 7.270), (43.6598, 7.2137), names=("Place Masséna, Nice", "Aéroport Nice Côte d'Azur"))
+            assert tt["best"] and "le tram L2 direction Aéroport" in T.describe(tt["best"]), tt
+            assert seen[-1]["fromPlace"] == "43.697,7.27" and seen[-1]["toPlace"] == "lda_aeroport_t2", seen
+            assert T.transit((43.697, 7.270), (43.6598, 7.2137))["best"] is None  # sans nom : pas d'invention
+        finally:
+            T.requests.get = fake_get
+
     finally:
         T.requests.get, T.CACHE, T.config.save = old_get, old_cache, old_save
     print("trajets OK")

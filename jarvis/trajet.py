@@ -200,11 +200,20 @@ def osrm(a, b, profile):
         return None
 
 
-def transit(a, b, when=None):
-    """Meilleur trajet en transports (arrivée au plus tôt) + trajet direct à pied, d'après Transitous."""
-    params = {"fromPlace": f"{a[0]},{a[1]}", "toPlace": f"{b[0]},{b[1]}", "detailedTransfers": "false"}
-    if when:
-        params["time"] = when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _near_stop(pt, name):
+    """Arrêt de bus/tram le plus proche d'un lieu (aéroport, campus…) quand la carte n'y relie aucun chemin à pied."""
+    try:
+        r = requests.get(f"{TRANSITOUS}/v1/geocode", params={"text": name, "type": "STOP", "place": f"{pt[0]},{pt[1]}",
+                                                             "language": "fr"}, headers=UA, timeout=TIMEOUT)
+        for s in (r.json() if r.ok else [])[:5]:
+            if abs(s["lat"] - pt[0]) < 0.015 and abs(s["lon"] - pt[1]) < 0.02:  # moins d'environ 1,5 km
+                return s.get("id")
+    except Exception:
+        pass
+    return None
+
+
+def _plan(params):
     versions = [_plan_version["v"]] if _plan_version["v"] else ["v6", "v5", "v4", "v3", "v2", "v1"]
     for v in versions:
         try:
@@ -216,12 +225,37 @@ def transit(a, b, when=None):
         if not r.ok:
             return None
         _plan_version["v"] = v
-        d = r.json()
-        its = [i for i in d.get("itineraries") or [] if any(l.get("mode") not in WALKS for l in i.get("legs", []))]
-        best = min(its, key=lambda i: str(i.get("endTime", ""))) if its else None
-        walk = next((i for i in d.get("direct") or [] if all(l.get("mode") in WALKS for l in i.get("legs", []))), None)
-        return {"best": best, "walk": walk}
+        return r.json()
     return None
+
+
+def transit(a, b, when=None, names=None):
+    """Meilleur trajet en transports (arrivée au plus tôt) + trajet direct à pied, d'après Transitous.
+    names = (nom du départ, nom de l'arrivée) : sert à se caler sur l'arrêt le plus proche si besoin."""
+    params = {"fromPlace": f"{a[0]},{a[1]}", "toPlace": f"{b[0]},{b[1]}", "detailedTransfers": "false"}
+    if when:
+        params["time"] = when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    d = _plan(params)
+    if d is None:
+        return None
+
+    def pick(d):
+        its = [i for i in d.get("itineraries") or [] if any(l.get("mode") not in WALKS for l in i.get("legs", []))]
+        return min(its, key=lambda i: str(i.get("endTime", ""))) if its else None
+    best = pick(d)
+    walk = next((i for i in d.get("direct") or [] if all(l.get("mode") in WALKS for l in i.get("legs", []))), None)
+    dbg = d.get("debugOutput") or {}
+    if not best and names:  # lieu sans chemin piéton vers un arrêt (ex. l'aéroport de Nice) : on part de l'arrêt voisin
+        p2 = dict(params)
+        for key, pt, nm, off in (("fromPlace", a, names[0], "n_start_offsets"), ("toPlace", b, names[1], "n_dest_offsets")):
+            if nm and not dbg.get(off):
+                sid = _near_stop(pt, nm)
+                if sid:
+                    p2[key] = sid
+        if p2 != params:
+            d2 = _plan(p2)
+            best = pick(d2) if d2 else None
+    return {"best": best, "walk": walk}
 
 
 def describe(it) -> str:
@@ -318,7 +352,7 @@ def answer(cfg, destination, origin=None, mode=None, when=None) -> str:
     if mode in ("walk", "bike", "car"):
         r = None
         if mode == "walk":
-            t = transit(a, b, when)
+            t = transit(a, b, when, (o[2], d[2]))
             w = (t or {}).get("walk")
             r = (w.get("duration"), sum(l.get("distance") or 0 for l in w.get("legs", []))) if w else None
         r = r or osrm(a, b, mode)
@@ -327,7 +361,7 @@ def answer(cfg, destination, origin=None, mode=None, when=None) -> str:
         how = {"walk": "à pied", "bike": "à vélo", "car": "en voiture"}[mode]
         dist = f" ({_km(r[1])})" if r[1] else ""
         return f"{head} {how} : {_dur(r[0])}{dist}."
-    t = transit(a, b, when)
+    t = transit(a, b, when, (o[2], d[2]))
     if mode == "transit":
         if not t:
             return "Je n'arrive pas à joindre le service des transports en commun. Réessayez dans un instant."
