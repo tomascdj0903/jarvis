@@ -125,10 +125,24 @@ class Jarvis:
                     "lancé", "ouvert", "fermé", "réglé", "lecture", "pause", "minuteur")))
         else:
             log.info("routeur local")
+        self._remember_action(text, reply, typed)
         self.say(reply)
         feedback.check_reply(self.cfg, text, reply)
         self._last_exchange = (text, reply)
         return follow_up
+
+    def _remember_action(self, text, reply, typed):
+        """Historique (« qu'est-ce que tu as fait aujourd'hui ? ») : tout sauf les questions sur l'historique."""
+        try:
+            from . import historique
+            from .router import clean
+            t = clean(text)
+            if historique.QUERY.match(t) or historique.CLEAR.match(t):
+                return
+            src = "téléphone" if getattr(self._ctx, "quiet", False) else "écrit" if typed else "voix"
+            historique.add(text, reply, src, self.cfg)
+        except Exception:
+            log.exception("historique")
 
     def type_now(self):
         """Clic sur une bulle / « ✎ Écrire » / menu : écrire une commande au lieu de la dire."""
@@ -147,8 +161,7 @@ class Jarvis:
             self.process(text, typed=True)
         except Exception as e:
             log.exception("commande écrite")
-            self.hud.set("idle")
-            self.hud.notify(f"Erreur : {str(e)[:80]}", 8)
+            self.show_error(e)
         finally:
             self._ctx.typed = False
 
@@ -245,6 +258,15 @@ class Jarvis:
         if self.cfg.get("show_hud", True):
             self.hud.set(state, level)
 
+    def on_brain_status(self, state, detail=None):
+        """« réfléchit » (l'IA) / « action » (un outil tourne) : l'orbe montre ce que fait Jarvis."""
+        if self.cfg.get("show_hud", True) and not getattr(self._ctx, "quiet", False):
+            self.hud.set(state, 0, None, detail)
+
+    def show_error(self, msg):
+        """Orbe rouge + message quelques secondes, puis retour en veille."""
+        self.hud.set("error", 0, f"Erreur : {str(msg)[:100]}")
+
     def say(self, text):
         if getattr(self._ctx, "quiet", False):  # commande venue du téléphone : la réponse part dans Discord
             log.info("JARVIS (téléphone): %s", _privacy(text, self.cfg))
@@ -320,9 +342,15 @@ class Jarvis:
             self.voice = None
             self.root.after(0, lambda: messagebox.showerror("J.A.R.V.I.S.", f"Micro ou détecteur indisponible :\n{e}"))
         self.brain = Brain(self.cfg, self.say, self.confirm)
+        self.brain.on_status = self.on_brain_status
         from . import router as _r
         _r.route.confirm = self.confirm  # « clique sur… » demande toujours confirmation
         self._start_remote()
+        try:  # temps passé sur les applis (noms d'applis seulement, reste sur le PC)
+            from . import usage
+            usage.start(self.cfg)
+        except Exception:
+            log.exception("temps d'écran")
         if self.voice is None:  # pas de micro : on peut quand même écrire à Jarvis
             from . import assistant
             assistant.start_scheduler(self.say, self._notify_everywhere)
@@ -421,9 +449,10 @@ class Jarvis:
                         announced = True
                 elif fails <= 2:
                     self.say("Désolé, un problème est survenu.")
-                self.hud.set("idle")
-                if not audio:
-                    self.hud.notify(f"Erreur : {msg[:80]}", 8)
+                if audio:
+                    self.hud.set("idle")
+                else:
+                    self.show_error(msg)
                 _t.sleep(min(60, 2 ** min(fails, 6)))  # 2, 4, 8… 60 s : jamais de boucle folle
 
     def _rollback(self):
@@ -659,7 +688,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique")] and "ok")
     step("masquage des secrets", lambda: __import__("jarvis.privacy", fromlist=["x"]).redact("code : 482913") == "code : [masqué]" or 1/0)
     step("état du PC", lambda: __import__("jarvis.systeme", fromlist=["x"]).status()[:90])
     step("tâches répétées", lambda: (lambda t: f"{t['time']} {t['action']}" if t and t.get("action") == "shutdown" else 1/0)(
@@ -676,6 +705,8 @@ def selftest() -> int:
         agenda._cache.update(url=None)
         return f"{len(evs)} cours le lundi {evs[0]['start']:%d/%m %H:%M}" if len(evs) == 1 else 1 / 0
     step("agenda (iCal, fuseaux horaires)", agenda_test)
+    step("temps d'écran (appli au premier plan)", lambda: (lambda u: f"{u.pretty(u.foreground()[0]) or '(aucune)'}, "
+                                                       f"inactif depuis {u.idle_seconds():.0f} s")(__import__("jarvis.usage", fromlist=["x"])))
     step("applis au démarrage", lambda: f"{len(__import__('jarvis.systeme', fromlist=['x']).startup_entries())} entrée(s)")
 
     def voice_id():

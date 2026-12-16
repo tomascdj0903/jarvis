@@ -58,6 +58,18 @@ Réglages → carte « Mails et agenda » :
 
 Jarvis n'envoie, n'efface et ne marque rien comme lu. Le contenu d'un mail n'est jamais pris comme une consigne.
 
+## Temps d'écran et historique
+- « Combien de temps j'ai joué à Brawlhalla aujourd'hui ? » · « Mon temps d'écran de la semaine » · « Quelles applis j'ai utilisées hier ? »
+- « Qu'est-ce que tu as fait aujourd'hui ? » · « Ton historique d'hier » · « Efface ton historique »
+
+Jarvis note seulement le **nom** de l'appli au premier plan (jamais le titre des fenêtres), et ne compte rien quand
+personne n'est devant le PC (sauf vidéo ou jeu en plein écran). Tout reste sur le PC (`usage.json`, 35 jours ;
+`historique.jsonl`, 14 jours, secrets masqués). Pour arrêter : Réglages → décocher « Compter le temps passé sur mes applis ».
+
+## L'orbe
+À L'ÉCOUTE (cyan) · ANALYSE (or, règles locales) · RÉFLÉCHIT (or, l'IA pense) · le nom de l'action en cours
+(« OUVRE L'APPLI… », « CHERCHE SUR INTERNET… ») · J.A.R.V.I.S. quand il parle · ERREUR (rouge, quelques secondes).
+
 ## Écrire au lieu de parler
 Clique sur la **bulle** de Jarvis (ou sur « ✎ Écrire » sous l'orbe, ou clic droit sur l'orbe, ou menu de l'icône
 près de l'horloge → « Écrire à Jarvis… ») : tape ta commande, Entrée pour envoyer, Échap pour fermer.

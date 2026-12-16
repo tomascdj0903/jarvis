@@ -73,20 +73,31 @@ from jarvis.app import splash  # noqa: E402
 clicks = {"listen": 0, "type": 0}
 hud = HUD(root, on_click=lambda: clicks.__setitem__("listen", clicks["listen"] + 1),
           on_type=lambda: clicks.__setitem__("type", clicks["type"] + 1))
-for name, st, lvl, txt, note in (
-        ("orbe_veille.png", "idle", 0, None, "Dites « Hey Jarvis », appuyez sur Ctrl+Alt+J ou cliquez sur l'orbe"),
-        ("orbe_ecoute.png", "listening", 0.7, "", None),
-        ("orbe_analyse.png", "thinking", 0, "mets la musique de Stromae et baisse un peu le volume", None),
-        ("orbe_parle.png", "speaking", 0, "C'est parti : Alors on danse de Stromae, volume à 40 %.", None)):
+for name, st, lvl, txt, note, det in (
+        ("orbe_veille.png", "idle", 0, None, "Dites « Hey Jarvis », appuyez sur Ctrl+Alt+J ou cliquez sur l'orbe", None),
+        ("orbe_ecoute.png", "listening", 0.7, "", None, None),
+        ("orbe_analyse.png", "thinking", 0, "mets la musique de Stromae et baisse un peu le volume", None, None),
+        ("orbe_reflechit.png", "ai", 0, "c'est quoi la capitale de l'Australie", None, None),
+        ("orbe_action.png", "tool", 0, "ouvre Discord", None, "ouvre l'appli"),
+        ("orbe_erreur.png", "error", 0, "Erreur : pas de connexion internet", None, None),
+        ("orbe_parle.png", "speaking", 0, "C'est parti : Alors on danse de Stromae, volume à 40 %.", None, None)):
     if note:
         hud.notify(note, 30)
     else:
         hud.note_until = 0
-    hud.set(st, lvl, txt)
+    hud.set(st, lvl, txt, det)
     pump(1.2)
+    assert hud.state == st, (st, hud.state)
     x, y = hud.win.winfo_rootx(), hud.win.winfo_rooty()
     ImageGrab.grab(bbox=(x, y, x + hud.W, y + hud.H)).save(os.path.join(OUT, name))
     print("capture :", name)
+# l'erreur ne reste que quelques secondes, et le micro ne la cache pas avant
+hud.set("error", 0, "Erreur : test"); pump(0.3); hud.set("idle"); pump(0.3)
+assert hud.state == "error", hud.state
+hud.error_until = time.time(); pump(0.3)
+assert hud.state == "idle" and hud.text == "", (hud.state, hud.text)
+print("états de l'orbe (réfléchit, action, erreur) OK")
+hud.set("speaking", 0, "C'est parti : Alors on danse de Stromae, volume à 40 %."); pump(0.5)
 
 # --- écrire au lieu de parler ---
 # 1. clic sur la bulle = saisie ; clic sur l'orbe = écoute ; clic droit = saisie
@@ -208,6 +219,15 @@ try:
     assert os.path.exists(old)
     os.remove(old)
     assert not getattr(J._ctx, "quiet", False) and not getattr(J._ctx, "ask", None)
+    # 6. historique : chaque commande est notée (avec sa source), sauf les questions sur l'historique
+    from jarvis import historique as H
+    lines = H._read_lines()
+    assert lines and lines[-1]["src"] == "téléphone" and lines[-1]["rep"] == "Nettoyage annulé.", lines[-2:]
+    assert any(l["src"] == "écrit" and l["req"] == "quelle heure est-il" for l in lines), lines[-5:]
+    n = len(lines)
+    rep = J.remote_command("qu'est-ce que tu as fait aujourd'hui", lambda q: True)
+    print("historique :", rep[:160])
+    assert rep.startswith("Aujourd'hui,") and "Nettoyage annulé" in rep and len(H._read_lines()) == n, rep
 finally:
     messagebox.askyesno = real_ask
     del R.route.confirm

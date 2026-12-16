@@ -86,7 +86,20 @@ def _new_chat(m):
     return f"Nouvelle conversation ouverte sur {svc.title()}."
 
 
+from . import historique as _hist  # noqa: E402
+
 RULES = [
+    (_hist.CLEAR, lambda m: _hist.clear()),
+    (_hist.QUERY, lambda m: _hist.summary(m.group("w") or m.group("w2") or m.group("w3") or "aujourd'hui")),
+    # temps passé sur les applis (avant la musique : « combien de temps j'ai joué à… »)
+    (r"^(combien de temps|cb de temps)( est ce que)?( j'?ai| ai je| je suis reste| suis je reste)?( passe| joue| ete| reste)? "
+     r"(sur|a|au|dans|devant) (?P<app>.+?)( (?P<w>aujourd'hui|hier|cette semaine|la semaine|cette journee))?$",
+     lambda m: _usage().app_time(m.group("app"), m.group("w") or "aujourd'hui")),
+    (r"^(mon |quel est mon |c'?est quoi mon |donne moi mon |dis moi mon )?temps (d'ecran|devant l'ecran|sur le pc|sur l'ordi)"
+     r"( (?P<w>aujourd'hui|d'hier|hier|de la semaine|cette semaine))?$|"
+     r"^(sur )?(quelles|quels) (applis|applications|logiciels)( est ce que)? (j'?ai|ai je) (utilise|utilisees|le plus utilise|passe du temps)"
+     r"( (?P<w2>aujourd'hui|hier|cette semaine))?$",
+     lambda m: _usage().summary(m.group("w") or m.group("w2") or "aujourd'hui")),
     # Jarvis lui-même se met en veille (jamais l'ordinateur)
     (r"^(?:(?:non|allez|ok|bon|bah|eh|he)\s+)*(?:jarvis\s+)?(mets toi|met toi|passe|va|retourne)( en)? (veille|pause|sommeil)$|^(?:(?:non|allez|ok|bon|bah|eh|he)\s+)*(?:jarvis\s+)?(dors|tais toi|chut|repose toi|veille|en veille|silence radio)$",
      lambda m: "Je me mets en veille. Appelez-moi quand vous voulez."),
@@ -223,6 +236,11 @@ def _cancel_stop():
     slept = taches.cancel_pending()
     actions.system("cancel_shutdown")
     return "Mise en veille annulée." if slept else "Arrêt annulé."
+
+
+def _usage():
+    from . import usage
+    return usage
 
 
 def _sys():

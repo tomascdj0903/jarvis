@@ -7,9 +7,13 @@ import tkinter as tk
 
 BG = "#010203"  # rendue transparente
 CYAN, GOLD, WHITE, DIM = "#29D8FF", "#FFB547", "#E8FBFF", "#12324A"
-DISC, PANEL, GREY = "#050C16", "#06111D", "#8FA8B8"
-LABELS = {"listening": "À L'ÉCOUTE", "thinking": "ANALYSE", "speaking": "J.A.R.V.I.S."}
-HEADERS = {"thinking": "VOUS", "speaking": "JARVIS"}
+DISC, PANEL, GREY, RED = "#050C16", "#06111D", "#8FA8B8", "#FF4D5E"
+# états : veille, écoute, analyse (règles locales), réfléchit (l'IA), action (un outil tourne), parle, erreur
+LABELS = {"listening": "À L'ÉCOUTE", "thinking": "ANALYSE", "ai": "RÉFLÉCHIT", "tool": "ACTION",
+          "speaking": "J.A.R.V.I.S.", "error": "ERREUR"}
+HEADERS = {"thinking": "VOUS", "ai": "VOUS", "tool": "VOUS", "speaking": "JARVIS", "error": "PROBLÈME"}
+BUSY = ("thinking", "ai", "tool")   # l'orbe tourne en or : Jarvis travaille
+ERROR_SECONDS = 4                    # l'erreur reste affichée puis l'orbe revient en veille
 
 
 def mix(a, b, t):
@@ -43,6 +47,7 @@ class HUD:
         self.idle_until = 0
         self.q = queue.Queue()
         self.state, self.level, self.t, self.text = "idle", 0.0, 0.0, ""
+        self.detail, self.error_until = "", 0.0  # nom de l'action en cours ; fin de l'affichage d'erreur
         self.smooth = 0.0  # niveau du micro lissé (évite que l'orbe tremble)
         w = tk.Toplevel(root)
         w.overrideredirect(True)
@@ -133,15 +138,23 @@ class HUD:
     def notify(self, text, seconds=6):
         self.note, self.note_until = text, time.time() + seconds
 
-    def set(self, state, level=0.0, text=None):
-        self.q.put((state, level, text))
+    def set(self, state, level=0.0, text=None, detail=None):
+        """detail : ce que Jarvis fait (« ouvre une appli ») pour l'état « tool »."""
+        self.q.put((state, level, text, detail))
 
     def _tick(self):
         while not self.q.empty():
-            s, lvl, txt = self.q.get()
+            s, lvl, txt, det = self.q.get()
+            if s == "idle" and self.state == "error" and time.time() < self.error_until:
+                continue  # le micro ne cache pas un message d'erreur qu'on n'a pas eu le temps de lire
             self.state, self.level = s, lvl
+            self.detail = det or ""
+            if s == "error":
+                self.error_until = time.time() + ERROR_SECONDS
             if txt is not None:
                 self.text = txt
+        if self.state == "error" and time.time() >= self.error_until:
+            self.state, self.text = "idle", ""
         self.smooth += (self.level - self.smooth) * 0.35
         noting = time.time() < self.note_until
         if self.state == "idle" and not self.show_idle and not noting:
@@ -244,16 +257,41 @@ class HUD:
                               fill=mix(DIM, CYAN, 0.35 + 0.65 * min(1, lvl * 1.5)), width=2)
 
         # disque de fond et anneau segmenté
+        busy, err = st in BUSY, st == "error"
+        core = RED if err else CYAN
+        if err:  # petite secousse au début de l'erreur
+            left = self.error_until - time.time()
+            cx += 4 * math.sin(t * 40) * max(0.0, left - (ERROR_SECONDS - 0.6)) / 0.6
         R = 72
-        c.create_oval(cx - R - 4, cy - R - 4, cx + R + 4, cy + R + 4, fill=DISC, outline=mix(DISC, CYAN, 0.35), width=1)
-        speed = 120 if st == "thinking" else 25
-        seg = GOLD if st == "thinking" else CYAN
+        c.create_oval(cx - R - 4, cy - R - 4, cx + R + 4, cy + R + 4, fill=DISC, outline=mix(DISC, core, 0.35), width=1)
+        speed = {"thinking": 120, "ai": 70, "tool": 160, "error": 0}.get(st, 25)
+        seg = RED if err else GOLD if busy else CYAN
         for i in range(12):
+            lit = seg
+            if st == "ai":  # l'IA réfléchit : une lumière fait le tour des segments
+                lit = mix(seg, DISC, 0.55) if (i - int(t * 8)) % 12 > 2 else mix(seg, WHITE, 0.45)
             c.create_arc(cx - R + 3, cy - R + 3, cx + R - 3, cy + R - 3, start=i * 30 + t * speed, extent=20,
-                         style="arc", outline=seg if i % 3 else mix(seg, WHITE, 0.5), width=5)
+                         style="arc", outline=lit if i % 3 else mix(lit, WHITE, 0.5), width=5)
         R2 = 58
-        c.create_arc(cx - R2, cy - R2, cx + R2, cy + R2, start=-t * (200 if st == "thinking" else 40),
-                     extent=290, style="arc", outline=CYAN if st == "thinking" else GOLD, width=2)
+        if st == "tool":  # une action tourne : deux anneaux en sens inverse, comme un engrenage
+            c.create_arc(cx - R2, cy - R2, cx + R2, cy + R2, start=-t * 260, extent=120, style="arc",
+                         outline=CYAN, width=3)
+            c.create_arc(cx - R2, cy - R2, cx + R2, cy + R2, start=-t * 260 + 180, extent=120, style="arc",
+                         outline=CYAN, width=3)
+            for k in range(8):
+                a = math.radians(k * 45 + t * 90)
+                c.create_line(cx + 50 * math.cos(a), cy + 50 * math.sin(a), cx + 55 * math.cos(a),
+                              cy + 55 * math.sin(a), fill=GOLD, width=3)
+        elif st == "ai":  # trois points qui orbitent
+            c.create_arc(cx - R2, cy - R2, cx + R2, cy + R2, start=-t * 40, extent=290, style="arc",
+                         outline=mix(DISC, CYAN, 0.6), width=2)
+            for k in range(3):
+                a = t * 2.2 + k * 2.094
+                px, py = cx + R2 * math.cos(a), cy + R2 * math.sin(a)
+                c.create_oval(px - 4, py - 4, px + 4, py + 4, fill=WHITE if k == 0 else GOLD, outline="")
+        else:
+            c.create_arc(cx - R2, cy - R2, cx + R2, cy + R2, start=-t * (200 if busy else 0 if err else 40),
+                         extent=290, style="arc", outline=RED if err else CYAN if busy else GOLD, width=2)
 
         # ondes qui partent du centre quand Jarvis parle
         if st == "speaking":
@@ -265,25 +303,27 @@ class HUD:
         # cœur lumineux
         for k in range(6):
             r = (44 - k * 6.5) * (0.82 + 0.35 * pulse)
-            c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=mix(DISC, CYAN, 0.18 + k * 0.15), outline="")
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=mix(DISC, core, 0.18 + k * 0.15), outline="")
         rh = 9 * (0.8 + 0.5 * pulse)
         c.create_oval(cx - rh, cy - rh, cx + rh, cy + rh, fill=WHITE, outline="")
 
-        # triangle du réacteur (comme le logo)
-        pts = []
-        for k in range(3):
-            a = math.radians(-90 + k * 120)
-            pts += [cx + 27 * math.cos(a), cy + 27 * math.sin(a)]
-        c.create_polygon(pts, outline=WHITE, fill="", width=3, joinstyle="round")
+        if err:  # un « ! » à la place du triangle
+            c.create_line(cx, cy - 24, cx, cy + 6, fill=WHITE, width=6, capstyle="round")
+            c.create_oval(cx - 4, cy + 14, cx + 4, cy + 22, fill=WHITE, outline="")
+        else:  # triangle du réacteur (comme le logo)
+            pts = []
+            for k in range(3):
+                a = math.radians(-90 + k * 120)
+                pts += [cx + 27 * math.cos(a), cy + 27 * math.sin(a)]
+            c.create_polygon(pts, outline=WHITE, fill="", width=3, joinstyle="round")
 
         # libellé d'état sous l'orbe
-        label = LABELS.get(st, "")
-        if st == "thinking":
+        label = (self.detail.upper()[:30] if st == "tool" and self.detail else LABELS.get(st, ""))
+        if busy:
             label += "." * (int(t * 4) % 4)
-        c.create_text(cx, cy + 101, text=label, fill=GOLD if st == "thinking" else CYAN,
-                      font=("Segoe UI Black", 9))
+        accent = RED if err else GOLD if busy else CYAN
+        c.create_text(cx, cy + 101, text=label, fill=accent, font=("Segoe UI Black", 9))
 
         if self.text:
             txt = self.text if len(self.text) < 140 else self.text[:137] + "…"
-            self._bubble(txt, cx - 100, cy, mix(DISC, CYAN, 0.45), HEADERS.get(st),
-                         GOLD if st == "thinking" else CYAN)
+            self._bubble(txt, cx - 100, cy, mix(DISC, RED if err else CYAN, 0.45), HEADERS.get(st), accent)

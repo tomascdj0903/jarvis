@@ -1327,8 +1327,91 @@ def test_infos_du_jour():
         brain.weather.ask_web = real
     print("infos du jour OK")
 
+
+def test_temps_ecran_historique():
+    """Temps passé sur les applis (relevés, inactivité, plein écran, réponses) et historique des actions."""
+    import tempfile, pathlib, datetime as _dt, json as _j
+    from jarvis import usage as U, historique as H, brain
+    from jarvis.router import looks_like_command
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    U.FILE, U._data = tmp / "usage.json", None
+    # relevés : appli au premier plan, rien si personne devant le PC (sauf plein écran), jamais Jarvis lui-même
+    assert U.sample(lambda: ("Brawlhalla.exe", False), lambda: 3) == "Brawlhalla"
+    assert U.sample(lambda: ("chrome.exe", False), lambda: 3) == "Chrome"
+    assert U.sample(lambda: ("chrome.exe", False), lambda: 600) is None
+    assert U.sample(lambda: ("vlc.exe", True), lambda: 600) == "VLC"
+    assert U.sample(lambda: ("Jarvis.exe", False), lambda: 1) is None and U.sample(lambda: ("", False), lambda: 1) is None
+    today, yday = _dt.date.today(), _dt.date.today() - _dt.timedelta(days=1)
+    assert route("quel est mon temps d'écran") .startswith("Je n'ai rien compté")
+    U.add("Brawlhalla", 4500); U.add("Chrome", 2 * 3600 + 600); U.add("Discord", 1800); U.add("Spotify", 20)
+    U.add("Brawlhalla", 1200, yday)
+    U.flush()
+    assert _j.loads(U.FILE.read_text())[today.isoformat()]["Brawlhalla"] == 4500
+    U._data = None  # relu depuis le disque
+    assert route("combien de temps j'ai joué à Brawlhalla aujourd'hui ?") == "Vous avez passé 1 h 15 sur Brawlhalla aujourd'hui."
+    assert route("combien de temps sur brawlhalla hier") == "Vous avez passé 20 min sur Brawlhalla hier."
+    assert route("combien de temps j'ai passé sur Discord") == "Vous avez passé 30 min sur Discord aujourd'hui."
+    assert route("combien de temps sur Netflix") == "Je n'ai pas vu Netflix aujourd'hui."
+    s = route("mon temps d'écran")
+    assert s == "Temps d'écran aujourd'hui : 3 h 55. Surtout Chrome 2 h 10, Brawlhalla 1 h 15, Discord 30 min.", s
+    assert "Brawlhalla 1 h 35" in route("temps d'écran de la semaine")
+    assert route("quelles applis j'ai utilisé aujourd'hui").startswith("Temps d'écran aujourd'hui")
+    b = brain.Brain(dict(config.DEFAULTS, groq_api_key="k", llm_model="m"), lambda t: None, lambda q: True)
+    assert b._run_tool("app_usage", {"app": "chrome"}).startswith("Vous avez passé 2 h 10 sur Chrome")
+    assert b._run_tool("app_usage", {}).startswith("Temps d'écran aujourd'hui")
+    assert route("lance Brawlhalla") == "open:brawlhalla"  # la musique / les applis ne sont pas touchées
+    # historique
+    H.FILE = tmp / "historique.jsonl"
+    assert route("qu'est-ce que tu as fait aujourd'hui ?") == "Je n'ai rien fait aujourd'hui."
+    at = lambda h, m, d=today: _dt.datetime.combine(d, _dt.time(h, m))
+    H.add("mets du Stromae", "Lecture de Alors on danse.", "voix", when=at(9, 10))
+    H.add("éteins l'écran dans 5 min", "C'est fait.", "écrit", when=at(9, 12))
+    H.add("monte le son", "Volume à 60 %.", "téléphone", when=at(10, 5))
+    H.add("mon code wifi est 482913", "Votre code de vérification est 482913.", "voix", when=at(10, 6))
+    H.add("", "Rappel : sortir les poubelles", "rappel", when=at(19, 0))
+    H.add("lance Discord", "J'ouvre Discord.", "voix", when=at(20, 0, yday))
+    r = route("qu'est-ce que tu as fait aujourd'hui")
+    assert r.startswith("Aujourd'hui, 5 commandes : à 9 h 10, Lecture de Alors on danse ;") and "à 9 h 12 (écrit), « éteins l'écran dans 5 min »" in r, r
+    assert "à 10 h 05 (téléphone), Volume à 60 %" in r and "Rappel : sortir les poubelles" in r and "482913" not in r, r
+    assert route("ton historique d'hier") == "Hier, 1 commande : à 20 h 00, J'ouvre Discord.", route("ton historique d'hier")
+    assert "Discord" not in route("qu'est-ce que tu as fait ce matin") and "9 h 10" in route("qu'est-ce que tu as fait ce matin")
+    assert b._run_tool("history", {"when": "hier"}).startswith("Hier")
+    assert looks_like_command("qu'est-ce que tu as fait aujourd'hui") and looks_like_command("mon temps d'écran")
+    assert route("efface ton historique") == "Historique effacé." and route("ton historique").startswith("Je n'ai rien fait")
+    print("temps d'écran et historique OK")
+
+
+def test_etats_orbe():
+    """L'orbe suit ce que fait le cerveau : « réfléchit » pendant l'IA, « action » + nom pendant un outil."""
+    import json as _j
+    from jarvis import brain
+    seq = [{"tool_calls": [{"id": "1", "function": {"name": "open_app", "arguments": _j.dumps({"name": "discord"})}}]},
+           {"content": "J'ouvre Discord."}]
+
+    class R:
+        def __init__(self, m): self.m = m; self.status_code = 200; self.ok = True; self.text = ""; self.headers = {}
+        def json(self): return {"choices": [{"message": self.m}]}
+    old = brain.requests.post
+    brain.requests.post = lambda *a, **k: R(seq.pop(0))
+    try:
+        b = brain.Brain(dict(config.DEFAULTS, groq_api_key="x"), print, lambda q: True)
+        seen = []
+        b.on_status = lambda st, d=None: seen.append((st, d))
+        b._run_tool = lambda n, a: "Discord ouvert."
+        assert b.ask("ouvre discord stp") == "J'ouvre Discord."
+        assert seen == [("ai", None), ("tool", "ouvre l'appli"), ("ai", None)], seen
+        b.on_status = lambda st, d=None: 1 / 0  # une orbe en panne ne bloque jamais la réponse
+        seq[:] = [{"content": "Bonjour."}]
+        assert b.ask("salut") == "Bonjour."
+    finally:
+        brain.requests.post = old
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "hud.py"), encoding="utf-8").read()
+    for st in ('"ai"', '"tool"', '"error"', "RÉFLÉCHIT", "ERREUR", "ERROR_SECONDS"):
+        assert st in src, st
+    print("états de l'orbe OK")
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

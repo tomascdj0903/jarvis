@@ -11,7 +11,7 @@ import requests
 
 log = logging.getLogger("jarvis")
 
-from . import actions, agenda, assistant, mail, memoire, privacy, systeme, taches, vision, weather  # imports statiques : embarqués dans le .exe
+from . import actions, agenda, assistant, historique, mail, memoire, privacy, systeme, taches, usage, vision, weather  # imports statiques : embarqués dans le .exe
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -127,6 +127,10 @@ TOOLS = [
     _tool("read_mail", "Lit le dernier mail reçu, ou le dernier d'un expéditeur (sender = nom ou adresse).", {"sender": S}),
     _tool("agenda", "Agenda de l'utilisateur (rendez-vous, cours, événements). when = « aujourd'hui », « demain », "
           "« vendredi », « cette semaine », « le 24 décembre »…", {"when": S}),
+    _tool("app_usage", "Temps passé sur les applis (temps d'écran). app = une appli précise (vide = toutes), "
+          "when = « aujourd'hui », « hier » ou « cette semaine ».", {"app": S, "when": S}),
+    _tool("history", "Ce que Jarvis a fait (actions, commandes) aujourd'hui ou hier. when = « aujourd'hui » ou « hier ».",
+          {"when": S}),
     _tool("remember", "Retient durablement une info sur l'utilisateur, quand il le demande (« retiens que mon frère "
           "s'appelle Hugo », « n'oublie pas que je suis allergique aux noix »). fact = l'info telle qu'il la dit, à la 1re personne.",
           {"fact": S}, ["fact"]),
@@ -161,6 +165,25 @@ class Brain:
     def __init__(self, cfg, speak, confirm):
         self.cfg, self.speak, self.confirm = cfg, speak, confirm
         self.history = []
+        self.on_status = None  # l'orbe : « réfléchit » (l'IA) / « action » (un outil tourne)
+
+    # ce que l'orbe affiche pendant qu'un outil tourne
+    STATUS = {"open_app": "ouvre l'appli", "close_app": "ferme l'appli", "play_music": "lance la musique",
+              "find_files": "cherche les fichiers", "open_path": "ouvre le fichier", "open_folder": "ouvre le dossier",
+              "click_on": "clique", "look_at_screen": "regarde l'écran", "ask_web": "cherche sur internet",
+              "get_weather": "regarde la météo", "web_search": "cherche sur internet", "type_text": "écrit",
+              "screenshot": "capture l'écran", "organize_downloads": "range", "check_mail": "lit les mails",
+              "read_mail": "lit le mail", "agenda": "lit l'agenda", "clean_temp_files": "fait le ménage",
+              "move_file": "déplace le fichier", "show_images": "cherche des images", "system_status": "examine le PC",
+              "briefing": "prépare le point", "app_usage": "compte le temps d'écran", "history": "relit l'historique",
+              "remember": "retient", "forget": "oublie", "add_reminder": "note le rappel"}
+
+    def _status(self, state, detail=None):
+        try:
+            if self.on_status:
+                self.on_status(state, detail)
+        except Exception:
+            log.exception("orbe")
 
     LANG = {"fr": "Réponds en français.", "pt": "Responde em português de Portugal.", "en": "Answer in English."}
     TXT = {"confirm": {"fr": "Je dois {what}. Vous confirmez ?", "pt": "Vou {what}. Confirma?",
@@ -393,6 +416,9 @@ class Brain:
             "check_mail": lambda: mail.summary(cfg),
             "read_mail": lambda: mail.read(cfg, args.get("sender", "")),
             "agenda": lambda: agenda.summary(cfg, args.get("when") or "aujourd'hui"),
+            "app_usage": lambda: (usage.app_time(args["app"], args.get("when") or "aujourd'hui") if args.get("app")
+                                  else usage.summary(args.get("when") or "aujourd'hui")),
+            "history": lambda: historique.summary(args.get("when") or "aujourd'hui"),
             "remember": lambda: memoire.remember(args["fact"], cfg),
             "forget": lambda: memoire.forget(args["what"]),
             "recurring_task": lambda: taches.handle(args["request"], self.confirm) or (
@@ -427,6 +453,7 @@ class Brain:
         tainted, last, done_list = False, "", []
         results_summary = ""
         for _ in range(4):  # quelques tours d'outils max
+            self._status("ai")
             try:
                 msg = self._call(messages, tools=not tainted)
             except Exception:
@@ -450,6 +477,7 @@ class Brain:
                 if tainted and name not in actions.READERS:
                     result = "Refusé : action bloquée après lecture d'un contenu extérieur."
                 else:
+                    self._status("tool", self.STATUS.get(name, "action"))
                     result = self._run_tool(name, args)
                 # aucun secret (clé, mot de passe, code SMS, carte…) ne part chez l'IA ni dans le journal
                 result = privacy.redact(str(result), self.cfg)

@@ -107,6 +107,14 @@ def due():
     return hit
 
 
+def _hist(text, source):
+    try:
+        from . import historique
+        historique.add("", text, source)
+    except Exception:
+        pass
+
+
 def start_scheduler(say, notify):
     def run():
         import time
@@ -116,12 +124,14 @@ def start_scheduler(say, notify):
                     late = (dt.datetime.now() - dt.datetime.fromisoformat(r["when"])).total_seconds() > 300
                     msg = f"Rappel{' (en retard)' if late else ''} : {r['text']}"
                     notify(msg, 20)
+                    _hist(msg, "rappel")
                     say(msg)
             except Exception:
                 pass
             try:  # tâches répétées (« tous les soirs à 22h, éteins l'ordi »)
                 from . import taches
                 for task in taches.due():
+                    _hist(taches.describe(task), "tâche")
                     taches.run(task, say, notify)
             except Exception:
                 import logging
