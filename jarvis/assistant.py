@@ -245,7 +245,25 @@ def briefing(user_name: str = "") -> str:
     if today:
         parts.append(f"Vous avez {len(today)} rappel{'s' if len(today) > 1 else ''} aujourd'hui : "
                      + ", ".join(f"{i['text']} à {dt.datetime.fromisoformat(i['when']):%H:%M}" for i in today[:3]) + ".")
-    if config.load().get("planning_key"):
+    cfg = config.load()
+    if cfg.get("agenda_url"):
+        try:
+            from . import agenda
+            a = agenda.summary(cfg, "aujourd'hui")
+            if not a.startswith(("Rien", "Je n'arrive", "L'adresse", "Ce lien", "Votre agenda")):
+                parts.append("Au programme. " + a.split(" : ", 1)[-1])
+        except Exception:
+            pass
+    if cfg.get("mail_address") and cfg.get("mail_password"):
+        try:
+            from . import mail
+            count, last = mail.unread(cfg, 2)
+            if count:
+                parts.append(f"Vous avez {count} nouveau{'x' if count > 1 else ''} mail{'s' if count > 1 else ''}"
+                             + (f", dont un de {last[0]['from']}." if last else "."))
+        except Exception:
+            pass
+    if cfg.get("planning_key"):
         d = planning_devoirs()
         if not d.startswith(("Rien", "Je n'arrive", "La clé", "Planning partagé ne")):
             parts.append(d)

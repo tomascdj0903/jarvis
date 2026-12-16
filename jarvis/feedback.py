@@ -1,10 +1,10 @@
-"""Rapports d'erreurs récurrentes, pour que Jarvis s'améliore tout seul.
+"""Rapports d'erreurs récurrentes, pour aider à corriger Jarvis.
 
 Sur CHAQUE PC (même sans compte Claude) : quand une même erreur revient (outil qui échoue, phrase non
 comprise, plantage), Jarvis la note dans %APPDATA%\\Jarvis\\a_corriger.jsonl puis envoie un rapport court et
 anonyme (version, type d'erreur, phrase masquée) vers une table « boîte aux lettres » en écriture seule.
-Chaque soir, une tâche planifiée Claude lit ces rapports, corrige le code, teste et publie la mise à jour :
-tous les PC la reçoivent ensuite par la mise à jour automatique habituelle.
+Les corrections sont faites à la main (plus de correction automatique), puis publiées : tous les PC les reçoivent
+ensuite par la mise à jour automatique habituelle.
 Désactivable dans Réglages → Vie privée.
 """
 import datetime

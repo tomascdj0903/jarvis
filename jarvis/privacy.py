@@ -31,6 +31,10 @@ _PATTERNS = [
 _LABELLED = re.compile(
     r"(?i)\b(mot de passe|mots de passe|mdp|password|passwd|passcode|pwd|code pin|cvv|cvc|cryptogramme)"
     r"(\s*(?:est|is|:|=|-|vaut)?\s*)([^\s,;]{3,})")
+# « mot de passe Gmail est hunter2 », « mdp du wifi : abc123 » (un ou deux mots entre le libellé et la valeur)
+_LABELLED_QUAL = re.compile(
+    r"(?i)\b(mot de passe|mots de passe|mdp|password|code pin|code secret)"
+    r"((?:\s+(?:de |du |de la |d'|pour |sur |of |for )?[\w'-]{2,20}){1,2}\s*(?:\best\b|\bis\b|:|=|\bc'est\b)\s*)([^\s,;]{3,})")
 # mots plus courants (« un pin », « un secret ») : masqués seulement avec un signe « : », « = » ou « est »
 _LABELLED_WEAK = re.compile(
     r"(?i)\b(pin|secret|cl[ée] api|cl[ée] secr[èe]te|api[ _-]?key|access[ _-]?token|auth[ _-]?token|token|jeton)"
@@ -81,6 +85,7 @@ def redact(text, cfg=None) -> str:
     # sans « : » ni « est », seule une valeur qui ressemble à un mot de passe est masquée (pas « mot de passe oublié »)
     t = _LABELLED.sub(lambda m: m.group(1) + m.group(2) + HIDDEN
                       if m.group(2).strip() or re.search(r"[\d@#$%&*!?_.+=/-]", m.group(3)) else m.group(0), t)
+    t = _LABELLED_QUAL.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, t)
     t = _LABELLED_WEAK.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, t)
     t = _OTP.sub(_otp, t)
 

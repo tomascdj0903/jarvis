@@ -1,0 +1,141 @@
+"""Mémoire longue : « retiens que mon frère s'appelle Hugo », « oublie que… », « qu'est-ce que tu sais sur moi ? ».
+
+Les souvenirs restent sur ce PC (%APPDATA%\\Jarvis\\memoire.json). Ils sont donnés à l'IA à chaque question
+(sans les secrets : un mot de passe ou un code n'est jamais retenu)."""
+import datetime as dt
+import json
+import re
+import threading
+import unicodedata
+
+from . import config
+
+FILE = config.APP_DIR / "memoire.json"
+MAX = 100
+_lock = threading.Lock()
+
+_START = r"^\W*(?:(?:hey|he|hé|ok|dis|et)\W+)?(?:jarvis\W+)?(?:s'il te pla[iî]t\W+)?"
+REMEMBER = re.compile(_START + r"(?:retiens(?: bien)?|souviens[- ]toi|rappelle[- ]toi|m[ée]morise|garde en (?:t[êe]te|m[ée]moire)|"
+                      r"n'oublie (?:pas|jamais)|note bien|sache)\s+(?:bien\s+)?(?:que|qu')\s*(?P<f>.+)$", re.I)
+FORGET = re.compile(_START + r"(?:oublie|efface|supprime)\s+(?:le fait\s+)?(?:que|qu')\s*(?P<f>.+)$", re.I)
+FORGET_ALL = re.compile(r"^(oublie|efface|supprime|vide|reinitialise)( moi)? (tout ce que tu sais (sur|de) moi|"
+                        r"tous (mes|tes) souvenirs|ta memoire|toute ta memoire|tout ce que tu as retenu)$")
+LIST = re.compile(r"^(qu'?est ce que |que |dis moi ce que )?(tu sais|sais tu|tu connais|connais tu) (de|sur) moi$|"
+                  r"^(qu'?est ce que |dis moi ce que )?(tu as|t'?as|as tu) retenu( quoi)?( sur moi| de moi)?$|"
+                  r"^(tu te souviens|te souviens tu) de quoi( sur moi)?$|"
+                  r"^(quels sont |liste |lis |montre |dis moi )?(tes|mes) souvenirs$")
+
+
+def _norm(t):
+    t = "".join(c for c in unicodedata.normalize("NFD", str(t).lower()) if unicodedata.category(c) != "Mn")
+    t = re.sub(r"[’`]", "'", t)
+    t = re.sub(r"[^\w\s']", " ", t)
+    t = re.sub(r"\b(hey|he|ok|dis|jarvis|s'il te plait|stp)\b", " ", t)
+    return re.sub(r"\s+", " ", t.replace("-", " ")).strip()
+
+
+def load():
+    try:
+        data = json.loads(FILE.read_text(encoding="utf-8"))
+        return [x for x in data if isinstance(x, dict) and x.get("fait")]
+    except Exception:
+        return []
+
+
+def _save(items):
+    FILE.write_text(json.dumps(items[-MAX:], ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _clean_fact(f):
+    f = re.sub(r"\s+", " ", f.strip()).strip(" .!?,;:")
+    return f[:1].lower() + f[1:] if f[:2] != f[:2].upper() else f
+
+
+def remember(fact: str, cfg=None) -> str:
+    from . import privacy
+    fact = _clean_fact(fact)
+    if len(fact) < 3:
+        return "Que dois-je retenir ?"
+    if privacy.redact(fact, cfg) != fact:
+        return "Je ne retiens pas les mots de passe, codes ou numéros de carte : ils restent avec vous."
+    with _lock:
+        items = load()
+        n = _norm(fact)
+        items = [i for i in items if _norm(i["fait"]) != n]
+        items.append({"fait": fact, "t": dt.datetime.now().isoformat(timespec="seconds")})
+        _save(items)
+    return "C'est noté, je m'en souviendrai."
+
+
+def _score(query, fact):
+    stop = {"que", "qu", "de", "du", "des", "la", "le", "les", "l", "un", "une", "et", "a", "mon", "ma", "mes",
+            "je", "j", "est", "s", "c", "ce", "en", "au", "aux", "pour", "sur", "il", "elle"}
+    q = {w for w in _norm(query).replace("'", " ").split() if w not in stop}
+    f = set(_norm(fact).replace("'", " ").split())
+    return len(q & f) / max(1, len(q))
+
+
+def forget(query: str) -> str:
+    with _lock:
+        items = load()
+        if not items:
+            return "Je n'avais rien retenu."
+        best = max(items, key=lambda i: _score(query, i["fait"]))
+        if _score(query, best["fait"]) < 0.5:
+            return "Je n'ai rien retenu de tel."
+        items.remove(best)
+        _save(items)
+    return f"C'est oublié : « {best['fait']} »."
+
+
+def forget_all(confirm=None) -> str:
+    items = load()
+    if not items:
+        return "Je n'avais rien retenu."
+    if confirm and not confirm(f"J'efface mes {len(items)} souvenirs sur vous ?"):
+        return "D'accord, je garde tout."
+    with _lock:
+        _save([])
+    return "Tout est oublié."
+
+
+def listing() -> str:
+    items = load()
+    if not items:
+        return "Je n'ai encore rien retenu. Dites par exemple : « retiens que mon frère s'appelle Hugo »."
+    last = items[-10:]
+    more = f" (et {len(items) - 10} autres)" if len(items) > 10 else ""
+    return f"Voici ce que j'ai retenu{more} : " + " ; ".join(i["fait"] for i in last) + "."
+
+
+def for_prompt(cfg=None) -> str:
+    """Les souvenirs pour l'IA (les plus récents d'abord si la liste est longue), sans secrets."""
+    from . import privacy
+    items = load()[-40:]
+    if not items:
+        return ""
+    facts = " ; ".join(privacy.redact(i["fait"], cfg) for i in items)
+    return ("Ce que l'utilisateur t'a demandé de retenir (il parle de lui-même à la 1re personne) : " + facts[:2500]
+            + ". Sers-t'en quand c'est utile, sans le réciter.")
+
+
+def handle(text: str, confirm=None, cfg=None):
+    """Commande de mémoire -> réponse, sinon None."""
+    raw = text.strip()
+    t = _norm(raw)
+    if FORGET_ALL.match(t):
+        return forget_all(confirm)
+    if LIST.match(t):
+        return listing()
+    m = FORGET.match(raw)
+    if m:
+        return forget(m.group("f"))
+    m = REMEMBER.match(raw)
+    if m:
+        return remember(m.group("f"), cfg)
+    return None
+
+
+def looks_like(text: str) -> bool:
+    t = _norm(text)
+    return bool(FORGET_ALL.match(t) or LIST.match(t) or FORGET.match(text.strip()) or REMEMBER.match(text.strip()))

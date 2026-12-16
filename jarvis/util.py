@@ -77,3 +77,24 @@ def speakable(text: str) -> str:
     t = re.sub(r"([,;:])\1+|,\s*([.!?])", lambda m: m.group(1) or m.group(2), t)
     t = re.sub(r"^[\s,;:]+", "", re.sub(r"\s{2,}", " ", t))
     return t.strip()
+
+
+def split_for_speech(text: str, short=140, first_min=25, size=220) -> list:
+    """Découpe une longue réponse en morceaux à dire l'un après l'autre : la 1re phrase part tout de suite
+    pendant que la suite se prépare. Une réponse courte reste d'un seul bloc (pas d'attente en plus)."""
+    import re
+    t = re.sub(r"\s+", " ", str(text)).strip()
+    if len(t) <= short:
+        return [t] if t else []
+    parts = [p for p in re.split(r"(?<=[.!?;:])\s+(?=\S)", t) if p]
+    chunks, cur = [], ""
+    for p in parts:
+        limit = first_min if not chunks else size
+        if cur and len(cur) >= limit or cur and len(cur) + len(p) + 1 > size:
+            chunks.append(cur)
+            cur = p
+        else:
+            cur = f"{cur} {p}".strip()
+    if cur:
+        chunks.append(cur)
+    return chunks

@@ -37,6 +37,26 @@ puis chaque Jarvis installé la propose au lancement suivant.
 - « Libère de l'espace » : supprime les fichiers temporaires vieux d'une semaine (taille annoncée, confirmation)
 - « Quelles applis se lancent au démarrage ? » · « Désactive Discord au démarrage » (réversible)
 - « Lis le presse-papiers » · « Résume ce que j'ai copié » · « Déplace mon fichier rapport dans Documents »
+- « C'est quoi les news ? » · « Qui a gagné le match du PSG ? » · « Prix du bitcoin » : Jarvis cherche sur internet avant de répondre (pas de chiffres inventés)
+
+## Mémoire
+- « Retiens que mon frère s'appelle Hugo » · « N'oublie pas que je suis allergique aux noix »
+- « Qu'est-ce que tu sais sur moi ? » · « Oublie que… » · « Oublie tout ce que tu sais sur moi » (confirmation)
+
+Les souvenirs restent sur le PC (`memoire.json`) et servent à toutes les réponses. Jarvis refuse de retenir
+un mot de passe, un code ou un numéro de carte.
+
+## Mails et agenda (lecture seule)
+- « J'ai des nouveaux mails ? » · « Lis le dernier mail de Léa »
+- « Qu'est-ce que j'ai demain ? » · « Mon agenda de la semaine » · « J'ai quoi vendredi ? »
+- Le briefing du matin donne aussi le programme du jour et les nouveaux mails.
+
+Réglages → carte « Mails et agenda » :
+1. **Mails** : ton adresse + un **mot de passe d'application** (Gmail : bouton « Créer », il faut la validation
+   en 2 étapes de Google), puis « Tester ». Marche aussi avec Outlook, iCloud, Yahoo, Orange, Free…
+2. **Agenda** : Google Agenda → Paramètres de ton agenda → « Adresse secrète au format iCal » → colle-la, puis « Tester ».
+
+Jarvis n'envoie, n'efface et ne marque rien comme lu. Le contenu d'un mail n'est jamais pris comme une consigne.
 
 ## Écrire au lieu de parler
 Clique sur la **bulle** de Jarvis (ou sur « ✎ Écrire » sous l'orbe, ou clic droit sur l'orbe, ou menu de l'icône
@@ -58,6 +78,7 @@ sont acceptées (rien qui supprime, clique ou tape à ta place).
 Écris (ou envoie un message vocal) à **ton propre bot Discord**, de n'importe où : Jarvis exécute sur le PC
 et te répond. « éteins le PC », « mets du Stromae », « état du PC », « écran » (capture du PC)…
 Les actions sensibles demandent une confirmation par boutons **Oui / Non** dans Discord.
+Un message vocal reçoit aussi une réponse audio. Les rappels et les tâches répétées arrivent aussi sur le téléphone (désactivable dans Réglages → Options).
 
 Réglages → carte « Téléphone (Discord) » :
 1. **Créer mon bot** → New Application → onglet Bot → Reset Token → colle la clé, puis **Tester**.

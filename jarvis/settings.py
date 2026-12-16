@@ -167,6 +167,10 @@ class Wizard:
         def combo(values, parent=None):
             return ttk.Combobox(parent or f, values=values, state="readonly", style="J.TCombobox", font=("Segoe UI", 10))
 
+        def hint(t):
+            tk.Label(f, text=t, fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", justify="left",
+                     wraplength=WRAP).pack(fill="x", pady=(0, 4))
+
         def status(**kw):
             lb = tk.Label(f, text="", fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=WRAP, **kw)
             lb.pack(fill="x", pady=(3, 0))
@@ -298,6 +302,33 @@ class Wizard:
         self._btn(prow0, "Tester", self.test_planning).pack(side="left", padx=(6, 0))
         self.pstatus = status()
 
+        # ---- 6 ter. mails et agenda ----
+        section("Mails et agenda", "« J'ai des nouveaux mails ? », « lis le dernier mail de Léa », « qu'est-ce que j'ai "
+                                   "demain ? ». Lecture seule : Jarvis n'envoie, n'efface et ne modifie rien.")
+        label("ADRESSE MAIL")
+        self.maddr = field(f, cfg.get("mail_address", ""))
+        self.maddr.pack(fill="x", ipady=4)
+        label("MOT DE PASSE D'APPLICATION")
+        hint("Gmail : « Créer » → donnez un nom (Jarvis) → copiez les 16 lettres ici. Il faut la validation en 2 étapes "
+             "de Google. Outlook, iCloud, Yahoo, Orange, Free… marchent aussi.")
+        mrow = tk.Frame(f, bg=C); mrow.pack(fill="x")
+        self.mpass = field(mrow, cfg.get("mail_password", ""), "•", 10)
+        self.mpass.pack(side="left", fill="x", expand=True, ipady=4)
+        self._btn(mrow, "Créer", lambda: webbrowser.open("https://myaccount.google.com/apppasswords"),
+                  GOLD).pack(side="left", padx=(6, 0))
+        self._btn(mrow, "Tester", self.test_mail).pack(side="left", padx=(6, 0))
+        self.mstatus = status()
+        label("AGENDA : ADRESSE SECRÈTE AU FORMAT ICAL")
+        hint("Google Agenda : « Ouvrir » → cliquez sur votre agenda à gauche → « Intégrer l'agenda » → "
+             "« Adresse secrète au format iCal » → copiez-la ici.")
+        arow = tk.Frame(f, bg=C); arow.pack(fill="x")
+        self.aurl = field(arow, cfg.get("agenda_url", ""), "•", 10)
+        self.aurl.pack(side="left", fill="x", expand=True, ipady=4)
+        self._btn(arow, "Ouvrir", lambda: webbrowser.open("https://calendar.google.com/calendar/r/settings"),
+                  GOLD).pack(side="left", padx=(6, 0))
+        self._btn(arow, "Tester", self.test_agenda).pack(side="left", padx=(6, 0))
+        self.astatus = status()
+
         # ---- 6 bis. téléphone (Discord) ----
         section("Téléphone (Discord)", "Commandez Jarvis depuis votre téléphone, de n'importe où, en message privé "
                                         "à votre propre bot Discord (texte ou vocal).")
@@ -330,12 +361,14 @@ class Wizard:
         self.conv = tk.BooleanVar(value=cfg.get("conversation_mode", True))
         self.duck = tk.BooleanVar(value=cfg.get("duck_music", True))
         self.brief = tk.BooleanVar(value=cfg.get("morning_briefing", True))
+        self.dpush = tk.BooleanVar(value=cfg.get("discord_push", True))
         tk.Frame(f, bg=C, height=6).pack()
         checks_(((self.autostart, "Lancer Jarvis au démarrage de Windows (en arrière-plan)"),
                  (self.orb, "Afficher l'orbe de veille en bas à droite"),
                  (self.conv, "Mode conversation : après une réponse, écouter la suite sans « Hey Jarvis »"),
                  (self.duck, "Mettre la musique en pause pendant que Jarvis m'écoute"),
-                 (self.brief, "Briefing du matin (météo, rappels) au premier allumage entre 6 h et 11 h")))
+                 (self.brief, "Briefing du matin (météo, agenda, mails, rappels) au premier allumage entre 6 h et 11 h"),
+                 (self.dpush, "Envoyer aussi les rappels et tâches répétées sur mon téléphone (Discord)")))
         srow = tk.Frame(f, bg=C); srow.pack(fill="x", pady=(8, 0))
         tk.Label(srow, text="Sensibilité de « Hey Jarvis »", fg=WHITE, bg=C, font=("Segoe UI", 10)).pack(side="left")
         tk.Label(srow, text="plus", fg=GREY, bg=C, font=("Segoe UI", 8)).pack(side="right")
@@ -353,7 +386,7 @@ class Wizard:
         self.reports = tk.BooleanVar(value=cfg.get("send_reports", True))
         tk.Frame(f, bg=C, height=6).pack()
         checks_(((self.lockp, "Ne pas écouter quand la session Windows est verrouillée"),
-                 (self.reports, "Envoyer les erreurs qui reviennent (anonymes) pour que Jarvis se corrige tout seul"),
+                 (self.reports, "Envoyer les erreurs qui reviennent (anonymes) pour aider à corriger Jarvis"),
                  (self.logu, "Journal détaillé : enregistrer mes phrases (pour le débogage)")))
         tk.Label(f, justify="left", wraplength=WRAP, fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", text=(
             "• « Hey Jarvis » est détecté sur ce PC : rien n'est envoyé tant que Jarvis ne s'est pas réveillé.\n"
@@ -441,6 +474,7 @@ class Wizard:
             from .voice import Voice
             fake = type("V", (), {})()
             fake.cfg = dict(self.cfg, voice=v); fake.speaking = threading.Event(); fake.on_state = lambda *a: None
+            fake.stop_speech = threading.Event()  # sans lui, « Tester la voix » plantait
             try:
                 Voice.speak(fake, f"Bonjour {name}. Je suis Jarvis, à votre service.")
             except Exception as e:
@@ -570,6 +604,31 @@ class Wizard:
         self.dcode.config(text="")
         self.dstatus.config(text="Téléphone délié : le bot n'obéit plus à personne.", fg=GREEN)
 
+    def _mail_cfg(self):
+        import re as _re
+        return dict(self.cfg, mail_address=self.maddr.get().strip(),
+                    mail_password=_re.sub(r"\s+", "", self.mpass.get()), agenda_url=self.aurl.get().strip())
+
+    def test_mail(self):
+        self.mstatus.config(text="Connexion à la boîte mail…", fg=GREY)
+        cfg = self._mail_cfg()
+
+        def run():
+            from . import mail
+            ok, msg = mail.check(cfg)
+            self.w.after(0, lambda: self.mstatus.config(text=msg[:140], fg=GREEN if ok else RED))
+        threading.Thread(target=run, daemon=True).start()
+
+    def test_agenda(self):
+        self.astatus.config(text="Lecture de l'agenda…", fg=GREY)
+        cfg = self._mail_cfg()
+
+        def run():
+            from . import agenda
+            ok, msg = agenda.check(cfg)
+            self.w.after(0, lambda: self.astatus.config(text=msg[:140], fg=GREEN if ok else RED))
+        threading.Thread(target=run, daemon=True).start()
+
     def test_planning(self):
         self.pstatus.config(text="Test en cours…", fg=GREY)
 
@@ -667,7 +726,9 @@ class Wizard:
                         home_city=self.city.get().strip(),
                         log_utterances=self.logu.get(), pause_when_locked=self.lockp.get(),
                         conversation_mode=self.conv.get(), duck_music=self.duck.get(),
-                        morning_briefing=self.brief.get(), send_reports=self.reports.get(), planning_key=self.pkey.get().strip(), discord_token=self.dtoken.get().strip(),
+                        morning_briefing=self.brief.get(), discord_push=self.dpush.get(), send_reports=self.reports.get(), planning_key=self.pkey.get().strip(), discord_token=self.dtoken.get().strip(),
+                        mail_address=self.maddr.get().strip(), mail_password="".join(self.mpass.get().split()),
+                        agenda_url=self.aurl.get().strip(),
                         stt_engine=self.stts[max(0, self.stt.current())][0],
                         language=self.langs[max(0, self.lang.current())][0],
                         personality=self.persos[max(0, self.perso.current())][0],

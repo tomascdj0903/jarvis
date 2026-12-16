@@ -161,6 +161,18 @@ RULES = [
     (r"^(prends |prend |ajoute )?(une )?note (que |: )?(?P<n>.+)$|^note (que )?(?P<n2>.+)$",
      lambda m: __import__("jarvis.assistant", fromlist=["x"]).add_note(m.group("n") or m.group("n2"))),
     (r"^(lis|relis|dis moi) mes (dernieres )?notes$", lambda m: __import__("jarvis.assistant", fromlist=["x"]).read_notes()),
+    (r"^(est ce que )?(j'?ai|ai je|y a t il|il y a|t'?as|tu as)( des| de| du)? (nouveaux |nouveau |nouvel |du )?(mails?|e ?mails?|courriers?|courriels?)( non lus)?( recus)?$|"
+     r"^(verifie|regarde|check|consulte|relève|releve)( moi)?( mes| les| ma)? (nouveaux )?(mails?|e ?mails?|courriels?|boite mail|boite de reception)$",
+     lambda m: __import__("jarvis.mail", fromlist=["x"]).summary(config.load())),
+    (r"^(lis|lit|ouvre|dis moi)( moi)? (le |mon )?(dernier |nouveau )?(mail|e ?mail|courriel|message mail)( recu)?( de (?P<who>.+))?$",
+     lambda m: __import__("jarvis.mail", fromlist=["x"]).read(config.load(), m.group("who") or "")),
+    (r"^(qu'?est ce que |qu'?est ce qu'|que )?(j'?ai|ai je|j'?ai quoi)( de prevu| prevu| au programme| comme rendez vous)? "
+     r"(?P<d>aujourd'hui|ce soir|demain|apres demain|ce (week end|weekend)|cette semaine|la semaine prochaine|"
+     r"(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)( prochain)?|le \d{1,2}( \w+)?)$|"
+     r"^(mon |l'|ouvre |lis |dis moi |c'?est quoi |quel est )?(mon )?(agenda|programme|emploi du temps|planning du jour|rendez vous)"
+     r"(?P<d2>( de| d'| pour| du)? ?(aujourd'hui|demain|apres demain|la semaine|cette semaine|la semaine prochaine|ce week end|"
+     r"lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|jour)?)$",
+     lambda m: __import__("jarvis.agenda", fromlist=["x"]).summary(config.load(), m.group("d") or m.group("d2") or "aujourd'hui")),
     (r"^(briefing|mon briefing|fais( moi)? (le|mon) (point|briefing)|quoi de neuf aujourd'hui)$",
      lambda m: __import__("jarvis.assistant", fromlist=["x"]).briefing(config.load().get("user_name", ""))),
     (r"\b(batterie|autonomie)\b", lambda m: __import__("jarvis.assistant", fromlist=["x"]).battery()),
@@ -317,6 +329,14 @@ def route(text: str):
     except Exception:
         import logging
         logging.getLogger("jarvis").exception("tâches répétées")
+    try:  # mémoire longue (« retiens que… », « oublie que… », « qu'est-ce que tu sais sur moi »)
+        from . import memoire
+        res = memoire.handle(text, getattr(route, "confirm", None), config.load())
+        if res is not None:
+            return res
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("mémoire")
     for pat, fn in RULES:
         m = re.search(pat, t)
         if m:
@@ -335,4 +355,5 @@ def looks_like_command(text: str) -> bool:
     if not t:
         return False
     from . import taches
-    return bool(taches.looks_like_task(text)) or any(re.search(pat, t) for pat, _ in RULES)
+    from . import memoire
+    return bool(taches.looks_like_task(text)) or memoire.looks_like(text) or any(re.search(pat, t) for pat, _ in RULES)

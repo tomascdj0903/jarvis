@@ -144,10 +144,44 @@ class Bot:
         except Exception:
             return None
 
-    def send_file(self, channel, text, data: bytes, filename):
-        payload = {"content": text[:1990], "attachments": [{"id": 0, "filename": filename}]}
+    def send_file(self, channel, text, data: bytes, filename, mime="image/png"):
+        payload = {"content": text[:1990], "attachments": [{"id": 0, "filename": filename}],
+                   "allowed_mentions": {"parse": []}}
         self.api("POST", f"/channels/{channel}/messages",
-                 data={"payload_json": json.dumps(payload)}, files={"files[0]": (filename, data, "image/png")})
+                 data={"payload_json": json.dumps(payload)}, files={"files[0]": (filename, data, mime)})
+
+    def send_voice(self, channel, text):
+        """Réponse aussi en audio (quand on m'a parlé par message vocal)."""
+        from .tts import tts_file
+        from .util import speakable
+        path, cached = tts_file((speakable(text) or text)[:900], self.cfg.get("voice") or "fr-FR-HenriNeural")
+        if not path:
+            return self.send(channel, text)
+        try:
+            with open(path, "rb") as fh:
+                self.send_file(channel, text, fh.read(), "jarvis.mp3", "audio/mpeg")
+        finally:
+            if not cached:
+                try:
+                    import os
+                    os.remove(path)
+                except OSError:
+                    pass
+
+    def dm(self, text):
+        """Message privé au propriétaire (rappels, tâches) — sans qu'il ait écrit d'abord."""
+        owner = str(self.cfg.get("discord_owner_id") or "")
+        if not owner:
+            return False
+        if not getattr(self, "_dm_channel", None):
+            r = self.api("POST", "/users/@me/channels", json={"recipient_id": owner})
+            try:
+                self._dm_channel = r.json().get("id")
+            except Exception:
+                self._dm_channel = None
+        if not self._dm_channel:
+            return False
+        return bool(self.send(self._dm_channel, text))
 
     def typing(self, channel):
         try:
@@ -261,8 +295,14 @@ class Bot:
                 self.send(ch, "Jarvis démarre encore, réessayez dans quelques secondes.")
                 return
             self.typing(ch)
-            reply = self.handler(text, lambda q: self.ask(ch, q))
-            self.send(ch, reply or "C'est fait.")
+            reply = self.handler(text, lambda q: self.ask(ch, q)) or "C'est fait."
+            if audio:  # on m'a parlé : je réponds aussi à voix haute
+                try:
+                    self.send_voice(ch, reply)
+                    return
+                except Exception:
+                    log.exception("Discord : réponse vocale")
+            self.send(ch, reply)
         except Exception as e:
             log.exception("Discord : commande")
             self.send(ch, f"Désolé, un problème est survenu : {str(e)[:150]}")
@@ -403,6 +443,16 @@ def ensure(cfg, token=None):
     if token:
         BOT = Bot(cfg, token, HANDLER).start()
     return BOT
+
+
+def push(text) -> bool:
+    """Prévient le téléphone (rappel arrivé, tâche qui se lance), si un téléphone est relié et le bot connecté."""
+    try:
+        if BOT and not BOT.stop_ev.is_set() and BOT.cfg.get("discord_owner_id") and BOT.cfg.get("discord_push", True):
+            return BOT.dm(f"🔔 {text}")
+    except Exception:
+        log.exception("Discord : notification")
+    return False
 
 
 def status() -> str:

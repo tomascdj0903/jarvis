@@ -166,6 +166,15 @@ class Jarvis:
         finally:
             ctx.typed, ctx.ask, ctx.quiet, ctx.said = False, None, False, []
 
+    def _notify_everywhere(self, text, seconds=6):
+        """Bulle sur le PC + message sur le téléphone (rappels, tâches répétées), si un téléphone est relié."""
+        self.hud.notify(text, seconds)
+        try:
+            from . import discordbot
+            threading.Thread(target=discordbot.push, args=(text,), daemon=True).start()
+        except Exception:
+            log.exception("Discord")
+
     def _start_remote(self):
         """Bot Discord (contrôle depuis le téléphone), si une clé est réglée."""
         try:
@@ -316,7 +325,7 @@ class Jarvis:
         self._start_remote()
         if self.voice is None:  # pas de micro : on peut quand même écrire à Jarvis
             from . import assistant
-            assistant.start_scheduler(self.say, self.hud.notify)
+            assistant.start_scheduler(self.say, self._notify_everywhere)
             self.ready.set()
             self.hud.notify("Micro indisponible : clic droit sur l'orbe (ou menu près de l'horloge) pour écrire à Jarvis", 30)
             return
@@ -332,7 +341,7 @@ class Jarvis:
         from . import voiceid
         threading.Thread(target=voiceid.warmup, daemon=True).start()
         from . import assistant
-        assistant.start_scheduler(self.say, self.hud.notify)
+        assistant.start_scheduler(self.say, self._notify_everywhere)
         self.ready.set()
         threading.Thread(target=self.hotkey_thread, daemon=True).start()
         hk = self.cfg.get("hotkey", "ctrl+alt+j").upper()
@@ -650,12 +659,23 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts")] and "ok")
     step("masquage des secrets", lambda: __import__("jarvis.privacy", fromlist=["x"]).redact("code : 482913") == "code : [masqué]" or 1/0)
     step("état du PC", lambda: __import__("jarvis.systeme", fromlist=["x"]).status()[:90])
     step("tâches répétées", lambda: (lambda t: f"{t['time']} {t['action']}" if t and t.get("action") == "shutdown" else 1/0)(
         __import__("jarvis.taches", fromlist=["x"]).parse("tous les soirs à 22h éteins l'ordi")))
     step("téléphone (Discord)", lambda: __import__("websocket") and __import__("jarvis.discordbot", fromlist=["x"]).invite_url("1")[:40])
+    def agenda_test():
+        import datetime as _dt
+        from . import agenda
+        ics = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Cours\r\n"
+               "DTSTART;TZID=Europe/Paris:20260105T090000\r\nDTEND;TZID=Europe/Paris:20260105T100000\r\n"
+               "RRULE:FREQ=WEEKLY;BYDAY=MO\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").encode()
+        agenda._cache.update(url="selftest", t=__import__("time").time(), cal=__import__("icalendar").Calendar.from_ical(ics))
+        evs = agenda.events({"agenda_url": "selftest"}, _dt.date(2026, 12, 14), 7)
+        agenda._cache.update(url=None)
+        return f"{len(evs)} cours le lundi {evs[0]['start']:%d/%m %H:%M}" if len(evs) == 1 else 1 / 0
+    step("agenda (iCal, fuseaux horaires)", agenda_test)
     step("applis au démarrage", lambda: f"{len(__import__('jarvis.systeme', fromlist=['x']).startup_entries())} entrée(s)")
 
     def voice_id():

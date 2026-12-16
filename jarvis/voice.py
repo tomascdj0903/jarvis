@@ -14,6 +14,8 @@ import numpy as np
 import requests
 import sounddevice as sd
 
+from .tts import tts_file  # noqa: E402  (synthèse edge-tts + cache, partagée avec le bot Discord)
+
 RATE = 16000
 CHUNK = 1280  # 80 ms, format attendu par openWakeWord
 
@@ -177,34 +179,52 @@ class Voice:
 
     # ---------- parole ----------
     def speak(self, text: str):
-        import edge_tts
-        from .util import speakable
+        """Dit le texte. Une longue réponse est dite phrase par phrase : la 1re part pendant que la suite se
+        prépare ; les phrases courtes déjà dites sont gardées en cache (réponse instantanée la fois suivante)."""
+        import queue
+        from .util import speakable, split_for_speech
         text = speakable(text) or text
         self.speaking.set()
         self.on_state("speaking")
-        try:
-            path = os.path.join(tempfile.gettempdir(), f"jarvis_{int(time.time()*1000)}.mp3")
-            self.stop_speech.clear()
-            ok, t0 = False, time.time()
-            for attempt in range(2):  # 2 essais avant de passer à la voix Windows (qui change le timbre)
-                try:
-                    asyncio.run(asyncio.wait_for(
-                        edge_tts.Communicate(text, self.cfg["voice"], rate="+5%").save(path), timeout=8))
-                    ok = os.path.exists(path) and os.path.getsize(path) > 0
-                    if ok:
-                        break
-                except Exception as e:
-                    log.warning("voix edge-tts (essai %d) : %s", attempt + 1, str(e)[:120])
-            if ok:
-                log.info("voix prête en %.1f s", time.time() - t0)
-                _play_mp3(path, self.stop_speech)
-            elif not self.stop_speech.is_set():
-                log.warning("voix de secours Windows utilisée")
-                _speak_windows(text)  # voix Windows hors ligne
+        self.stop_speech.clear()
+        t0 = time.time()
+        ready = queue.Queue()
+
+        def produce():
             try:
-                os.remove(path)
-            except OSError:
-                pass
+                for chunk in split_for_speech(text) or [text]:
+                    if self.stop_speech.is_set():
+                        break
+                    try:
+                        ready.put((chunk,) + tts_file(chunk, self.cfg["voice"]))
+                    except Exception:
+                        log.exception("voix")
+                        ready.put((chunk, None, False))
+            finally:
+                ready.put(None)
+        threading.Thread(target=produce, daemon=True).start()
+        try:
+            first = True
+            while True:
+                item = ready.get()
+                if item is None:
+                    break
+                chunk, path, cached = item
+                if first:
+                    log.info("voix prête en %.1f s%s", time.time() - t0, " (cache)" if cached else "")
+                    first = False
+                if self.stop_speech.is_set():
+                    pass
+                elif path:
+                    _play_mp3(path, self.stop_speech)
+                else:
+                    log.warning("voix de secours Windows utilisée")
+                    _speak_windows(chunk)  # voix Windows hors ligne
+                if path and not cached:
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
         finally:
             self.speaking.clear()
             self.on_state("idle")

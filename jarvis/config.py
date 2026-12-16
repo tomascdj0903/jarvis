@@ -45,7 +45,7 @@ DEFAULTS = {
     "voice": "fr-FR-HenriNeural",
     "language": "fr",
     "personality": "cash",
-    "send_reports": True,    # erreurs récurrentes anonymes -> correction automatique
+    "send_reports": True,    # erreurs récurrentes anonymes -> aident à corriger Jarvis
     "install_id": "",   # poli | complice | cash
     "user_name": "Monsieur",
     "wake_threshold": 0.35,
@@ -66,6 +66,10 @@ DEFAULTS = {
     "discord_token": "",        # bot Discord personnel (contrôle depuis le téléphone), chiffré comme les autres clés
     "discord_owner_id": "",     # le seul compte Discord auquel Jarvis obéit (relié par un code)
     "discord_owner_name": "",
+    "discord_push": True,       # rappels et tâches répétées envoyés aussi sur le téléphone
+    "mail_address": "",         # boîte mail lue par « j'ai des nouveaux mails ? » (IMAP, lecture seule)
+    "mail_password": "",        # mot de passe d'application (chiffré)
+    "agenda_url": "",           # adresse secrète iCal de l'agenda Google (chiffrée)
     "show_hud": True,
     "log_utterances": False,
     "pause_when_locked": True,
@@ -91,7 +95,8 @@ def _dpapi(data: bytes, encrypt: bool) -> bytes:
     return res
 
 
-SECRETS = ("groq_api_key", "gemini_api_key", "openrouter_api_key", "planning_key", "discord_token")
+SECRETS = ("groq_api_key", "gemini_api_key", "openrouter_api_key", "planning_key", "discord_token",
+           "mail_password", "agenda_url")
 
 
 def _protect(v: str) -> str:
