@@ -249,6 +249,28 @@ def rollback() -> bool:
     return True
 
 
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\JarvisAssistant_is1"
+
+
+def sync_installed_version(version: str) -> bool:
+    """Installé avec Jarvis-Setup.exe : après une mise à jour automatique, « Applications installées » de Windows
+    affiche la bonne version. Ne fait rien pour une version dézippée à la main."""
+    if not getattr(sys, "frozen", False) or os.name != "nt":
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+            loc = winreg.QueryValueEx(k, "InstallLocation")[0]
+            if os.path.normcase(os.path.abspath(loc)).rstrip("\\") != os.path.normcase(str(Path(sys.executable).parent)):
+                return False
+            if winreg.QueryValueEx(k, "DisplayVersion")[0] != version:
+                winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, version)
+                winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "J.A.R.V.I.S.")
+            return True
+    except OSError:
+        return False
+
+
 def uninstall():
     """Désinstallation : démarrage auto, raccourcis, réglages et programme."""
     import shutil
@@ -263,6 +285,13 @@ def uninstall():
     shutil.rmtree(appdata / "Jarvis", ignore_errors=True)
     if getattr(sys, "frozen", False):
         app = Path(sys.executable).parent
+        unins = app / "unins000.exe"
+        if unins.exists():  # installé avec Jarvis-Setup.exe : le vrai désinstalleur (retire aussi l'entrée de Windows)
+            bat = Path(tempfile.gettempdir()) / "jarvis_uninstall.bat"
+            bat.write_text(f'@echo off\r\ntimeout /t 3 /nobreak >nul\r\n"{unins}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\n'
+                           f'del "%~f0"\r\n', encoding="mbcs", errors="ignore")
+            subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x08000000 | 0x00000008, close_fds=True)
+            return
         bat = Path(tempfile.gettempdir()) / "jarvis_uninstall.bat"
         bat.write_text(f'@echo off\r\ntimeout /t 3 /nobreak >nul\r\nrmdir /s /q "{app}"\r\n'
                        f'rmdir /s /q "{app}.prev"\r\ndel "%~f0"\r\n', encoding="mbcs", errors="ignore")

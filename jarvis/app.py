@@ -643,8 +643,10 @@ class Jarvis:
 
     def run(self):
         try:
-            from .updater import cleanup_temp
+            from . import __version__
+            from .updater import cleanup_temp, sync_installed_version
             threading.Thread(target=cleanup_temp, daemon=True).start()
+            sync_installed_version(__version__)  # « Applications installées » : bonne version après une mise à jour
         except Exception:
             pass
         if self.update_before_start():

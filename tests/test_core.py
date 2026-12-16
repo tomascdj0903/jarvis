@@ -748,6 +748,22 @@ def test_index_fichiers():
     print("index des fichiers OK")
 
 
+def test_installateur():
+    """Jarvis-Setup.exe : sans droits admin, dossier fixe (la désinstallation l'efface en entier), même identifiant
+    que celui lu par Jarvis pour afficher la bonne version dans « Applications installées »."""
+    from jarvis import updater
+    here = os.path.dirname(os.path.abspath(__file__))
+    iss = open(os.path.join(here, "..", "installer", "jarvis.iss"), encoding="utf-8-sig").read()
+    for must in ("PrivilegesRequired=lowest", "DisableDirPage=yes", r"DefaultDirName={localappdata}\Programs\Jarvis",
+                 "AppId=JarvisAssistant", "French.isl", "taskkill.exe", "MB_DEFBUTTON2, IDNO", r'Source: "..\dist\Jarvis\*"'):
+        assert must in iss, must
+    assert updater.UNINSTALL_KEY.endswith("\\JarvisAssistant_is1")
+    assert updater.sync_installed_version("1.0.0") is False  # version dézippée / pas Windows : rien
+    wf = open(os.path.join(here, "..", ".github", "workflows", "release.yml"), encoding="utf-8").read()
+    assert "Jarvis-Setup.exe" in wf and "tests/setup_check.py" in wf and "releases/latest/download/Jarvis-Setup.exe" in wf
+    print("installateur OK")
+
+
 if __name__ == "__main__":
     pass
 
@@ -1594,8 +1610,24 @@ def test_index_fichiers():
     print("index des fichiers OK")
 
 
+def test_installateur():
+    """Jarvis-Setup.exe : sans droits admin, dossier fixe (la désinstallation l'efface en entier), même identifiant
+    que celui lu par Jarvis pour afficher la bonne version dans « Applications installées »."""
+    from jarvis import updater
+    here = os.path.dirname(os.path.abspath(__file__))
+    iss = open(os.path.join(here, "..", "installer", "jarvis.iss"), encoding="utf-8-sig").read()
+    for must in ("PrivilegesRequired=lowest", "DisableDirPage=yes", r"DefaultDirName={localappdata}\Programs\Jarvis",
+                 "AppId=JarvisAssistant", "French.isl", "taskkill.exe", "MB_DEFBUTTON2, IDNO", r'Source: "..\dist\Jarvis\*"'):
+        assert must in iss, must
+    assert updater.UNINSTALL_KEY.endswith("\\JarvisAssistant_is1")
+    assert updater.sync_installed_version("1.0.0") is False  # version dézippée / pas Windows : rien
+    wf = open(os.path.join(here, "..", ".github", "workflows", "release.yml"), encoding="utf-8").read()
+    assert "Jarvis-Setup.exe" in wf and "tests/setup_check.py" in wf and "releases/latest/download/Jarvis-Setup.exe" in wf
+    print("installateur OK")
+
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers(); test_installateur()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

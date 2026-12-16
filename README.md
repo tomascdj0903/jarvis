@@ -7,10 +7,20 @@ L'**orbe de veille** reste visible en bas à droite : elle respire doucement et 
 le micro capte du son. Si elle ne bouge pas quand tu parles, c'est le micro (voir plus bas).
 Les erreurs s'affichent dans une bulle à côté de l'orbe.
 
-## Télécharger (le plus simple, sans Python)
-1. Va dans **Releases** → télécharge `Jarvis-Windows.zip`.
-2. Dézippe où tu veux, lance `Jarvis.exe`.
-3. Les mises à jour sont proposées automatiquement au lancement (ou clic droit sur l'icône → « Rechercher une mise à jour »).
+## Installer (le plus simple)
+1. Télécharge **[Jarvis-Setup.exe](https://github.com/tomascdj0903/jarvis/releases/latest/download/Jarvis-Setup.exe)**
+   (ce lien donne toujours la dernière version : c'est celui à envoyer à quelqu'un).
+2. Double-clic → « Suivant » → « Installer ». Pas besoin d'être administrateur.
+   Si Windows affiche « Windows a protégé votre ordinateur » : « Informations complémentaires » → « Exécuter quand même »
+   (l'installateur n'est pas signé : un certificat coûte plusieurs centaines d'euros par an).
+3. Jarvis se lance, demande ta clé et ton nom. Il est dans le menu Démarrer, sur le Bureau, et démarre avec Windows.
+4. Les mises à jour se font toutes seules au démarrage.
+
+**Désinstaller** : Paramètres Windows → Applications → Applications installées → J.A.R.V.I.S. → Désinstaller
+(ou clic droit sur l'icône près de l'horloge → « Désinstaller Jarvis… »). Windows demande si tu veux aussi effacer
+tes réglages : réponds « Non » si tu comptes réinstaller, tu retrouveras tes clés, ta voix et ta mémoire.
+
+Ancienne méthode (toujours possible) : `Jarvis-Windows.zip` dans les Releases, à dézipper, puis lancer `Jarvis.exe`.
 
 ## Publier une mise à jour
 Change le numéro dans `jarvis/__init__.py` (ex. `1.3.1`) et pousse sur `main`. C'est tout :

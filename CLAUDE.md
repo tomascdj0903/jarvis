@@ -27,6 +27,7 @@ Assistant vocal Windows façon Iron Man (« Hey Jarvis »), en Python 3.11, dist
 3. Augmenter le dernier chiffre de `__version__` dans `jarvis/__init__.py` (c'est ce qui déclenche une release).
 4. Commit + push sur `main`. Le workflow `.github/workflows/release.yml` teste (dont `tests/ui_check.py` : vrai clic dans une appli Chrome, `tests/stt_check.py`, `tests/pc_check.py` : vrais outils PC, `tests/voiceid_check.py` : vraie reconnaissance de voix), construit l'exe x64 et ARM64, fait l'auto-test `--selftest`, puis publie la release. Attendre qu'il soit vert avant d'annoncer quoi que ce soit.
    Sur une autre branche que `main`, `.github/workflows/check.yml` fait les mêmes tests réels sur Windows (+ captures des Réglages, de l'orbe dans chaque état et de l'écran de démarrage) SANS rien publier : artefacts « captures » et « Jarvis-Windows-test ».
+   Installateur : `installer/jarvis.iss` (Inno Setup, sans droits admin, toujours dans `%LOCALAPPDATA%\Programs\Jarvis`, AppId `JarvisAssistant`) → `Jarvis-Setup.exe`, testé pour de vrai par `tests/setup_check.py` (installer, réinstaller par-dessus un Jarvis ouvert, désinstaller). Lien permanent : `releases/latest/download/Jarvis-Setup.exe`. Les mises à jour restent faites avec `Jarvis-Windows.zip` ; `updater.sync_installed_version` corrige la version affichée par Windows.
 5. Les PC se mettent à jour seuls au démarrage (SHA256, auto-test du nouvel exe, retour arrière si échec).
 
 ## Pièges déjà rencontrés

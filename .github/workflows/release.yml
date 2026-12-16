@@ -94,6 +94,20 @@ jobs:
           Get-Content dist\Jarvis\selftest.txt
           if ($p.ExitCode -ne 0) { throw "Auto-test échoué" }
           Remove-Item dist\Jarvis\selftest.txt
+      - name: Construire l'installateur Jarvis-Setup.exe
+        shell: pwsh
+        run: |
+          python installer/make_wizard_images.py
+          $v = (python -c "import jarvis;print(jarvis.__version__)").Trim()
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp "/DMyVersion=$v" installer\jarvis.iss
+          if ($LASTEXITCODE -ne 0) { throw "Construction de l'installateur échouée" }
+          (Get-FileHash Jarvis-Setup.exe -Algorithm SHA256).Hash.ToLower() + "  Jarvis-Setup.exe" | Out-File -Encoding ascii Jarvis-Setup.exe.sha256
+      - name: "Test réel de l'installateur (installer, réinstaller par-dessus, désinstaller)"
+        run: python tests/setup_check.py
+        env:
+          PYTHONIOENCODING: utf-8
       - name: Archive
         shell: pwsh
         run: |
@@ -105,7 +119,14 @@ jobs:
           tag_name: ${{ needs.check.outputs.tag }}
           name: J.A.R.V.I.S. ${{ needs.check.outputs.tag }}
           target_commitish: ${{ github.sha }}
+          body: |
+            ## Installer Jarvis
+            **[⬇ Télécharger Jarvis-Setup.exe](https://github.com/tomascdj0903/jarvis/releases/latest/download/Jarvis-Setup.exe)** : double-clic, « Suivant », c'est installé (pas besoin d'être administrateur).
+            Si Windows affiche « Windows a protégé votre ordinateur » : « Informations complémentaires » → « Exécuter quand même ».
+            Déjà installé ? Rien à faire : Jarvis se met à jour tout seul au démarrage.
           files: |
+            Jarvis-Setup.exe
+            Jarvis-Setup.exe.sha256
             Jarvis-Windows.zip
             Jarvis-Windows.zip.sha256
           generate_release_notes: true

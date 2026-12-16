@@ -77,6 +77,20 @@ jobs:
           Copy-Item dist\Jarvis\selftest.txt captures\selftest.txt
           if ($p.ExitCode -ne 0) { throw "Auto-test échoué" }
           Remove-Item dist\Jarvis\selftest.txt
+      - name: Construire l'installateur Jarvis-Setup.exe
+        shell: pwsh
+        run: |
+          python installer/make_wizard_images.py
+          $v = (python -c "import jarvis;print(jarvis.__version__)").Trim()
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp "/DMyVersion=$v" installer\jarvis.iss
+          if ($LASTEXITCODE -ne 0) { throw "Construction de l'installateur échouée" }
+          (Get-FileHash Jarvis-Setup.exe -Algorithm SHA256).Hash.ToLower() + "  Jarvis-Setup.exe" | Out-File -Encoding ascii Jarvis-Setup.exe.sha256
+      - name: "Test réel de l'installateur (installer, réinstaller par-dessus, désinstaller)"
+        run: python tests/setup_check.py captures
+        env:
+          PYTHONIOENCODING: utf-8
       - name: Archive du .exe
         shell: pwsh
         run: Compress-Archive -Path dist\Jarvis -DestinationPath Jarvis-Windows-test.zip
@@ -92,5 +106,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Jarvis-Windows-test
-          path: Jarvis-Windows-test.zip
+          path: |
+            Jarvis-Windows-test.zip
+            Jarvis-Setup.exe
           retention-days: 7
