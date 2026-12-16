@@ -332,8 +332,10 @@ def answer(cfg, destination, origin=None, mode=None, when=None) -> str:
         if not t:
             return "Je n'arrive pas à joindre le service des transports en commun. Réessayez dans un instant."
         if not t.get("best"):
-            return f"{head}, je ne trouve pas de transport en commun pour l'instant." + (
-                f" À pied : {_dur(t['walk']['duration'])}." if t.get("walk") else "")
+            walk = osrm(a, b, "walk")
+            return (f"{head}, je n'ai pas les horaires des transports de ce secteur." +
+                    (f" À pied : {_dur(walk[0])}." if walk else "") +
+                    " Dites « montre-moi le trajet » pour voir les bus et trams sur la carte.")
         return f"{head} en transports, {describe(t['best'])}"
     # tous les moyens : court -> à pied seulement ; sinon à pied, transports et voiture
     w = (t or {}).get("walk")
@@ -350,7 +352,7 @@ def answer(cfg, destination, origin=None, mode=None, when=None) -> str:
     if t and t.get("best"):
         s += f" En transports, {describe(t['best'])}"
     elif t is not None:
-        s += " Pas de transport en commun trouvé pour l'instant."
+        s += " Pas d'horaires de transports ici : dites « montre-moi le trajet » pour les voir sur la carte."
     if not parts and not (t and t.get("best")):
         return "Je n'arrive pas à joindre le service de trajets. Réessayez dans un instant."
     return s.strip()

@@ -79,13 +79,21 @@ for extra in ({}, {"fromPlace": f"{a[0]},{a[1]},0", "toPlace": f"{b[0]},{b[1]},0
           len(j.get("direct") or []), "| from", _json.dumps(j.get("from"), ensure_ascii=False)[:200],
           "| debug", _json.dumps(j.get("debugOutput"), ensure_ascii=False)[:400], "| params",
           _json.dumps(j.get("requestParameters"), ensure_ascii=False)[:300], rr.text[:200] if not rr.ok else "")
-t = trajet.transit(a, b)
-assert t and t.get("best"), t
+gs = requests.get(f"{trajet.TRANSITOUS}/v1/geocode", params={"text": "Masséna", "type": "STOP", "place": f"{a[0]},{a[1]}"},
+                  headers=trajet.UA, timeout=25)
+print("transitous, arrêts « Masséna » :", gs.status_code, _json.dumps(gs.json()[:3] if gs.ok else gs.text[:200], ensure_ascii=False)[:600])
 cfg = {"home_address": "Place Masséna, Nice", "work_address": "Aéroport Nice Côte d'Azur", "school_address": "",
        "other_places": "plage = Promenade des Anglais, Nice"}
-rep = trajet.answer(cfg, "travail", mode="transit")
-print("trajet :", rep)
-assert "Pour aller au travail en transports" in rep and any(m in rep for m in ("tram", "bus", "train")), rep
+print("trajet (Nice, transports) :", trajet.answer(cfg, "travail", mode="transit"))
+# transports : Paris, très bien couvert par Transitous -> les lignes doivent être données
+pa, pb = trajet.geocode("Gare du Nord, Paris"), trajet.geocode("Tour Eiffel, Paris")
+t = trajet.transit(pa, pb)
+print("trajet (Paris) :", {k: (len(v.get("legs", [])) if v else None) for k, v in (t or {}).items()})
+assert t and t.get("best"), t
+pcfg = {"home_address": "Gare du Nord, Paris", "work_address": "Tour Eiffel, Paris", "other_places": ""}
+rep = trajet.answer(pcfg, "travail", mode="transit")
+print("trajet (Paris, transports) :", rep)
+assert "Pour aller au travail en transports" in rep and any(m in rep for m in ("métro", "RER", "bus", "train", "tram")), rep
 print("trajet :", trajet.answer(cfg, "travail"))
 print("trajet :", trajet.answer(cfg, "plage", mode="walk"))
 from jarvis.router import clean
