@@ -185,10 +185,19 @@ def test_brain_tool_loop():
     class R:
         def __init__(self, m): self.m = m; self.status_code = 200; self.text = ""
         def json(self): return {"choices": [{"message": self.m}]}
-    brain.requests.post = lambda *a, **k: R(seq.pop(0))
+    sent = []
+    brain.requests.post = lambda *a, **k: sent.append(k.get("json", {})) or R(seq.pop(0))
     b = brain.Brain(dict(config.DEFAULTS, groq_api_key="x"), print, lambda q: True)
-    assert b.ask("change de musique") == "Piste suivante, Monsieur."
-    assert len(b.history) == 2
+    # action réussie : le résultat de l'outil est dit directement, PAS de 2e appel à l'IA (2 fois moins de tokens)
+    assert b.ask("change de musique") == "media:('next',)", b.history
+    assert len(b.history) == 2 and len(sent) == 1 and len(seq) == 1
+    # et seulement les outils utiles sont envoyés (le socle + ceux qui ont un rapport avec la phrase)
+    names = {t["function"]["name"] for t in sent[0]["tools"]}
+    assert "media" in names and "travel_time" not in names and len(names) < len(brain.TOOLS) / 2, names
+    # outil en échec : l'IA reprend la main (elle peut essayer autre chose), 2e appel normal
+    seq[:] = [{"tool_calls": [{"id": "2", "function": {"name": "open_app", "arguments": json.dumps({"name": "zorglub"})}}]},
+              {"content": "Zorglub n'est pas installé."}]
+    assert b.ask("ouvre zorglub") == "Zorglub n'est pas installé." and not seq
 
 
 def test_search_and_correct():
@@ -1489,6 +1498,76 @@ def test_temps_ecran_historique():
     print("temps d'écran et historique OK")
 
 
+def test_economie_tokens():
+    """Feuille d'audit point 1 : seulement les outils utiles sont envoyés à l'IA, pas de 2e appel après une action
+    réussie, relance avec tous les outils si l'IA dit « je ne peux pas », enchaînements conservés."""
+    import json as _j
+    from jarvis import brain as B
+    need = {  # phrase dite -> l'outil dont l'IA a besoin doit être dans l'envoi
+        "ferme discord": "close_app", "lance un jeu au hasard": "random_game", "mets chrome à gauche": "arrange_window",
+        "ouvre mon rapport de stage": "open_file", "range mes téléchargements": "organize_downloads",
+        "fais une capture d'écran": "screenshot", "lis ce que j'ai copié": "read_clipboard",
+        "écris bonjour dans la fenêtre": "type_text", "baisse la luminosité": "set_brightness",
+        "mon pc rame": "system_status", "mets le son sur le casque": "audio_output",
+        "rappelle-moi dans 10 minutes de sortir le gâteau": "add_reminder",
+        "tous les soirs à 22h éteins l'ordi": "recurring_task", "lance un pomodoro": "pomodoro",
+        "ajoute du lait à la liste de courses": "shopping_list", "retiens que j'ai piscine le mardi": "remember",
+        "il va pleuvoir demain ?": "get_weather", "combien de temps pour aller au lycée en bus": "travel_time",
+        "j'ai des nouveaux mails ?": "check_mail", "qu'est-ce que j'ai demain": "agenda",
+        "c'est quoi mes devoirs": "homework", "combien de temps j'ai joué à Fortnite": "app_usage",
+        "qu'est-ce que tu as fait aujourd'hui": "history", "mets du Stromae": "play_music",
+        "monte le son": "volume", "clique sur le bouton envoyer": "click_on",
+        "c'est quoi la capitale du Pérou": "ask_web", "reviens à la fenêtre d'avant": "windows",
+    }
+    for ph, tool in need.items():
+        names = [t["function"]["name"] for t in B.pick_tools(ph)]
+        assert tool in names, (ph, tool, names)
+    full = len(_j.dumps(B.TOOLS, ensure_ascii=False))
+    sizes = [len(_j.dumps(B.pick_tools(ph), ensure_ascii=False)) for ph in need]
+    avg = sum(sizes) / len(sizes)
+    print(f"   outils envoyés : {avg / 4:.0f} tokens en moyenne au lieu de {full / 4:.0f} ({100 - 100 * avg / full:.0f} % de moins)")
+    assert avg < full * 0.45, (avg, full)
+    # « et la deuxième ? » garde les outils de la phrase d'avant
+    assert "open_file" in [t["function"]["name"] for t in B.pick_tools("et le deuxième", "ouvre mon exposé")]
+    assert B.CHAIN.search(B._plain("ouvre Chrome puis cherche des chaussures")) and B.CHAIN.search(B._plain("lance spotify et mets du PNL"))
+    assert not B.CHAIN.search(B._plain("mets Bigflo et Oli")) and not B.CHAIN.search(B._plain("ouvre word"))
+    assert B.FAILED.search("Application « zorglub » introuvable.") and not B.FAILED.search("Discord ouvert.")
+    assert B.CANT.search("Désolé, je ne peux pas régler la luminosité.") and not B.CANT.search("Luminosité à 40 %.")
+
+    class R:
+        def __init__(self, m): self.m = m; self.status_code = 200; self.ok = True; self.text = ""; self.headers = {}
+        def json(self): return {"choices": [{"message": self.m}]}
+    sent, seq = [], []
+    old = B.requests.post
+    B.requests.post = lambda *a, **k: sent.append(k.get("json", {})) or R(seq.pop(0))
+    try:
+        b = B.Brain(dict(config.DEFAULTS, groq_api_key="x"), print, lambda q: True)
+        ran = []
+        b._run_tool = lambda n, a: ran.append(n) or "Fait."
+        # l'IA n'avait pas le bon outil et dit qu'elle ne peut pas : 2e essai avec TOUS les outils
+        seq[:] = [{"content": "Je ne peux pas faire ça."},
+                  {"tool_calls": [{"id": "1", "function": {"name": "startup_apps", "arguments": "{}"}}]}]
+        assert b.ask("qu'est-ce qui se lance tout seul") == "Fait." and ran == ["startup_apps"]
+        assert len(sent[0]["tools"]) < len(B.TOOLS) and len(sent[1]["tools"]) == len(B.TOOLS)
+        # actions enchaînées : l'IA garde la main après la 1re action
+        sent.clear(); ran.clear()
+        seq[:] = [{"tool_calls": [{"id": "1", "function": {"name": "open_app", "arguments": _j.dumps({"name": "chrome"})}}]},
+                  {"tool_calls": [{"id": "2", "function": {"name": "web_search", "arguments": _j.dumps({"query": "chaussures"})}}]},
+                  {"content": "Chrome ouvert, recherche lancée."}]
+        assert b.ask("ouvre chrome puis cherche des chaussures") == "Chrome ouvert, recherche lancée."
+        assert ran == ["open_app", "web_search"] and len(sent) == 3
+        # Groq refuse un outil qu'on n'avait pas envoyé : on renvoie tout, une fois
+        sent.clear()
+        bad = type("Bad", (), {"status_code": 400, "ok": False, "headers": {},
+                               "text": "tool call validation failed: attempted to call tool 'startup_apps' which was not in request.tools"})()
+        replies = [bad, R({"content": "Voilà."})]
+        B.requests.post = lambda *a, **k: sent.append(k.get("json", {})) or replies.pop(0)
+        assert b.ask("bonjour toi") == "Voilà." and len(sent[1]["tools"]) == len(B.TOOLS)
+    finally:
+        B.requests.post = old
+    print("économie de tokens OK")
+
+
 def test_etats_orbe():
     """L'orbe suit ce que fait le cerveau : « réfléchit » pendant l'IA, « action » + nom pendant un outil."""
     import json as _j
@@ -1506,8 +1585,8 @@ def test_etats_orbe():
         seen = []
         b.on_status = lambda st, d=None: seen.append((st, d))
         b._run_tool = lambda n, a: "Discord ouvert."
-        assert b.ask("ouvre discord stp") == "J'ouvre Discord."
-        assert seen == [("ai", None), ("tool", "ouvre l'appli"), ("ai", None)], seen
+        assert b.ask("ouvre discord stp") == "Discord ouvert."  # réussi : dit directement, sans 2e appel
+        assert seen == [("ai", None), ("tool", "ouvre l'appli")], seen
         b.on_status = lambda st, d=None: 1 / 0  # une orbe en panne ne bloque jamais la réponse
         seq[:] = [{"content": "Bonjour."}]
         assert b.ask("salut") == "Bonjour."
@@ -1996,5 +2075,5 @@ def test_bascule_gemini():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

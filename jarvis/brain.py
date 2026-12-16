@@ -184,6 +184,74 @@ _PERSONAL = re.compile(r"\b(mon|ma|mes|moi|je|j'|pc|ordi|ordinateur|ecran|fichie
                        r"agenda|mails?|volume|musique|chanson|meteo|temps qu'il fait)\b")
 
 
+# ---------------------------------------------------------------- outils envoyés à l'IA
+# Les 56 outils pèsent ~4 400 tokens à CHAQUE appel : on n'envoie que ceux qui ont un rapport avec la phrase
+# (+ un socle toujours présent). Si l'IA dit qu'elle ne peut pas, on réessaie une fois avec tous les outils.
+CORE = ("open_app", "play_music", "media", "volume", "set_volume", "ask_web", "look_at_screen", "click_on", "system")
+GROUPS = [
+    (r"ferme|jeu|joue a|appli|application|logiciel|programme|fenetre|onglet|site|google|cherche|recherche|image|photo|"
+     r"gauche|droite|plein ecran|reviens|retourne|alt tab|ouvert|installe",
+     ("close_app", "random_game", "list_apps", "close_window", "close_tab", "arrange_window", "windows", "open_website",
+      "web_search", "show_images")),
+    (r"fichier|dossier|document|rapport|expose|devoir maison|telecharg|range|deplace|bouge|capture|pdf|word|powerpoint|"
+     r"excel|\.docx|\.pdf|cours de|bureau|photos?\b|images?\b|videos?\b",
+     ("open_file", "find_files", "open_path", "open_folder", "organize_downloads", "move_file", "screenshot")),
+    (r"capture|screen|ecran|lis |lit |lire|ecrit|copie|colle|presse papier|tape|ecris|texte",
+     ("screenshot", "read_screen_text", "read_clipboard", "type_text")),
+    (r"luminosite|lumiere|batterie|charge|energie|economie|performance|lent|rame|memoire|processeur|disque|place|"
+     r"temporaires|nettoie|menage|demarrage|son sur|audio|casque|ecouteur|airpod|enceinte|haut parleur|hdmi|tele\b|"
+     r"bluetooth|eteins|redemarre|veille|verrouille|ordi|pc\b",
+     ("set_brightness", "power_mode", "battery", "system_status", "clean_temp_files", "startup_apps",
+      "set_startup_app", "audio_output")),
+    (r"rappel|rappelle|minuteur|timer|alarme|reveil|dans \d+|dans (une|un|deux|trois|dix|quinze|vingt|trente)|"
+     r"a \d+ ?h|heures?\b|tous les|toutes les|chaque|soirs?\b|matins?\b|semaine|pomodoro|travail|pause|point du jour|briefing|tache",
+     ("add_reminder", "list_reminders", "recurring_task", "pomodoro", "briefing")),
+    (r"note|liste|courses|achete|retiens|souviens|oublie|rappelle toi|sais sur moi",
+     ("add_note", "read_notes", "shopping_list", "remember", "forget")),
+    (r"meteo|pluie|pleut|pleuv|neige|orage|temperature|degres?|froid|chaud|soleil|parapluie|temps qu'il|vent\b",
+     ("get_weather",)),
+    (r"trajet|itineraire|aller a|aller au|aller chez|pour aller|je vais|bus|tram|metro|train|rer|a pied|velo|voiture|"
+     r"habite|adresse|domicile|maison|travail|ecole|college|lycee|fac\b|combien de temps",
+     ("travel_time", "set_place")),
+    (r"mails?\b|courriels?|courrier|message|boite|agenda|rendez|rdv|emploi du temps|cours\b|demain|aujourd'hui|"
+     r"devoirs?|exercice|interro|controle|temps d'ecran|combien de temps|joue|historique|tu as fait|j'ai fait",
+     ("check_mail", "read_mail", "agenda", "homework", "app_usage", "history")),
+]
+_GROUPS = [(re.compile(r"\b(?:" + rx + ")"), names) for rx, names in GROUPS]
+_BY_NAME = {t["function"]["name"]: t for t in TOOLS}
+CANT = re.compile(r"(?i)je ne (peux|sais) pas|je n'ai pas (acc[eè]s|la possibilit|d'outil|de moyen)|pas (la )?possibilit|"
+                  r"impossible pour moi|je ne suis pas en mesure|pas capable|aucun outil|n'ai aucun moyen")
+
+
+# après ces outils l'IA a encore du travail : choisir dans une liste, ou résumer / traduire / expliquer un contenu lu
+NEEDS_AI = {"list_apps", "read_clipboard", "read_screen_text", "read_mail", "check_mail", "agenda", "briefing",
+            "ask_web", "look_at_screen"}
+# résultat d'outil qui n'a PAS fait ce qui était demandé : l'IA peut tenter autre chose
+FAILED = re.compile(r"(?i)introuvable|je ne trouve|ne trouve pas|pas trouv|impossible|erreur|[ée]chec|n'a pas march|"
+                    r"pas r[ée]ussi|aucun(e)? (appli|fichier|r[ée]sultat|fen[eê]tre|onglet)|n'existe pas|inconnu|"
+                    r"refus[ée]|bloqu[ée]|pr[ée]cisez|lequel|laquelle|quel(le)? (appli|fichier)|donnez-moi")
+# « ouvre Chrome PUIS cherche… » : plusieurs actions à la suite, l'IA doit pouvoir enchaîner
+CHAIN = re.compile(r"\b(puis|ensuite|apres ca|et apres|et (ouvre|lance|mets|met|ferme|cherche|tape|ecris|envoie|joue|"
+                   r"clique|va|monte|baisse|coupe|regle|passe|deplace|range|lis|dis))\b")
+
+
+def _plain(text: str) -> str:
+    import unicodedata
+    t = "".join(c for c in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(c) != "Mn")
+    return re.sub(r"[’`]", "'", re.sub(r"[-_]", " ", t))
+
+
+def pick_tools(*texts):
+    """Outils utiles pour cette phrase (et la précédente, pour « et la deuxième ? »), dans l'ordre de TOOLS."""
+    want = set(CORE)
+    for text in texts:
+        t = _plain(text)
+        for rx, names in _GROUPS:
+            if rx.search(t):
+                want.update(names)
+    return [t for t in TOOLS if t["function"]["name"] in want]
+
+
 def live_question(text: str) -> bool:
     """Question sur l'actualité / un prix / un score : la réponse doit venir d'internet, pas de la mémoire de l'IA."""
     import unicodedata
@@ -197,6 +265,7 @@ class Brain:
         self.cfg, self.speak, self.confirm = cfg, speak, confirm
         self.history = []
         self.on_status = None  # l'orbe : « réfléchit » (l'IA) / « action » (un outil tourne)
+        self.tools = TOOLS     # outils envoyés à l'IA pour la demande en cours (voir pick_tools)
 
     # ce que l'orbe affiche pendant qu'un outil tourne
     STATUS = {"open_app": "ouvre l'appli", "close_app": "ferme l'appli", "play_music": "lance la musique",
@@ -285,7 +354,7 @@ class Brain:
     def _post(self, messages, tools=True):
         body = {"model": self.cfg["llm_model"], "messages": messages, "temperature": 0.4, "max_tokens": 250}
         if tools:
-            body.update(tools=TOOLS, tool_choice="auto")
+            body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
         return requests.post(API_URL, timeout=30, headers=self._headers(), json=body)
 
     def _call(self, messages, tools=True):
@@ -347,7 +416,7 @@ class Brain:
         model = self._ollama_model(base)
         body = {"model": model, "messages": messages, "temperature": 0.4, "max_tokens": 250, "stream": False}
         if tools:
-            body.update(tools=TOOLS, tool_choice="auto")
+            body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
         r = requests.post(base + "/v1/chat/completions", json=body, timeout=90)
         if r.status_code == 400 and tools and "tool" in r.text.lower():
             body.pop("tools"); body.pop("tool_choice")  # modèle local sans appel d'outils : réponse parlée seule
@@ -360,10 +429,10 @@ class Brain:
     def _call_other(self, prov, key, messages, tools):
         if prov.get("native"):
             from . import gemini
-            return gemini.chat(key, messages, TOOLS if tools else None)
+            return gemini.chat(key, messages, getattr(self, "tools", TOOLS) if tools else None)
         body = {"messages": messages, "temperature": 0.4, "max_tokens": 250}
         if tools:
-            body.update(tools=TOOLS, tool_choice="auto")
+            body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
         last = None
         for model in prov["models"]:
             r = requests.post(prov["url"], timeout=30, json=dict(body, model=model),
@@ -384,6 +453,8 @@ class Brain:
             time.sleep(min(float(r.headers.get("retry-after", wait) or wait), 8))
             r = self._post(messages, tools)
         if r.status_code == 400 and "tool call validation failed" in r.text.lower():
+            if "not in request" in r.text.lower() and getattr(self, "tools", TOOLS) is not TOOLS:
+                self.tools = TOOLS  # il voulait un outil qu'on n'avait pas envoyé : on les envoie tous
             r = self._post(messages, tools)  # le modèle a raté un paramètre d'outil : on redemande une fois
         if r.status_code in (400, 404) and "model" in r.text.lower() and "tool call" not in r.text.lower():
             # modèle retiré ou inaccessible : on en choisit un autre et on le garde
@@ -511,8 +582,12 @@ class Brain:
         except Exception:
             log.exception("mémoire")
         messages = [{"role": "system", "content": system}] + self.history
+        prev = [m["content"] for m in self.history[:-1] if m.get("role") == "user"][-1:]
+        self.tools = pick_tools(text, *prev)  # seulement les outils utiles : ~3 fois moins de tokens par appel
+        log.info("IA : %d outils envoyés sur %d", len(self.tools), len(TOOLS))
         tainted, last, done_list = False, "", []
         results_summary = ""
+        chained = bool(CHAIN.search(_plain(text)))
         for _ in range(4):  # quelques tours d'outils max
             self._status("ai")
             try:
@@ -524,11 +599,17 @@ class Brain:
             calls = msg.get("tool_calls") or []
             if not calls and not (msg.get("content") or "").strip() and not last and not results_summary:
                 msg = self._call(messages, tools=False)  # réponse vide : on redemande une simple réponse parlée
+            if (not calls and self.tools is not TOOLS and not tainted and not done_list
+                    and CANT.search(msg.get("content") or "")):
+                log.info("IA : « je ne peux pas » avec %d outils -> on réessaie avec tous", len(self.tools))
+                self.tools = TOOLS  # il manquait peut-être le bon outil
+                continue
             if not calls:
                 reply = (msg.get("content") or last or results_summary or "Je n'ai rien pu faire pour cette demande.").strip()
                 self.history.append({"role": "assistant", "content": reply})
                 return reply
             messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
+            round_results = []
             for c in calls:
                 name = c["function"]["name"]
                 try:
@@ -556,5 +637,16 @@ class Brain:
                 done_list.append(result if name not in actions.READERS and name != "list_apps" else "")
                 results_summary = " ".join(x.strip() for x in done_list if x)
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+                round_results.append((name, result))
+            # action réussie : on dit directement son résultat, sans 2e appel à l'IA (2 fois moins de tokens, ~1 s de gagnée).
+            # On repasse par l'IA seulement si un outil a échoué (elle peut essayer autre chose), si elle doit choisir
+            # dans une liste, si un contenu extérieur doit être résumé, ou si la phrase enchaîne plusieurs actions.
+            if (not chained and round_results
+                    and all(n not in actions.READERS and n not in NEEDS_AI and r.strip() and not FAILED.search(r)
+                            for n, r in round_results)):
+                reply = " ".join(r.strip() for _, r in round_results)
+                log.info("IA : réponse directe de l'outil, pas de 2e appel")
+                self.history.append({"role": "assistant", "content": reply})
+                return reply
         done = [x for x in done_list if x]
         return last or (done[-1][:200] if done else "Je n'ai rien pu faire pour cette demande.")
