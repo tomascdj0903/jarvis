@@ -104,6 +104,22 @@ def _open_file(m):
                               config.load(), miss=False)
 
 
+def _mod(name):
+    import importlib
+    return importlib.import_module(f"jarvis.{name}")
+
+
+def _help():
+    from . import capacites
+    show = getattr(route, "show_help", None)
+    if show:
+        try:
+            show()
+        except Exception:
+            pass
+    return capacites.spoken()
+
+
 RULES = [
     # « le deuxième » : réponse à « J'en ai trouvé plusieurs, lequel ? » (seulement juste après la question)
     (r"^(?:ouvre |prends |c'est |choisis )?(?:le |la )?(?:numero )?(?P<n>premier|premiere|1er|deuxieme|second|seconde|troisieme|1|2|3)(?: fichier| document| dossier)?$",
@@ -120,6 +136,27 @@ RULES = [
     (_hist.CLEAR, lambda m: _hist.clear()),
     (_hist.QUERY, lambda m: _hist.summary(m.group("w") or m.group("w2") or m.group("w3") or "aujourd'hui")),
     # temps passé sur les applis (avant la musique : « combien de temps j'ai joué à… »)
+    # fenêtres : « reviens à la fenêtre d'avant », « quelles fenêtres sont ouvertes ? »
+    (r"^(reviens|retourne|repasse|va|revenir)( moi)? (a|sur|vers) (la |l')?(fenetre|appli|application|page)? ?(d'avant|precedente|d'avant ca)$"
+     r"|^(fenetre|appli) (precedente|d'avant)$|^alt tab$",
+     lambda m: _mod("fenetres").previous_window()),
+    (r"^(quelles?|quels?|liste|dis moi|montre)( moi)?( les| mes)? (fenetres|onglets et fenetres)( (sont|qui sont))?( ouvertes?)?$"
+     r"|^qu'est ce qui est ouvert( sur le pc| sur l'ordi)?$",
+     lambda m: _mod("fenetres").list_windows()),
+    # sortie audio : « mets le son sur le casque », « passe sur les enceintes »
+    (r"^(mets|met|passe|bascule|envoie)( moi)?( le son| l'audio| la musique| le volume)? (sur|dans|vers|en|a) (le |les |la |l'|mon |mes |ma )?"
+     r"(?P<d>casque|ecouteurs?|airpods?|enceintes?|haut parleurs?|baffles?|ecran|tele|tv|hdmi|moniteur|bluetooth)( .*)?$",
+     lambda m: _mod("fenetres").set_output(m.group("d"))),
+    (r"^(quelles?|quels?|liste|dis moi)( moi)?( les)? (sorties? (audio|son)|peripheriques? audio)( disponibles?)?$|^(ou|sur quoi) sort le son$",
+     lambda m: _mod("fenetres").list_outputs()),
+    # lire le texte de l'écran (hors ligne, sans IA)
+    (r"^(lis|lit|relis|lire)( moi)? (ce texte|le texte( de l'ecran| a l'ecran| affiche| de la fenetre)?|l'ecran|ce qui est (ecrit|affiche)( a l'ecran)?|"
+     r"cette page|ce message|cette fenetre|ce qu'il y a (a|sur) l'ecran)$|^qu'est ce qui est (ecrit|marque)( a l'ecran| sur l'ecran)?$",
+     lambda m: _mod("ocr").read_screen(window=not re.search(r"ecran", m.string))),
+    # ce que je sais faire
+    (r"^(qu'est ce que |que |tu sais |dis moi ce que )?(tu sais|sais tu|tu peux|peux tu) faire( quoi)?$|^(aide|help|tes fonctions|tes capacites)$"
+     r"|^(qu'est ce que|que) (tu sais|sais tu) faire$|^ce que tu sais faire$",
+     lambda m: _help()),
     (r"^(combien de temps|cb de temps)( est ce que)?( j'?ai| ai je| je suis reste| suis je reste)?( passe| joue| ete| reste)? "
      r"(sur|a|au|dans|devant) (?P<app>.+?)( (?P<w>aujourd'hui|hier|cette semaine|la semaine|cette journee))?$",
      lambda m: _usage().app_time(m.group("app"), m.group("w") or "aujourd'hui")),
@@ -372,6 +409,13 @@ def route(text: str):
             return macros.run(steps)
     except Exception:
         pass
+    try:  # répliques instantanées sans IA (« merci », « ça va ? », « t'es nul »)
+        from . import repliques
+        res = repliques.reply(text, config.load().get("personality", "cash"))
+        if res is not None:
+            return res
+    except Exception:
+        pass
     if not t:
         return None
     try:  # tâches répétées (« tous les soirs à 22h, éteins l'ordi ») : AVANT tout, pour ne jamais exécuter tout de suite
@@ -390,6 +434,16 @@ def route(text: str):
     except Exception:
         import logging
         logging.getLogger("jarvis").exception("mémoire")
+    try:  # listes (« ajoute du lait à la liste de courses ») et Pomodoro
+        from . import listes, repliques
+        res = listes.handle(t)
+        if res is None:
+            res = listes.pomodoro(t, getattr(route, "announce", None) or (lambda x: None))
+        if res is not None:
+            return res
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("listes / répliques")
     try:  # mes lieux (« j'habite au 12 rue X ») et trajets (« combien de temps pour aller au travail en bus ? »)
         from . import trajet
         cfg = config.load()
@@ -416,10 +470,14 @@ def route(text: str):
 def looks_like_command(text: str) -> bool:
     """Vrai si la phrase ressemble à une commande connue (sans rien exécuter)."""
     t = clean(text)
+    from . import trajet, repliques, listes
+    if repliques.reply(text):
+        return True
     if not t:
         return False
+    if listes.handle_dry(t):
+        return True
     from . import taches
     from . import memoire
-    from . import trajet
     return (bool(taches.looks_like_task(text)) or memoire.looks_like(text) or trajet.looks_like_setting(text)
             or trajet.parse(t) is not None) or any(re.search(pat, t) for pat, _ in RULES)

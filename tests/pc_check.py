@@ -162,4 +162,43 @@ assert opened and opened[-1].lower() == plant[1].lower(), opened
 del R.route.confirm
 for p in plant:
     os.remove(p)
+
+# 8. feuille de route : appli lancée PUIS vérifiée, fenêtres ouvertes, « reviens à la fenêtre d'avant »,
+#    « lis ce texte » (vraie reconnaissance de texte de Windows), sorties audio
+from jarvis import actions as A, fenetres as FN, ocr as O  # noqa: E402
+TK = ("import tkinter as t; r=t.Tk(); r.title('Jarvis Test Lecture'); r.geometry('1100x300+80+80');"
+      "t.Label(r, text='Bonjour Nico\\nles devoirs de maths sont pour jeudi', font=('Segoe UI', 36), bg='white').pack(fill='both', expand=1);"
+      "r.mainloop()")
+before = A._hwnds()
+pa = subprocess.Popen([sys.executable, "-c", TK])
+ok = A._verify_launch("jarvis test lecture", before, wait=15)
+print("8. fenêtre de test lancée et vue :", ok)
+assert ok
+time.sleep(1)
+txt = O.screen_text(window=True)
+print("   texte lu :", txt.replace("\n", " | "))
+assert "devoirs" in txt.lower() and "jeudi" in txt.lower(), txt
+print("   lecture à voix haute :", O.read_screen())
+before = A._hwnds()
+pb = subprocess.Popen(["notepad.exe"])
+ok = A._verify_launch("notepad", before, wait=15)
+print("   Bloc-notes lancé et vu :", ok)
+assert ok
+time.sleep(1)
+lw = FN.list_windows()
+print("  ", lw)
+assert "Bloc-notes" in lw and "Jarvis Test Lecture" in lw, lw
+back = FN.previous_window()
+print("  ", back)
+assert back.startswith("Retour sur") and "Jarvis Test Lecture" in back, back
+time.sleep(1)
+import ctypes  # noqa: E402
+fg = ctypes.windll.user32.GetForegroundWindow()
+buf = ctypes.create_unicode_buffer(256)
+ctypes.windll.user32.GetWindowTextW(fg, buf, 256)
+print("   fenêtre devant maintenant :", buf.value)
+assert buf.value == "Jarvis Test Lecture", buf.value
+pa.kill(); pb.kill()
+print("   sorties audio :", FN.list_outputs())
+print("   « mets le son sur le casque » :", FN.set_output("casque"))
 print("OUTILS PC OK")

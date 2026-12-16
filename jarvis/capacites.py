@@ -1,0 +1,65 @@
+"""Page « Ce que je sais faire » (menu de l'icône, ou « qu'est-ce que tu sais faire ? ») : des exemples par domaine."""
+
+DOMAINES = [
+    ("Applis et fenêtres", ["Ouvre Discord", "Ferme Spotify", "Mets Chrome à gauche et Discord à droite",
+                            "Reviens à la fenêtre d'avant", "Quelles fenêtres sont ouvertes ?", "Mets YouTube en plein écran"]),
+    ("Musique et son", ["Mets du Stromae", "Mets mes titres likés sur YouTube Music", "Pause", "Suivant",
+                        "C'est quoi ce son ?", "Monte le son", "Mets le son sur le casque", "Passe sur les enceintes"]),
+    ("Fichiers", ["Ouvre mon rapport de stage", "Où est mon mémoire de marketing ?", "Ouvre le dossier Cours",
+                  "Range mes téléchargements", "Fais une capture d'écran"]),
+    ("Écran", ["Lis ce texte (lecture de l'écran, sans internet)", "Regarde mon écran, c'est quoi cette erreur ?",
+               "Clique sur S'abonner", "Écris Bonjour à tous"]),
+    ("Organisation", ["Rappelle-moi dans 20 minutes de sortir le linge", "Minuteur 10 minutes", "Lance un pomodoro",
+                      "Ajoute du lait et des œufs à la liste de courses", "Lis ma liste de courses",
+                      "Tous les soirs à 22 h, éteins l'ordi", "Retiens que Léa aime les sushis"]),
+    ("Mails, agenda, devoirs", ["J'ai des nouveaux mails ?", "Lis le dernier mail de Léa", "Qu'est-ce que j'ai demain ?",
+                                "Quels sont mes devoirs ?", "Envoie-moi les devoirs sur Discord"]),
+    ("Trajets et infos", ["Combien de temps pour aller au travail en bus ?", "Montre-moi le trajet pour aller au lycée",
+                          "J'habite au 12 rue de la Paix à Nice", "Quel temps fait-il demain ?", "Qui a gagné le match hier ?"]),
+    ("PC", ["Pourquoi le PC rame ?", "Libère de l'espace", "Quelles applis se lancent au démarrage ?",
+            "Combien de temps j'ai passé sur YouTube aujourd'hui ?", "Qu'est-ce que tu as fait aujourd'hui ?",
+            "Éteins l'ordi dans 30 minutes", "Mode avion"]),
+]
+
+
+def spoken() -> str:
+    return ("Je sais ouvrir et ranger vos applis, lancer la musique, retrouver vos fichiers, lire l'écran, gérer rappels, "
+            "listes et Pomodoro, lire vos mails, votre agenda et vos devoirs, calculer vos trajets et surveiller le PC. "
+            "J'ouvre la liste complète avec des exemples.")
+
+
+def text() -> str:
+    out = []
+    for titre, ex in DOMAINES:
+        out.append(titre.upper())
+        out += [f"  « {e} »" for e in ex]
+        out.append("")
+    return "\n".join(out).strip()
+
+
+def show(root):
+    """Fenêtre aux couleurs de Jarvis (à appeler dans le fil de l'interface)."""
+    import tkinter as tk
+    BG, CARD, CYAN, GOLD, WHITE, GREY = "#03060C", "#0A1420", "#29D8FF", "#FFB547", "#E8FBFF", "#7C93A8"
+    w = tk.Toplevel(root)
+    w.title("Ce que je sais faire — J.A.R.V.I.S.")
+    w.configure(bg=BG)
+    w.geometry("560x640")
+    w.attributes("-topmost", True)
+    tk.Label(w, text="CE QUE JE SAIS FAIRE", fg=CYAN, bg=BG, font=("Segoe UI Black", 15)).pack(anchor="w", padx=18, pady=(14, 0))
+    tk.Label(w, text="Dites « Hey Jarvis » puis une de ces phrases, ou écrivez-la (clic sur l'orbe).",
+             fg=GREY, bg=BG, font=("Segoe UI", 9)).pack(anchor="w", padx=18, pady=(0, 8))
+    box = tk.Text(w, bg=CARD, fg=WHITE, relief="flat", font=("Segoe UI", 10), wrap="word", padx=14, pady=10,
+                  highlightthickness=0, cursor="arrow")
+    box.tag_configure("t", foreground=GOLD, font=("Segoe UI Semibold", 11), spacing1=8)
+    box.tag_configure("e", foreground=WHITE, lmargin1=12, lmargin2=12)
+    for titre, ex in DOMAINES:
+        box.insert("end", titre + "\n", "t")
+        for e in ex:
+            box.insert("end", f"« {e} »\n", "e")
+    box.configure(state="disabled")
+    box.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+    tk.Button(w, text="Fermer", command=w.destroy, bg=CYAN, fg=BG, relief="flat", font=("Segoe UI Semibold", 10),
+              activebackground=WHITE, cursor="hand2", padx=18, pady=4).pack(pady=(0, 14))
+    w.focus_force()
+    return w

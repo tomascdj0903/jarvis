@@ -11,7 +11,7 @@ import requests
 
 log = logging.getLogger("jarvis")
 
-from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, usage, vision, weather  # imports statiques : embarqués dans le .exe
+from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, fenetres, ocr, listes, usage, vision, weather  # imports statiques : embarqués dans le .exe
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -142,6 +142,18 @@ TOOLS = [
     _tool("set_place", "Enregistre une adresse de l'utilisateur (kind = maison, travail, ecole ou le nom d'un lieu perso "
           "comme « salle de sport »). Pour « j'habite au… », « mon école c'est… ».", {"kind": S, "address": S},
           ["kind", "address"]),
+    _tool("read_screen_text", "Lit le texte affiché dans la fenêtre au premier plan (reconnaissance de texte Windows, "
+          "hors ligne). Pour « lis ce texte », « qu'est-ce qui est écrit ». whole_screen = tout l'écran.",
+          {"whole_screen": {"type": "boolean"}}),
+    _tool("windows", "Fenêtres : action previous = revenir à la fenêtre d'avant, list = dire les fenêtres ouvertes.",
+          {"action": {"type": "string", "enum": ["previous", "list"]}}, ["action"]),
+    _tool("audio_output", "Choisit la sortie du son (device = casque, enceintes, écran, ou un nom comme AirPods). "
+          "device vide = dire les sorties disponibles.", {"device": S}),
+    _tool("shopping_list", "Listes de l'utilisateur (courses par défaut). action add / remove / read / clear / all ; "
+          "items = « lait, œufs » ; list = nom de la liste.",
+          {"action": {"type": "string", "enum": ["add", "remove", "read", "clear", "all"]}, "items": S, "list": S}, ["action"]),
+    _tool("pomodoro", "Pomodoro : action start (minutes de travail, 25 par défaut), stop ou status.",
+          {"action": {"type": "string", "enum": ["start", "stop", "status"]}, "minutes": {"type": "integer"}}, ["action"]),
     _tool("homework", "Devoirs à faire (page « Mes devoirs »). send_discord = les envoyer sur Discord au lieu de les dire.",
           {"send_discord": {"type": "boolean"}}),
     _tool("agenda", "Agenda de l'utilisateur (rendez-vous, cours, événements). when = « aujourd'hui », « demain », "
@@ -195,7 +207,8 @@ class Brain:
               "read_mail": "lit le mail", "agenda": "lit l'agenda", "clean_temp_files": "fait le ménage",
               "move_file": "déplace le fichier", "show_images": "cherche des images", "system_status": "examine le PC",
               "briefing": "prépare le point", "app_usage": "compte le temps d'écran", "history": "relit l'historique",
-              "remember": "retient", "forget": "oublie", "travel_time": "calcule le trajet", "homework": "lit les devoirs", "set_place": "note l'adresse", "add_reminder": "note le rappel"}
+              "remember": "retient", "forget": "oublie", "travel_time": "calcule le trajet", "homework": "lit les devoirs", "read_screen_text": "lit l'écran", "windows": "change de fenêtre",
+              "audio_output": "change la sortie du son", "shopping_list": "met à jour la liste", "pomodoro": "règle le Pomodoro", "set_place": "note l'adresse", "add_reminder": "note le rappel"}
 
     def _status(self, state, detail=None):
         try:
@@ -455,6 +468,16 @@ class Brain:
             "travel_time": lambda: (trajet.show_map(cfg, args["destination"], args.get("origin"), args.get("mode"))
                                     if args.get("show_map") else
                                     trajet.answer(cfg, args["destination"], args.get("origin"), args.get("mode"))),
+            "read_screen_text": lambda: ocr.read_screen(window=not args.get("whole_screen")),
+            "windows": lambda: fenetres.previous_window() if args.get("action") == "previous" else fenetres.list_windows(),
+            "audio_output": lambda: fenetres.set_output(args["device"]) if args.get("device") else fenetres.list_outputs(),
+            "shopping_list": lambda: {"add": lambda: listes.add(args.get("items", ""), args.get("list")),
+                                      "remove": lambda: listes.remove(args.get("items", ""), args.get("list")),
+                                      "read": lambda: listes.read(args.get("list")),
+                                      "clear": lambda: listes.clear(args.get("list")),
+                                      "all": listes.all_lists}[args["action"]](),
+            "pomodoro": lambda: (listes.POMO.start(getattr(__import__("jarvis.router", fromlist=["x"]).route, "announce", None) or self.speak, args.get("minutes")) if args["action"] == "start" else
+                                 listes.POMO.stop() if args["action"] == "stop" else listes.POMO.status()),
             "homework": lambda: devoirs.send_now(cfg)[1] if args.get("send_discord") else devoirs.say(cfg),
             "set_place": lambda: trajet.set_place(args["kind"], args["address"], cfg),
             "remember": lambda: memoire.remember(args["fact"], cfg),

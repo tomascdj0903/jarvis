@@ -73,6 +73,79 @@ def bring_to_front(exes=BROWSERS, title_hint="", delay=1.2, tries=6):
     threading.Thread(target=run, daemon=True).start()
 
 
+# ---------- Vérifier avant de dire « c'est fait » ----------
+on_problem = None  # app : prévient (bulle + voix) quand une action vérifiée après coup a échoué
+
+
+def _problem(text):
+    log.warning("vérification : %s", text)
+    try:
+        if on_problem:
+            on_problem(text)
+    except Exception:
+        log.exception("vérification")
+
+
+def _hint_words(key):
+    import unicodedata
+    k = "".join(c for c in unicodedata.normalize("NFD", key.lower()) if unicodedata.category(c) != "Mn")
+    return [w for w in re.split(r"[^a-z0-9]+", k) if len(w) >= 3] or [k]
+
+
+def _new_window(before, key):
+    """Fenêtre apparue depuis le lancement, qui ressemble à l'appli (titre ou nom du programme)."""
+    import unicodedata
+    words = _hint_words(key)
+    fresh = []
+    for hwnd, exe, title in _windows():
+        if hwnd in before or exe == "jarvis.exe":
+            continue
+        hay = "".join(c for c in unicodedata.normalize("NFD", (title + " " + exe).lower()) if unicodedata.category(c) != "Mn")
+        if any(w in hay for w in words):
+            return hwnd
+        fresh.append(hwnd)
+    return fresh[0] if len(fresh) == 1 else None
+
+
+def _verify_launch(key, before, wait=4.0, later=30.0):
+    """True si une fenêtre de l'appli est apparue (et mise devant). Sinon on continue à surveiller en arrière-plan
+    et on prévient seulement si elle n'arrive jamais."""
+    import threading
+    end = time.time() + wait
+    while time.time() < end:
+        time.sleep(0.4)
+        try:
+            h = _new_window(before, key)
+        except Exception:
+            return True  # impossible de vérifier : on ne crie pas au loup
+        if h:
+            _force_front(h)
+            return True
+
+    def watch():
+        stop = time.time() + later
+        while time.time() < stop:
+            time.sleep(1.0)
+            try:
+                h = _new_window(before, key)
+            except Exception:
+                return
+            if h:
+                _force_front(h)
+                return
+        _problem(f"{key} ne s'est toujours pas affiché. Il est peut-être réduit près de l'horloge, "
+                 "ou son lancement a échoué.")
+    threading.Thread(target=watch, daemon=True).start()
+    return False
+
+
+def _hwnds():
+    try:
+        return {w[0] for w in _windows()}
+    except Exception:
+        return set()
+
+
 def open_url(url: str):
     import webbrowser
     webbrowser.open(url)
@@ -349,12 +422,14 @@ def open_app(name: str) -> str:
         shown = focus_app(n)             #    déjà ouverte : on l'affiche, on n'en ouvre pas une 2e
         if shown:
             return shown
+        before = _hwnds()
         try:
             _launch_app(n, _APPS[n])
         except OSError:
             return f"Impossible de lancer {n} : son raccourci semble cassé, réinstallez l'application."
-        bring_to_front(exes=(), title_hint=n.split()[0], delay=2.0, tries=10)
-        return f"{n} lancé."
+        if str(_APPS[n]).startswith(("steam://", "com.epicgames")):
+            return f"{n} lancé."
+        return f"{n} ouvert." if _verify_launch(n, before) else f"{n} se lance…"
     m = re.search(r"^(.+?) (?:sur|avec|dans|via) (youtube music|yt music|youtube|spotify|deezer)$", n)
     if m:  # « PNL sur YouTube » demandé comme appli par l'IA : c'est de la musique
         svc = {"yt music": "youtube_music", "youtube music": "youtube_music"}.get(m.group(2), m.group(2))
@@ -368,13 +443,14 @@ def open_app(name: str) -> str:
     if not target:
         # 4. fenêtre déjà ouverte (onglet actif, document…), 5. favori du navigateur
         return switch_window(n) or open_bookmark(n) or f"Application « {name} » introuvable."
+    before = _hwnds()
     try:
         _launch_app(key, target)
     except OSError:
         return f"Impossible de lancer {key} : son raccourci semble cassé, réinstallez l'application."
-    if not str(target).startswith(("steam://", "com.epicgames")):
-        bring_to_front(exes=(), title_hint=key.split()[0], delay=2.0, tries=10)
-    return f"{key} lancé."
+    if str(target).startswith(("steam://", "com.epicgames")):
+        return f"{key} lancé."
+    return f"{key} ouvert." if _verify_launch(key, before) else f"{key} se lance…"
 
 
 PROTECTED = {"explorer.exe", "svchost.exe", "csrss.exe", "winlogon.exe", "lsass.exe", "services.exe", "dwm.exe",
@@ -827,6 +903,8 @@ def _autoplay(after=3, keywords=None):
                 _force_front(wins[0][0]); time.sleep(0.4)
                 press_play_in_browser()
             time.sleep(1.5)
+        if not _is_playing():  # vérifié : rien ne joue toujours -> on le dit au lieu de laisser croire que c'est fait
+            _problem("La musique ne démarre pas : appuyez sur lecture dans la fenêtre, ou dites « lecture ».")
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -1022,6 +1100,8 @@ def screenshot(mode: str = "screen") -> str:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"Capture {datetime.datetime.now():%Y-%m-%d %H-%M-%S}.png"
     img.save(path)
+    if not path.exists() or path.stat().st_size < 1000:
+        return "La capture a échoué : le fichier n'a pas été créé."
     try:  # copie dans le presse-papiers (Ctrl+V direct dans Discord, WhatsApp…)
         subprocess.run(["powershell", "-NoProfile", "-STA", "-Command",
                         "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
@@ -1279,4 +1359,4 @@ SENSITIVE = {("system", "shutdown"), ("system", "restart"), ("system", "sleep"),
              ("close_app", None), ("open_website", None), ("open_path", None)}
 # type_text : confirmé seulement pour un long texte (voir brain), un code ou un mot court se tape directement
 # outils qui lisent du contenu extérieur (web, écran, presse-papiers) : après eux, plus d'action automatique dans le même tour
-READERS = {"ask_web", "look_at_screen", "read_clipboard", "read_mail", "check_mail", "agenda", "briefing"}  # contenu venu d'ailleurs
+READERS = {"ask_web", "look_at_screen", "read_screen_text", "read_clipboard", "read_mail", "check_mail", "agenda", "briefing"}  # contenu venu d'ailleurs

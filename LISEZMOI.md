@@ -107,6 +107,24 @@ Jarvis note seulement le **nom** de l'appli au premier plan (jamais le titre des
 personne n'est devant le PC (sauf vidéo ou jeu en plein écran). Tout reste sur le PC (`usage.json`, 35 jours ;
 `historique.jsonl`, 14 jours, secrets masqués). Pour arrêter : Réglages → décocher « Compter le temps passé sur mes applis ».
 
+## Fenêtres, son, lecture de l'écran
+- « Reviens à la fenêtre d'avant » · « Quelles fenêtres sont ouvertes ? »
+- « Mets le son sur le casque » / « sur les enceintes » / « sur la télé » · « Quelles sorties audio ? »
+- « Lis ce texte » (fenêtre de devant) · « Lis l'écran » (tout l'écran) : lu par la reconnaissance de texte de
+  Windows, sur le PC, sans IA ni internet.
+
+## Listes et Pomodoro
+- « Ajoute du lait et des œufs à la liste de courses » · « Enlève le pain de la liste » · « Lis ma liste de courses »
+  · « Vide la liste » · « Quelles sont mes listes ? » (n'importe quel nom : « la liste des choses à faire »…).
+- « Lance un pomodoro » (25 min de travail, 5 min de pause, longue pause toutes les 4 sessions) · « 45 minutes de
+  travail » · « Où j'en suis ? » · « Arrête le pomodoro ». Jarvis annonce chaque pause à voix haute.
+
+## Réponses instantanées et vérification
+« Merci », « Ça va ? », « T'es nul », « Bonne nuit »… : réponse tout de suite, sans IA, selon le caractère choisi.
+Après « ouvre… », Jarvis vérifie que la fenêtre est vraiment apparue (« ouvert ») ; sinon il dit « se lance… » et
+prévient si elle n'arrive jamais. Même chose pour la musique qui ne démarre pas, une capture ou un déplacement raté.
+« Qu'est-ce que tu sais faire ? » (ou menu de l'icône → « Ce que je sais faire… ») ouvre la liste de tout.
+
 ## L'orbe
 À L'ÉCOUTE (cyan) · ANALYSE (or, règles locales) · RÉFLÉCHIT (or, l'IA pense) · le nom de l'action en cours
 (« OUVRE L'APPLI… », « CHERCHE SUR INTERNET… ») · J.A.R.V.I.S. quand il parle · ERREUR (rouge, quelques secondes).
@@ -153,7 +171,7 @@ sans internet, installe **Ollama** (ollama.com) puis un modèle (ex. `ollama pul
 Jarvis l'utilise tout seul en dernier secours.
 
 ## Icône près de l'horloge (clic droit)
-Micro en pause · Lancer au démarrage · Réindexer les applications · Réglages · Journal · Quitter
+Micro en pause · Lancer au démarrage · Réindexer les applications · Ce que je sais faire… · Réglages · Journal · Quitter
 
 ## Réglages — `%APPDATA%\Jarvis\config.json`
 - `user_name` : comment il t'appelle

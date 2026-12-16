@@ -439,4 +439,6 @@ def move_file(name: str, folder: str, cfg, confirm) -> str:
     if not confirm(f"Je déplace {src.name} vers {dest.name} ?"):
         return "Rien n'a été déplacé."
     shutil.move(str(src), str(target))
+    if not target.exists() or src.exists():  # vérifié avant de l'annoncer
+        return f"Le déplacement de {src.name} n'a pas marché."
     return f"{src.name} déplacé dans {dest.name}."

@@ -118,11 +118,12 @@ class Jarvis:
         else:
             reply = route(text)  # commandes courantes : instantané, 0 token
         if reply is None:
-            reply = self.brain.ask(text)
+            from .repliques import strip_filler
+            reply = strip_filler(self.brain.ask(text))  # jamais de « Que puis-je faire d'autre ? »
             # une question ou une discussion appelle souvent une suite : on réécoute brièvement
             follow_up = not typed and self.cfg.get("conversation_mode", True) and (
                 reply.rstrip().endswith("?") or not any(k in reply.lower() for k in (
-                    "lancé", "ouvert", "fermé", "réglé", "lecture", "pause", "minuteur")))
+                    "lancé", "ouvert", "se lance", "fermé", "réglé", "lecture", "pause", "minuteur")))
         else:
             log.info("routeur local")
         self._remember_action(text, reply, typed)
@@ -178,6 +179,21 @@ class Jarvis:
             return "\n".join(ctx.said) or "C'est fait."
         finally:
             ctx.typed, ctx.ask, ctx.quiet, ctx.said = False, None, False, []
+
+    def _announce(self, text):
+        """Annonce venue d'un minuteur ou d'une vérification : dite à voix haute + bulle + téléphone."""
+        self._notify_everywhere(text, 8)
+        try:
+            self.say(text)
+        except Exception:
+            log.exception("annonce")
+
+    def show_help(self):
+        try:
+            from . import capacites
+            capacites.show(self.root)
+        except Exception:
+            log.exception("ce que je sais faire")
 
     def _notify_everywhere(self, text, seconds=6):
         """Bulle sur le PC + message sur le téléphone (rappels, tâches répétées), si un téléphone est relié."""
@@ -345,6 +361,10 @@ class Jarvis:
         self.brain.on_status = self.on_brain_status
         from . import router as _r
         _r.route.confirm = self.confirm  # « clique sur… » demande toujours confirmation
+        _r.route.announce = self._announce  # Pomodoro : « pause de 5 minutes »
+        _r.route.show_help = lambda: self.root.after(0, self.show_help)
+        from . import actions as _a
+        _a.on_problem = self._announce  # action vérifiée après coup qui a échoué : on le dit
         self._start_remote()
         try:  # temps passé sur les applis (noms d'applis seulement, reste sur le PC)
             from . import usage
@@ -575,6 +595,7 @@ class Jarvis:
             pystray.MenuItem("Rechercher une mise à jour",
                              lambda i, it: threading.Thread(target=self.check_update, args=(True,), daemon=True).start()),
             pystray.MenuItem("Écrire à Jarvis…", lambda i, it: self.root.after(0, self.type_now)),
+            pystray.MenuItem("Ce que je sais faire…", lambda i, it: self.root.after(0, self.show_help)),
             pystray.MenuItem("Réglages…", settings),
             pystray.MenuItem("Revenir à la version précédente", lambda i, it: self.root.after(0, self._rollback)),
             pystray.MenuItem("Désinstaller Jarvis…", lambda i, it: self.root.after(0, self._uninstall)),
@@ -700,7 +721,12 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites")] and "ok")
+    def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
+        __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
+        eng = __import__("jarvis.ocr", fromlist=["x"])._engine()
+        return f"langue {eng.recognizer_language.language_tag}" if eng else "aucune langue installée sur ce PC"
+    step("lecture d'écran (OCR Windows)", ocr_test)
     step("masquage des secrets", lambda: __import__("jarvis.privacy", fromlist=["x"]).redact("code : 482913") == "code : [masqué]" or 1/0)
     step("état du PC", lambda: __import__("jarvis.systeme", fromlist=["x"]).status()[:90])
     step("tâches répétées", lambda: (lambda t: f"{t['time']} {t['action']}" if t and t.get("action") == "shutdown" else 1/0)(

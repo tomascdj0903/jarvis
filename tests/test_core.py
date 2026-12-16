@@ -1811,6 +1811,126 @@ def test_devoirs():
     print("devoirs OK")
 
 
+def test_feuille_de_route():
+    """Feuille de route (16/12) : vérifier avant de dire « c'est fait », fenêtres, sortie audio, lire l'écran,
+    listes, Pomodoro, répliques sans IA, « ce que je sais faire »."""
+    import tempfile, pathlib, time as _t
+    from jarvis import repliques as RP, listes as L, fenetres as FN, ocr as O, capacites as CP, brain, router as RT
+    from jarvis.router import route, clean, looks_like_command
+    # 1. répliques instantanées, selon le caractère
+    assert RP.reply("Merci Jarvis !", "poli") in RP.R["merci"]["poli"]
+    assert RP.reply("ça va ?", "complice") in RP.R["ca_va"]["complice"]
+    assert RP.reply("t'es nul", "cash") in RP.R["nul"]["cash"]
+    assert RP.reply("Jarvis, t'es là ?") in RP.R["la"]["cash"]
+    for ph in ("merci de lancer la musique", "ça va être long", "ouvre discord", "t'es nul en maths ou quoi, explique moi Pythagore"):
+        assert RP.reply(ph) is None, ph
+    assert route("merci") in sum(RP.R["merci"].values(), []) and looks_like_command("merci")
+    # filtre des questions de remplissage
+    assert RP.strip_filler("Musique lancée. Que puis-je faire d'autre ?") == "Musique lancée."
+    assert RP.strip_filler("Il fait 12 degrés. Autre chose ?") == "Il fait 12 degrés."
+    assert RP.strip_filler("Veux-tu que je le lance ?") == "Veux-tu que je le lance ?"
+    assert RP.strip_filler("Autre chose ?") == "Autre chose ?"  # jamais une réponse vide
+    # 2. listes
+    old_file = L.FILE
+    L.FILE = pathlib.Path(tempfile.mkdtemp()) / "listes.json"
+    try:
+        assert route("ajoute du lait et des œufs à la liste de courses") == "Ajouté à la liste courses : lait, œufs."
+        assert route("rajoute du pain, du beurre à ma liste de courses") == "Ajouté à la liste courses : pain, beurre."
+        assert route("ajoute du lait à la liste de courses") == "C'est déjà sur la liste courses."
+        assert route("lis ma liste de courses") == "Liste courses, 4 éléments : lait, œufs, pain, beurre."
+        assert route("enlève le pain de la liste de courses") == "Retiré de la liste courses : pain."
+        assert route("ajoute appeler le garage à la liste des choses à faire").startswith("Ajouté à la liste choses à faire")
+        assert route("quelles sont mes listes") == "Vos listes : courses (3), choses à faire (1)."
+        assert route("vide la liste de courses") == "Liste courses vidée." and L.read() == "La liste courses est vide."
+        assert looks_like_command("ajoute du lait à la liste de courses") and looks_like_command("lance un pomodoro")
+    finally:
+        L.FILE = old_file
+    # 3. Pomodoro (durées raccourcies pour le test)
+    said = []
+    P = L.Pomodoro()
+    assert P.start(said.append).startswith("Pomodoro lancé : 25 minutes")
+    assert "Travail : encore 24 min" in P.status() or "Travail : encore 25 min" in P.status()
+    P.work, P.short = 0.2, 0.2
+    P._go("travail", 0.2, "")
+    _t.sleep(0.5)
+    assert said and said[0] == "Session 1 terminée. Pause de 5 minutes.", said
+    assert P.stop().startswith("Pomodoro arrêté après 1 session") and P.stop() == "Aucun Pomodoro en cours."
+    for ph, want in (("lance un pomodoro", 25 * 60), ("45 minutes de travail", 45 * 60), ("lance un pomodoro de 50 minutes", 50 * 60)):
+        L.POMO.stop()
+        r = route(ph)
+        assert r.startswith("Pomodoro lancé") and L.POMO.work == want, (ph, r)
+    assert route("arrête le pomodoro").startswith("Pomodoro arrêté")
+    # 4. fenêtres : libellés et règles du routeur
+    assert FN.label("chrome.exe", "YouTube - Google Chrome") == "Chrome : YouTube"
+    assert FN.label("winword.exe", "Rapport de stage - Word") == "Word : Rapport de stage"
+    assert FN.label("discord.exe", "Discord") == "Discord"
+    got = []
+    old = (FN.previous_window, FN.list_windows, FN.set_output, FN.list_outputs, O.read_screen)
+    FN.previous_window = lambda: got.append("prev") or "PREV"
+    FN.list_windows = lambda: "LIST"
+    FN.set_output = lambda d: f"OUT:{d}"
+    FN.list_outputs = lambda: "OUTS"
+    O.read_screen = lambda window=True: f"OCR:{window}"
+    try:
+        for ph, want in (("reviens à la fenêtre d'avant", "PREV"), ("Jarvis, retourne sur la fenêtre précédente", "PREV"),
+                         ("quelles fenêtres sont ouvertes", "LIST"), ("mets le son sur le casque", "OUT:casque"),
+                         ("passe le son sur les enceintes", "OUT:enceintes"), ("mets l'audio sur la télé", "OUT:tele"),
+                         ("quelles sorties audio", "OUTS"), ("lis ce texte", "OCR:True"), ("lis l'écran", "OCR:False"),
+                         ("qu'est-ce qui est écrit à l'écran", "OCR:False"), ("lis-moi cette page", "OCR:True")):
+            assert route(ph) == want, (ph, route(ph))
+        assert route("mets du Stromae") != "OUT:Stromae" and route("mets le son à 30") != "OUT:30"
+    finally:
+        FN.previous_window, FN.list_windows, FN.set_output, FN.list_outputs, O.read_screen = old
+    # choix de la sortie audio
+    devs = [("a", "Haut-parleurs (Realtek(R) Audio)", True), ("b", "Casque (AirPods Pro Stereo)", False),
+            ("c", "LG TV (NVIDIA High Definition Audio)", False)]
+    assert FN.choose("casque", devs)[0] == "b" and FN.choose("enceintes", devs)[0] == "a"
+    assert FN.choose("tele", devs)[0] == "c" and FN.choose("airpods", devs)[0] == "b" and FN.choose("zorglub", devs) is None
+    # 5. lecture d'écran : on garde le vrai texte, pas les bouts d'icônes
+    assert O.clean("Fichier\n|\nX\nBonjour à tous\n12\n") == "Fichier\nBonjour à tous"
+    # 6. ce que je sais faire
+    shown = []
+    RT.route.show_help = lambda: shown.append(1)
+    try:
+        assert route("qu'est-ce que tu sais faire ?") == CP.spoken() and shown
+        assert route("aide") == CP.spoken()
+    finally:
+        del RT.route.show_help
+    assert "MUSIQUE ET SON" in CP.text() and "Lance un pomodoro" in CP.text()
+    names = {t["function"]["name"] for t in brain.TOOLS}
+    assert {"read_screen_text", "windows", "audio_output", "shopping_list", "pomodoro"} <= names
+    # 7. vérifier avant de dire « c'est fait » (le vrai module actions, pas le faux des autres tests)
+    import importlib
+    del sys.modules["jarvis.actions"]
+    A = importlib.import_module("jarvis.actions")
+    try:
+        _verif_lancement(A, _t)
+    finally:
+        sys.modules["jarvis.actions"] = fake; jarvis.actions = fake
+    print("feuille de route OK")
+
+
+def _verif_lancement(A, _t):
+    wins = [(1, "explorer.exe", "Bureau")]
+    old_w, old_ff, old_p = A._windows, A._force_front, A.on_problem
+    A._windows = lambda: list(wins)
+    A._force_front = lambda h: None
+    problems = []
+    A.on_problem = problems.append
+    try:
+        before = A._hwnds()
+        wins.append((2, "notepad.exe", "Sans titre - Bloc-notes"))
+        assert A._new_window(before, "bloc-notes") == 2 and A._verify_launch("bloc-notes", before, wait=0.5)
+        wins.append((3, "autre.exe", "Une autre fenêtre"))
+        assert A._new_window(before, "discord") is None  # deux nouvelles fenêtres, aucune ne ressemble : pas de faux « ouvert »
+        before = A._hwnds()
+        assert A._verify_launch("discord", before, wait=0.4, later=0.6) is False
+        _t.sleep(1.8)
+        assert problems and "discord ne s'est toujours pas affiché" in problems[0], problems
+    finally:
+        A._windows, A._force_front, A.on_problem = old_w, old_ff, old_p
+
+
 def test_bascule_gemini():
     """Rapports du 16/12 : Groq 429 puis Gemini en échec ; Groq 400 sur read_mail (« sender » à null)."""
     import json as _j
@@ -1874,5 +1994,5 @@ def test_bascule_gemini():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
