@@ -378,6 +378,7 @@ def test_feedback(tmp=None):
     import tempfile, pathlib
     import jarvis.feedback as F
     F.LOCAL = pathlib.Path(tempfile.mkdtemp()) / "a_corriger.jsonl"
+    assert "hbrxznveswjaegnlmwab" in F.URL and F.KEY.startswith("sb_publishable_")  # boîte aux lettres (IB Club)
     sent = []
     F._post = lambda body: sent.append(body)
     real_thread = F.threading.Thread

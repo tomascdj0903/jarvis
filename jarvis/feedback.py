@@ -19,8 +19,8 @@ from . import __version__
 from .config import APP_DIR
 
 # Boîte aux lettres : la clé publique ne permet QUE d'ajouter un rapport (ni lire, ni modifier, ni effacer).
-URL = "https://jkecsanrqktnrsibyiod.supabase.co/rest/v1/jarvis_reports"
-KEY = "sb_publishable_mnU9TRTBIS00JvETusPPEA_yq-sE_Rq"
+URL = "https://hbrxznveswjaegnlmwab.supabase.co/rest/v1/jarvis_reports"
+KEY = "sb_publishable_TaQZo4uVgaq_eEZkHc2BJg_6aexgAP0"
 
 LOCAL = APP_DIR / "a_corriger.jsonl"
 FAIL = re.compile(r"introuvable|je ne trouve pas|impossible|je n'arrive pas|je n'ai rien pu|n'existe pas|"

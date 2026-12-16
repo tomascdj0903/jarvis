@@ -16,7 +16,7 @@ Assistant vocal Windows façon Iron Man (« Hey Jarvis »), en Python 3.11, dist
 - Design : `hud.py` = orbe animée (veille / écoute / analyse / parle, bulles arrondies), `settings.py` = Réglages en cartes, `app.py:splash` = écran de démarrage. Logo, icône et icône de notification sont générés par `python assets/make_icons.py` (ne pas les retoucher à la main). DA : nuit #03060C, cyan #29D8FF, or #FFB547, plasma #E8FBFF.
 - Reconnaissance de voix : modèle WeSpeaker téléchargé dans `%APPDATA%\Jarvis\models\voiceid`, empreinte dans `%APPDATA%\Jarvis\voix.npy` (jamais envoyée). Seuil 0,30 mesuré sur 30 voix réelles (`voice_id_threshold` dans config.json). Le clic sur l'orbe / Ctrl+Alt+J ne vérifie pas la voix. Le journal note « voix : ressemblance X » et « voix non reconnue ».
 - Journal de l'utilisateur : `%APPDATA%\Jarvis\jarvis.log`, `update.log`, `a_corriger.jsonl`. « Regarde le journal » = lire les dernières lignes USER / JARVIS / outil / clic précis / WARNING / ERROR.
-- Rapports d'erreurs anonymes : table `public.jarvis_reports` du projet Supabase `jkecsanrqktnrsibyiod` (types echec_outil, incompris, exception, correction). Ne touche à AUCUNE autre table : elles appartiennent à « Planning partagé ».
+- Rapports d'erreurs anonymes : table `public.jarvis_reports` du projet Supabase « IB Club Project » `hbrxznveswjaegnlmwab` (types echec_outil, incompris, exception, correction ; le public peut seulement ajouter, jamais lire). L'ancien projet `jkecsanrqktnrsibyiod` a été supprimé le 16/12/2026. Ne touche à AUCUNE autre table : elles appartiennent à la compta d'IB Club.
 
 ## Chaîne de travail (obligatoire)
 1. Modifier le code.
