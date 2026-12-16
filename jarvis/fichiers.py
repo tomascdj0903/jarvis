@@ -449,10 +449,16 @@ def status() -> str:
 
 def forget_all() -> str:
     """Case décochée dans les Réglages : on efface tout ce qui a été appris."""
+    import gc
     with _lock:
         for p in (DB, OPENS, DB.with_name("fichiers.new.db")):
-            try:
-                p.unlink()
-            except OSError:
-                pass
+            for _ in range(20):  # Windows : l'antivirus ou une lecture en cours peut garder le fichier ouvert un instant
+                try:
+                    p.unlink()
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError:
+                    gc.collect()
+                    time.sleep(0.15)
     return "Liste des fichiers effacée."
