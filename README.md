@@ -74,6 +74,14 @@ Jarvis n'envoie, n'efface et ne marque rien comme lu. Le contenu d'un mail n'est
   d'export iCal → « Copier le lien » → collez-le, puis « Tester ». Lu avec l'agenda Google s'il y en a un.
   Pas de bouton iCal ? L'établissement ne l'a pas activé : demandez-le à la vie scolaire. Lien chiffré sur le PC.
 
+## Cours et révisions (planning partagé)
+- « Marque mon cours pour samedi 12 h » : Jarvis vérifie, demande confirmation puis réserve. Pas possible ? Il lit les
+  créneaux libres les plus proches. Déjà un cours cette semaine ? Il propose de le déplacer.
+- « Quels créneaux sont libres samedi ? » · « Quand est mon prochain cours ? » · « Annule mon cours »
+- « Interroge-moi sur la pression » · « Qu'est-ce que je peux réviser ? » : questions une par une sur tes notions,
+  à partir du contenu de tes onglets. « Stop » donne le score.
+- Réglages → carte « Cours et révisions » : colle ta clé (elle commence par pp_), puis « Tester ». Clé chiffrée sur le PC.
+
 ## Devoirs sur Discord
 - Chaque jour à 17 h 30 (réglable), Jarvis envoie sur le Discord relié la liste des devoirs à faire, en retard d'abord,
   avec les consignes et les fichiers à télécharger. PC éteint à 17 h 30 : envoyé dès l'allumage, jusqu'à 21 h, une fois par jour.

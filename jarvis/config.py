@@ -76,7 +76,8 @@ DEFAULTS = {
     "mail_address": "",         # boîte mail lue par « j'ai des nouveaux mails ? » (IMAP, lecture seule)
     "mail_password": "",        # mot de passe d'application (chiffré)
     "agenda_url": "",
-    "pronote_url": "",          # lien iCal de l'emploi du temps Pronote (chiffré) : « à quelle heure je commence demain ? »           # adresse secrète iCal de l'agenda Google (chiffrée)
+    "pronote_url": "",
+    "cours_key": "",            # clé Planning partagé de l'élève (chiffrée) : réserver un cours, réviser ses notions          # lien iCal de l'emploi du temps Pronote (chiffré) : « à quelle heure je commence demain ? »           # adresse secrète iCal de l'agenda Google (chiffrée)
     "index_files": True,        # noms et emplacements des fichiers du PC (jamais le contenu, jamais envoyé)
     "track_usage": True,        # temps passé sur les applis (noms d'applis seulement, jamais envoyé)
     "show_hud": True,
@@ -105,7 +106,7 @@ def _dpapi(data: bytes, encrypt: bool) -> bytes:
 
 
 SECRETS = ("groq_api_key", "gemini_api_key", "openrouter_api_key", "planning_key", "discord_token",
-           "mail_password", "agenda_url", "pronote_url",
+           "mail_password", "agenda_url", "pronote_url", "cours_key",
            "home_address", "work_address", "school_address", "other_places")
 
 

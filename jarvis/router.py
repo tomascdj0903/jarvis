@@ -109,6 +109,23 @@ def _mod(name):
     return importlib.import_module(f"jarvis.{name}")
 
 
+
+def _cours(action, m):
+    """Cours particuliers (Planning partagé) : seulement si la clé est mise, sinon l'IA s'en occupe."""
+    cfg = config.load()
+    if not (cfg.get("cours_key") or "").strip():
+        return None
+    from . import cours
+    ask = getattr(route, "confirm", None) or (lambda q: False)
+    if action == "book":
+        return cours.book(cfg, m.string, ask)
+    if action == "free":
+        return cours.free(cfg, m.string)
+    if action == "next":
+        return cours.next_course(cfg)
+    return cours.cancel(cfg, ask)
+
+
 def _help():
     from . import capacites
     show = getattr(route, "show_help", None)
@@ -266,6 +283,16 @@ RULES = [
      lambda m: __import__("jarvis.agenda", fromlist=["x"]).bounds(
          config.load(), m.group("d") or "aujourd'hui",
          "start" if m.group("w") in ("commence", "debute") else "end")),
+    # cours particuliers (Planning partagé) : « marque mon cours pour samedi 12h »
+    (r"^(marque|reserve|cale|mets|met|prends|prend|note|bloque|place|deplace|decale)( moi)? (mon |un |le |ma )?(prochain )?"
+     r"(cours|seance)( particulier)?( avec \w+)?( pour| a| au| le| ce| a| vers)?\b.*$", lambda m: _cours("book", m)),
+    (r"^(quels? |c'est quoi les )?(sont )?(les )?(creneaux|horaires|dispos?|disponibilites)( libres| disponibles| dispo)?"
+     r"( pour)?( le| mon| un)?( cours)?.*$|^(quand|a quelle heure) (est ce que )?(je peux|on peut)( avoir| prendre| faire| caler)?"
+     r"( mon| un| le)? cours.*$", lambda m: _cours("free", m)),
+    (r"^(c'est )?(quand|a quelle heure) (est |c'est )?mon (prochain )?cours( particulier)?( avec \w+)?$|"
+     r"^(j'ai|j ai) cours (particulier )?quand$|^mon prochain cours$", lambda m: _cours("next", m)),
+    (r"^(annule|supprime|enleve|retire)( moi)? (mon |le )?(prochain )?(cours|seance)( particulier)?( avec \w+)?"
+     r"( de (cette semaine|samedi|dimanche|lundi|mardi|mercredi|jeudi|vendredi))?$", lambda m: _cours("cancel", m)),
     (r"^(briefing|mon briefing|fais( moi)? (le|mon) (point|briefing)|quoi de neuf aujourd'hui)$",
      lambda m: __import__("jarvis.assistant", fromlist=["x"]).briefing(config.load().get("user_name", ""))),
     (r"\b(batterie|autonomie)\b", lambda m: __import__("jarvis.assistant", fromlist=["x"]).battery()),

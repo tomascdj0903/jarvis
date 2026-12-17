@@ -116,6 +116,14 @@ class Jarvis:
         if vc:
             reply = self.learn_voice() if vc == "learn" else self.forget_voice()
         else:
+            from . import revision
+            if revision.QUIZ.active() or revision.is_start(text) or revision.is_list(text):
+                reply = self.brain.ask(text)  # interro : TOUT ce qui est dit est une réponse (pas une commande)
+                follow_up = not typed and self.cfg.get("conversation_mode", True) and revision.QUIZ.active()
+                self._remember_action(text, reply, typed)
+                self.say(reply)
+                self._last_exchange = (text, reply)
+                return follow_up
             reply = route(text)  # commandes courantes : instantané, 0 token
         if reply is None:
             from .repliques import strip_filler
@@ -730,7 +738,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()

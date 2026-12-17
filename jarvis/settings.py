@@ -105,6 +105,9 @@ AIDE = {
     "EMPLOI DU TEMPS PRONOTE": "Le lien iCal de votre emploi du temps. Pronote (site ou appli) → « Emploi du temps » → "
                                "icône iCal (calendrier) → « Copier le lien ». Si l'icône n'existe pas, votre "
                                "établissement ne l'a pas activée : demandez-la à la vie scolaire.",
+    "CLÉ DU PLANNING DES COURS": "La clé personnelle donnée par votre professeur (elle commence par pp_). Elle sert "
+                                 "seulement à voir vos créneaux, réserver ou annuler VOTRE cours et lire vos notions "
+                                 "pour réviser. Chiffrée sur ce PC.",
     "ADRESSE DE LA PAGE DES DEVOIRS": "Le lien de la page « Mes devoirs » de Planning partagé. Jarvis l'envoie chaque "
                                       "jour sur Discord à l'heure choisie.",
 }
@@ -506,6 +509,17 @@ class Wizard:
         checks_(((self.hwpush, "Envoyer les devoirs tous les jours (PC éteint à l'heure dite : dès l'allumage, jusqu'à 21 h)"),))
         self.hwstatus = status()
 
+        # ---- 6 sexies. cours particuliers et révisions (Planning partagé) ----
+        section("Cours et révisions", "« Marque mon cours pour samedi 12 h », « quels créneaux sont libres samedi ? », "
+                                      "« annule mon cours », « interroge-moi sur la pression ». Jarvis demande toujours "
+                                      "avant de réserver ou d'annuler.")
+        label("CLÉ DU PLANNING DES COURS")
+        crow = tk.Frame(f, bg=C); crow.pack(fill="x")
+        self.ckey = field(crow, cfg.get("cours_key", ""), "•", 10)
+        self.ckey.pack(side="left", fill="x", expand=True, ipady=4)
+        self._btn(crow, "Tester", self.test_cours).pack(side="left", padx=(6, 0))
+        self.cstatus = status()
+
         # ---- 7. options ----
         section("Options")
         self.autostart = tk.BooleanVar(value=cfg.get("_autostart", True))
@@ -815,6 +829,19 @@ class Wizard:
             self.w.after(0, lambda: self.astatus.config(text=msg[:140], fg=GREEN if ok else RED))
         threading.Thread(target=run, daemon=True).start()
 
+    def test_cours(self):
+        self.cstatus.config(text="Lecture du planning des cours…", fg=GREY)
+        cfg = dict(self.cfg, cours_key=self.ckey.get().strip())
+
+        def run():
+            from . import cours
+            try:
+                ok, msg = cours.check(cfg)
+            except Exception as e:
+                ok, msg = False, f"Erreur : {e}"
+            self.w.after(0, lambda: self.cstatus.config(text=msg[:180], fg=GREEN if ok else RED))
+        threading.Thread(target=run, daemon=True).start()
+
     def test_pronote(self):
         self.pstatus.config(text="Lecture de l'emploi du temps…", fg=GREY)
         cfg = dict(self.cfg, pronote_url=self.purl.get().strip())
@@ -922,7 +949,7 @@ class Wizard:
                         **{k: e.get().strip() for k, e in self.places.items()},
                         other_places=self.oplaces.get("1.0", "end").strip(),
                         devoirs_url=self.hwurl.get().strip(), devoirs_time=self.hwtime.get().strip() or "17:30",
-                        devoirs_push=self.hwpush.get(),
+                        devoirs_push=self.hwpush.get(), cours_key=self.ckey.get().strip(),
                         stt_engine=self.stts[max(0, self.stt.current())][0],
                         language=self.langs[max(0, self.lang.current())][0],
                         personality=self.persos[max(0, self.perso.current())][0],

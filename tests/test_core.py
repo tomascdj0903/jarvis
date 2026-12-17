@@ -1573,6 +1573,214 @@ def test_temps_ecran_historique():
     print("temps d'écran et historique OK")
 
 
+def test_cours_revisions():
+    """Cours particuliers (faux Planning partagé qui suit les règles de la vraie API) et révisions par l'IA."""
+    import datetime as _dt, json as _j, uuid
+    from zoneinfo import ZoneInfo
+    from jarvis import cours as CO, revision as RV, brain as B, router as RT
+    from jarvis.router import route
+    PAR = ZoneInfo("Europe/Paris")
+    today = _dt.datetime.now(PAR).date()
+    state = {"booked": {}, "calls": []}
+    TABS = [{"titre": "Physique — Pression et force pressante", "matiere": "Physique", "notion": "Pression",
+             "contenu": "La pression P est égale à la force pressante F divisée par la surface S : P = F / S. "
+                        "Unité : le pascal (Pa).", "maj": "2026-12-14"},
+            {"titre": "Maths — Fonctions affines", "matiere": "Maths", "notion": "Fonctions affines",
+             "contenu": "f(x) = ax + b ; a est le coefficient directeur.", "maj": "2026-12-01"}]
+
+    def allowed(d):
+        return d.date() >= today + _dt.timedelta(days=2) and d.weekday() != 6 and _dt.time(10) <= d.timetz().replace(tzinfo=None) <= _dt.time(16, 30)
+
+    def busy(d):
+        for i, b in state["booked"].items():
+            if b <= d < b + _dt.timedelta(minutes=90):
+                return i
+        return None
+
+    def all_slots(du, au):
+        out, day = [], du
+        while day <= au:
+            t = _dt.datetime(day.year, day.month, day.day, 10, tzinfo=PAR)
+            while t.time() <= _dt.time(16, 30) and day.weekday() != 6:  # comme le vrai planning : rien le dimanche
+                i = busy(t)
+                if i or allowed(t):
+                    c = {"debut": t.isoformat(), "fin": (t + _dt.timedelta(minutes=90)).isoformat(), "libre": not i}
+                    if i:
+                        c["reservation_id"] = i
+                    out.append(c)
+                t += _dt.timedelta(minutes=15)
+            day += _dt.timedelta(days=1)
+        return out
+
+    class Resp:
+        def __init__(self, code, data): self.status_code, self._d = code, data; self.ok = code < 400
+        def json(self): return self._d
+
+    def fake(method, url, timeout=0, headers=None, params=None, json=None):
+        state["calls"].append((method, url.split("/api/")[1], json))
+        assert url.startswith("https://planning-partage-xi.vercel.app/api/nico/"), url
+        if headers.get("Authorization") != "Bearer pp_test_cle":
+            return Resp(401, {"erreur": "cle_invalide"})
+        if url.endswith("/creneaux"):
+            du, au = _dt.date.fromisoformat(params["du"]), _dt.date.fromisoformat(params["au"])
+            return Resp(200, {"du": params["du"], "au": params["au"], "duree_minutes": 90,
+                              "regles": ["Un seul cours par semaine", "Au plus tôt 2 jours à l'avance (pas pour aujourd'hui ni demain)",
+                                         "Cours entre 10:00 et 18:00, heure de Paris."],
+                              "creneaux": all_slots(du, au)})
+        if url.endswith("/reservations") and method == "POST":
+            d = _dt.datetime.fromisoformat(json["debut"])
+            assert d.tzinfo, "fuseau obligatoire"
+            if not allowed(d) or busy(d):
+                libres = [c for c in all_slots(d.date() - _dt.timedelta(days=2), d.date() + _dt.timedelta(days=2)) if c["libre"]]
+                libres.sort(key=lambda c: abs((_dt.datetime.fromisoformat(c["debut"]) - d).total_seconds()))
+                return Resp(409, {"erreur": "pris", "message": "Ce créneau n'est pas disponible", "proches": libres[:5]})
+            moved = next((i for i, b in state["booked"].items() if b.isocalendar()[:2] == d.isocalendar()[:2]), None)
+            if moved:
+                del state["booked"][moved]
+            i = str(uuid.uuid4()); state["booked"][i] = d
+            out = {"id": i, "debut": d.isoformat(), "fin": (d + _dt.timedelta(minutes=90)).isoformat(), "duree_minutes": 90}
+            if moved:
+                out["deplace_de"] = moved
+            return Resp(201, out)
+        if "/reservations/" in url and method == "DELETE":
+            i = url.rsplit("/", 1)[1]
+            return Resp(200, {"id": i, "annule": True}) if state["booked"].pop(i, None) else Resp(404, {})
+        if url.endswith("/onglets"):
+            return Resp(200, TABS)
+        return Resp(404, {})
+
+    old_req, old_load = CO.requests.request, config.load
+    CO.requests.request = fake
+    cfg = dict(config.DEFAULTS, cours_key="pp_test_cle")
+    config.load = lambda: dict(cfg)
+    asked = []
+    RT.route.confirm = lambda q: asked.append(q) or True
+    try:
+        # jours dits -> date et heure
+        sat = today + _dt.timedelta(days=(5 - today.weekday()) % 7)
+        assert CO.parse_when("samedi midi", today) == (sat, (12, 0))
+        assert CO.parse_when("demain à 14h30", today) == (today + _dt.timedelta(days=1), (14, 30))
+        assert CO.parse_when("samedi 9h et demie", today) == (sat, (9, 30))
+        d24 = CO.parse_when("le 24 decembre a 10 h", today)
+        assert d24[1] == (10, 0) and (d24[0].month, d24[0].day) == (12, 24), d24
+        assert CO.parse_when("marque mon cours a 15h", today) == (None, (15, 0))
+        # 1. réserver : « marque mon cours pour le <jour> à 12h » (mois sans accent : le routeur les enlève)
+        day = today + _dt.timedelta(days=5)
+        if day.weekday() == 6:  # pas de cours le dimanche
+            day += _dt.timedelta(days=1)
+        mois = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre",
+                "novembre", "decembre"][day.month - 1]
+        when = f"le {day.day} {mois}"
+        nom = CO._day(_dt.datetime(day.year, day.month, day.day, tzinfo=PAR), today)
+        r = route(f"Jarvis, marque mon cours pour {when} à 12h")
+        assert r == f"C'est réservé : {nom} de 12 h à 13 h 30.", r
+        assert asked[-1] == f"Je réserve ton cours {nom} de 12 h à 13 h 30 ?", asked
+        post = [c for c in state["calls"] if c[0] == "POST"][-1]
+        assert post[2] == {"debut": _dt.datetime(day.year, day.month, day.day, 12, tzinfo=PAR).isoformat()}, post
+        assert post[2]["debut"].endswith(("+01:00", "+02:00"))
+        # 2. prochain cours
+        assert route("quand est mon prochain cours ?") == f"Ton prochain cours : {nom} de 12 h à 13 h 30."
+        # 3. déjà son cours / impossible -> créneaux libres les plus proches
+        assert route(f"réserve mon cours {when} à 12h").startswith("C'est déjà ton cours")
+        r = route(f"marque mon cours pour {when} à 20h")
+        assert "ce n'est pas possible : les cours sont entre 10 h et 18 h." in r and "de 10 h à" in r and "16 h 30" in r, r
+        assert r[0].isupper() and r.count("h 15") == 0, r  # des plages (« de 10 h à 16 h 30 »), pas 3 créneaux collés
+        dim = today + _dt.timedelta(days=(6 - today.weekday()) % 7 or 7)
+        while (dim - today).days < 2:
+            dim += _dt.timedelta(days=7)
+        r = route(f"marque mon cours pour le {dim.day} {CO.MOIS[dim.month - 1]} à 14h")
+        assert ", ce n'est pas possible : pas de cours le dimanche." in r, r
+        r = route("marque mon cours pour demain à 12h")
+        assert r.startswith("Demain à 12 h, ce n'est pas possible : il faut réserver au moins 2 jours à l'avance."), r
+        n_post = len([c for c in state["calls"] if c[0] == "POST"])
+        # 4. même semaine : le cours est DÉPLACÉ, et Jarvis le dit avant de demander
+        r = route(f"marque mon cours pour {when} à 15h")
+        assert "je le déplace" in asked[-1] and "L'ancien cours de la semaine est annulé." in r, (asked[-1], r)
+        assert len(state["booked"]) == 1
+        # 5. refus de confirmer : rien n'est envoyé
+        RT.route.confirm = lambda q: False
+        n_post = len([c for c in state["calls"] if c[0] == "POST"])
+        assert route(f"marque mon cours pour {when} à 10h") == "D'accord, je ne réserve rien."
+        assert len([c for c in state["calls"] if c[0] == "POST"]) == n_post
+        assert route("annule mon cours") == "D'accord, ton cours est gardé." and len(state["booked"]) == 1
+        RT.route.confirm = lambda q: asked.append(q) or True
+        # 6. créneaux libres d'un jour (heures de DÉBUT, le cours pris coupe la journée en deux)
+        r = route(f"quels créneaux sont libres {when}")
+        assert r.startswith("Cours de 90 minutes. Tu peux commencer") and "de 10 h à 14 h 45, 16 h 30" in r, r  # cours déplacé à 15 h : 15 h – 16 h 15 pris
+        # 7. annuler
+        r = route("annule mon cours")
+        assert r.startswith("Cours ") and r.endswith("annulé.") and not state["booked"], r
+        assert route("annule mon cours") == "Tu n'as aucun cours réservé à annuler."
+        # 8. jour sans heure : on dit les créneaux ; sans jour : on demande
+        assert route(f"marque mon cours pour {when}").startswith("Cours de 90 minutes")
+        assert CO.book(cfg, "marque mon cours", lambda q: True).startswith("Pour quel jour")
+        # 9. mauvaise clé / pas de clé
+        assert "refusée" in CO.next_course(dict(cfg, cours_key="mauvaise"))
+        cfg["cours_key"] = ""
+        assert route(f"marque mon cours pour {when} à 12h") is None  # pas relié : c'est l'IA qui répond
+        assert CO.next_course(cfg) == CO.NOT_SET
+        cfg["cours_key"] = "pp_test_cle"
+        ok, msg = CO.check(cfg)
+        assert ok and "cours de 90 min" in msg and "2 notions" in msg, msg
+        assert "cours_key" in config.SECRETS
+        # 10. l'IA a l'outil quand on parle de cours
+        assert "private_lesson" in [t["function"]["name"] for t in B.pick_tools("réserve mon cours samedi")]
+
+        # ---- révisions : une question à la fois, correction, score ; l'interro passe AVANT tout le reste
+        sent = []
+        script = ["Quelle est la formule de la pression ?",
+                  "Juste. P égale F sur S. Question suivante : quelle est l'unité de la pression ?",
+                  "Pas tout à fait. C'est le pascal. Question suivante : que vaut F si P vaut 10 et S vaut 2 ?"]
+        b = B.Brain(dict(cfg, groq_api_key="x"), print, lambda q: True)
+        b._call = lambda messages, tools=True: sent.append((messages, tools)) or {"content": script.pop(0)}
+        assert RV.is_start("interroge-moi sur la pression") and RV.is_start("Jarvis, fais-moi réviser les fonctions affines")
+        assert not RV.is_start("ouvre Word") and RV.is_list("qu'est-ce que je peux réviser ?")
+        for ph in ("teste le micro", "teste ma voix", "interroge la base", "quiz de culture générale ?"):
+            assert not RV.is_start(ph), ph  # « teste » / « interroge » seuls ne lancent pas d'interro
+        assert RV.is_start("teste-moi en maths") and RV.is_start("tu peux m'interroger sur les fonctions ?")
+        assert b.ask("qu'est-ce que je peux réviser ?").startswith("Tes notions : Physique — Pression")
+        r = b.ask("Interroge-moi sur la pression")
+        assert r == "On révise Physique — Pression et force pressante. Quelle est la formule de la pression ?", r
+        sysmsg = sent[0][0][0]["content"]
+        assert sent[0][1] is False and "<cours>" in sysmsg and "pascal" in sysmsg and "UNE seule question" in sysmsg
+        assert RV.QUIZ.active()
+        r = b.ask("P égale F sur S")  # réponse de l'élève : jamais prise pour une commande
+        assert r.startswith("Juste.") and RV.QUIZ.score == 1
+        r = b.ask("je sais pas")
+        assert r.startswith("Pas tout à fait.") and RV.QUIZ.answered == 2 and RV.QUIZ.score == 1
+        assert len(sent[-1][0]) == 6  # système + historique de l'interro seulement (pas les autres demandes)
+        assert b.ask("stop") == "Fin de l'interro : 1 sur 2. Pas mal, encore un petit effort."
+        assert not RV.QUIZ.active()
+        r = b.ask("interroge-moi sur la photosynthèse")
+        assert r.startswith("Je n'ai pas trouvé « la photosynthese »") and "Fonctions affines" in r, r
+        assert RV.pick(TABS, "").get("notion") == "Pression"  # sans sujet : la notion la plus récente
+        assert RV.pick(TABS, "les fonctions affines")["matiere"] == "Maths"
+        # vrais titres du planning de Nico (lus le 17/12/2026) : « maths » = Mathématiques, une matière à plusieurs notions varie
+        VRAIS = [{"titre": t, "matiere": t.split(" — ")[0], "notion": t.split(" — ")[1], "contenu": "", "maj": "2026-12-14"}
+                 for t in ("AFS — La cinématique", "AFS — Trigonométrie", "Mathématiques — Statistiques",
+                           "Mathématiques — Polynômes du second degré", "Physique — Pression - loi de Boyle-Mariotte",
+                           "Économie-gestion — Le choix du mode de production", "Économie-gestion — L'organisation de la production")]
+        for sujet, attendu in (("maths", "Mathématiques"), ("trigo", "AFS — Trigonométrie"), ("boyle mariotte", "Boyle"),
+                               ("les polynomes", "Polynômes"), ("la cinematique", "cinématique")):
+            assert attendu in RV.pick(VRAIS, sujet)["titre"], sujet
+        assert len({RV.pick(VRAIS, "l'economie")["titre"] for _ in range(40)}) == 2  # pas toujours la même notion
+        assert RV.pick(VRAIS, "la photosynthese") is None
+        script[:] = ["Que représente a dans f(x) = ax + b ?"]
+        b.ask("fais-moi réviser les maths")
+        RV.QUIZ.last -= RV.IDLE + 1  # oubliée après 20 min sans réponse
+        assert not RV.QUIZ.active()
+        b2 = B.Brain(dict(cfg, groq_api_key="x", cours_key=""), print, lambda q: True)
+        assert b2._quiz("interroge-moi sur la pression") is None  # sans planning relié : l'IA normale répond
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+        assert "revision.QUIZ.active() or revision.is_start(text)" in src  # l'interro passe avant le routeur
+    finally:
+        CO.requests.request, config.load = old_req, old_load
+        RV.QUIZ.reset()
+        RT.route.confirm = None
+        del RT.route.confirm
+    print("cours et révisions OK")
+
+
 def test_reglages_aide():
     """Chaque réglage important a sa bulle « ? » ; Pronote a sa carte ; les fenêtres ne restent plus au-dessus."""
     import re as _re, ast
@@ -2174,5 +2382,5 @@ def test_bascule_gemini():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

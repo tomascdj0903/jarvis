@@ -11,7 +11,7 @@ import requests
 
 log = logging.getLogger("jarvis")
 
-from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, fenetres, ocr, listes, usage, vision, weather  # imports statiques : embarqués dans le .exe
+from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, fenetres, ocr, listes, cours, revision, usage, vision, weather  # imports statiques : embarqués dans le .exe
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -156,6 +156,10 @@ TOOLS = [
           {"action": {"type": "string", "enum": ["start", "stop", "status"]}, "minutes": {"type": "integer"}}, ["action"]),
     _tool("homework", "Devoirs à faire (page « Mes devoirs »). send_discord = les envoyer sur Discord au lieu de les dire.",
           {"send_discord": {"type": "boolean"}}),
+    _tool("private_lesson", "Cours particuliers de l'élève sur Planning partagé. action book = réserver (when = jour et "
+          "heure, ex. « samedi 12h », confirmation demandée), free = créneaux libres (when = jour, ou vide), next = "
+          "prochain cours réservé, cancel = annuler le prochain cours (confirmation demandée).",
+          {"action": {"type": "string", "enum": ["book", "free", "next", "cancel"]}, "when": S}, ["action"]),
     _tool("agenda", "Agenda de l'utilisateur et emploi du temps Pronote (rendez-vous, cours, événements). when = « aujourd'hui », « demain », "
           "« vendredi », « cette semaine », « le 24 décembre »…", {"when": S}),
     _tool("app_usage", "Temps passé sur les applis (temps d'écran). app = une appli précise (vide = toutes), "
@@ -216,6 +220,8 @@ GROUPS = [
     (r"mails?\b|courriels?|courrier|message|boite|agenda|rendez|rdv|emploi du temps|pronote|cours\b|demain|aujourd'hui|"
      r"devoirs?|exercice|interro|controle|temps d'ecran|combien de temps|joue|historique|tu as fait|j'ai fait",
      ("check_mail", "read_mail", "agenda", "homework", "app_usage", "history")),
+    (r"cours\b|seance|creneau|reserv|dispo|planning|prof\b|annule",
+     ("private_lesson",)),
 ]
 _GROUPS = [(re.compile(r"\b(?:" + rx + ")"), names) for rx, names in GROUPS]
 _BY_NAME = {t["function"]["name"]: t for t in TOOLS}
@@ -277,7 +283,7 @@ class Brain:
               "move_file": "déplace le fichier", "show_images": "cherche des images", "system_status": "examine le PC",
               "briefing": "prépare le point", "app_usage": "compte le temps d'écran", "history": "relit l'historique",
               "remember": "retient", "forget": "oublie", "travel_time": "calcule le trajet", "homework": "lit les devoirs", "read_screen_text": "lit l'écran", "windows": "change de fenêtre",
-              "audio_output": "change la sortie du son", "shopping_list": "met à jour la liste", "pomodoro": "règle le Pomodoro", "set_place": "note l'adresse", "add_reminder": "note le rappel"}
+              "audio_output": "change la sortie du son", "shopping_list": "met à jour la liste", "pomodoro": "règle le Pomodoro", "set_place": "note l'adresse", "private_lesson": "regarde le planning des cours", "add_reminder": "note le rappel"}
 
     def _status(self, state, detail=None):
         try:
@@ -549,6 +555,10 @@ class Brain:
                                       "all": listes.all_lists}[args["action"]](),
             "pomodoro": lambda: (listes.POMO.start(getattr(__import__("jarvis.router", fromlist=["x"]).route, "announce", None) or self.speak, args.get("minutes")) if args["action"] == "start" else
                                  listes.POMO.stop() if args["action"] == "stop" else listes.POMO.status()),
+            "private_lesson": lambda: {"book": lambda: cours.book(cfg, args.get("when", ""), self.confirm),
+                                       "free": lambda: cours.free(cfg, args.get("when", "")),
+                                       "next": lambda: cours.next_course(cfg),
+                                       "cancel": lambda: cours.cancel(cfg, self.confirm)}[args["action"]](),
             "homework": lambda: devoirs.send_now(cfg)[1] if args.get("send_discord") else devoirs.say(cfg),
             "set_place": lambda: trajet.set_place(args["kind"], args["address"], cfg),
             "remember": lambda: memoire.remember(args["fact"], cfg),
@@ -561,7 +571,59 @@ class Brain:
         except Exception as e:
             return f"Erreur : {e}"
 
+    # ---------------------------------------------------------------- révisions (interro sur les notions de l'élève)
+    def _quiz(self, text):
+        """Interro en cours, ou qui démarre : réponse, sinon None (demande normale)."""
+        from . import revision as RV, cours
+        Q = RV.QUIZ
+        if Q.active():
+            if RV.STOP.match(RV._n(text)):
+                msg = RV.end_text(); Q.reset()
+                return msg
+            Q.history = (Q.history + [{"role": "user", "content": text}])[-16:]
+            reply = self._quiz_call(Q)
+            RV.count(reply)
+            return reply
+        if RV.is_list(text) and (self.cfg.get("cours_key") or "").strip():
+            try:
+                tabs = cours.onglets(self.cfg)
+            except cours.CoursError as e:
+                return str(e)
+            return f"Tes notions : {RV.titles(tabs)}." if tabs else "Aucune notion dans tes onglets pour le moment."
+        if not RV.is_start(text) or not (self.cfg.get("cours_key") or "").strip():
+            return None  # pas de planning relié : l'IA répond normalement
+        subject = (RV.START.match(RV._n(text)).group("s") or "").strip()
+        try:
+            tabs = cours.onglets(self.cfg)
+        except cours.CoursError as e:
+            return str(e)
+        if not tabs:
+            return "Je ne trouve aucune notion dans tes onglets de Planning partagé."
+        tab = RV.pick(tabs, subject)
+        if not tab:
+            return f"Je n'ai pas trouvé « {subject} » dans tes cours. Tes notions : {RV.titles(tabs)}."
+        Q.reset()
+        Q.tab = tab
+        Q.history = [{"role": "user", "content": "Commence l'interro : pose la première question."}]
+        first = self._quiz_call(Q)
+        log.info("révision : %s", tab.get("titre"))
+        return f"On révise {tab.get('titre') or tab.get('notion')}. {first}"
+
+    def _quiz_call(self, Q):
+        from . import revision as RV
+        import time as _t
+        sysmsg = RV.system(Q.tab, self.cfg.get("user_name", ""), self.LANG.get(self.cfg.get("language", "fr"), self.LANG["fr"]))
+        self._status("ai")
+        msg = self._call([{"role": "system", "content": sysmsg}] + Q.history, tools=False)  # aucun outil : peu de tokens
+        reply = (msg.get("content") or "").strip() or "Je n'ai pas de question, on arrête là ?"
+        Q.history.append({"role": "assistant", "content": reply})
+        Q.last = _t.time()
+        return reply
+
     def ask(self, text: str) -> str:
+        quiz = self._quiz(text)
+        if quiz is not None:
+            return quiz
         self.history = self.history[-6:]  # 3 échanges suffisent
         self.history.append({"role": "user", "content": text})
         if live_question(text) and (self.cfg.get("groq_api_key") or self.cfg.get("gemini_api_key")):
