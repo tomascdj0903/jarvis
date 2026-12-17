@@ -17,6 +17,104 @@ FIELD, LINE = "#0B1A2B", "#12324A"  # fond des champs, liserés
 WRAP = 470  # largeur des textes dans les cartes
 
 
+def front_then_normal(w, ms=800, force=False):
+    """Fenêtre de Jarvis (Réglages, « Ce que je sais faire ») : devant à l'ouverture, puis fenêtre NORMALE,
+    qui passe derrière quand on change d'appli, et reste dans la barre des tâches pour la retrouver."""
+    try:
+        import ctypes
+        import os
+        if os.name == "nt":
+            w.update_idletasks()
+            u = ctypes.windll.user32
+            hwnd = u.GetParent(w.winfo_id())
+            ex = u.GetWindowLongW(hwnd, -20)
+            u.SetWindowLongW(hwnd, -20, (ex | 0x40000) & ~0x80)  # WS_EX_APPWINDOW, pas WS_EX_TOOLWINDOW
+            if force:  # déjà ouverte, cachée derrière une autre appli : Windows doit accepter de la remettre devant
+                from .actions import _force_front
+                _force_front(hwnd)
+    except Exception:
+        pass
+    w.attributes("-topmost", True)
+    w.lift()
+    try:
+        w.focus_force()
+    except Exception:
+        pass
+    w.after(ms, lambda: w.winfo_exists() and w.attributes("-topmost", False))
+
+
+class Bulle:
+    """Petite bulle d'aide qui s'ouvre au survol (ou au clic) d'un « ? » et se ferme quand la souris part."""
+
+    def __init__(self, widget, text):
+        self.widget, self.text, self.tip = widget, text, None
+        widget.bind("<Enter>", lambda e: self.show())
+        widget.bind("<Leave>", lambda e: self.hide())
+        widget.bind("<Button-1>", lambda e: self.hide() if self.tip else self.show())
+
+    def show(self):
+        if self.tip or not self.text:
+            return
+        x = self.widget.winfo_rootx() + 18
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        t = self.tip = tk.Toplevel(self.widget)
+        t.overrideredirect(True)
+        t.attributes("-topmost", True)  # au-dessus des Réglages, seulement le temps du survol
+        t.configure(bg=CYAN)
+        tk.Label(t, text=self.text, justify="left", wraplength=340, bg=CARD, fg=WHITE, font=("Segoe UI", 9),
+                 padx=10, pady=8).pack(padx=1, pady=1)
+        t.update_idletasks()
+        sw = t.winfo_screenwidth()
+        t.geometry(f"+{min(x, sw - t.winfo_width() - 10)}+{y}")
+
+    def hide(self):
+        if self.tip:
+            try:
+                self.tip.destroy()
+            except Exception:
+                pass
+            self.tip = None
+
+
+# bulle « ? » de chaque réglage (clé = début du titre du réglage)
+AIDE = {
+    "CLÉ GROQ": "C'est le cerveau de Jarvis (gratuit). « Obtenir » → connectez-vous avec Google → « Create API Key » "
+                "→ copiez la clé (gsk_…) ici, puis « Tester ». Chaque personne a SA clé : elle reste chiffrée sur ce PC.",
+    "CLÉS DE SECOURS": "Facultatif. Si Groq est saturé (trop de questions dans la minute), Jarvis passe tout seul sur "
+                       "Gemini (gratuit, compte Google). Recommandé : ça évite les « je n'arrive pas à réfléchir ».",
+    "COMMENT DOIS-JE": "Le nom que Jarvis utilise pour vous parler : votre prénom, « Monsieur », « Boss »…",
+    "VOTRE VILLE": "Pour la météo. Laissez vide : Jarvis devine la ville d'après la connexion internet.",
+    "LANGUE": "La langue dans laquelle Jarvis vous répond.",
+    "CARACTÈRE": "Le ton de Jarvis. « Cash » vanne et peut parler cru ; « Poli » vouvoie comme un majordome.",
+    "RECONNAÎTRE MA VOIX": "Jarvis apprend votre voix en 20 secondes et ignore ensuite la télé, les vidéos et les "
+                           "autres personnes. L'empreinte reste sur ce PC, jamais envoyée.",
+    "TRANSCRIPTION": "Comment Jarvis transforme votre voix en texte. « Auto » est le meilleur choix : en ligne quand "
+                     "c'est possible, sur le PC sinon.",
+    "VOIX DE JARVIS": "La voix avec laquelle Jarvis parle. « Écouter » pour l'essayer.",
+    "OÙ LANCER": "Le site ou l'appli utilisé quand vous dites « mets du… » sans préciser où.",
+    "DOMICILE": "Votre adresse, pour « combien de temps pour aller au lycée ? ». Chiffrée sur ce PC.",
+    "TRAVAIL": "Adresse du travail, pour les temps de trajet. Facultatif.",
+    "ÉCOLE": "Adresse du collège, lycée ou de la fac : « comment je vais à l'école en bus ? ».",
+    "AUTRES LIEUX": "Un lieu par ligne, sous la forme « nom = adresse ». Ex. : « piscine = 3 rue du Port, Nice ».",
+    "ADRESSE MAIL": "La boîte que Jarvis lit quand vous demandez « j'ai des nouveaux mails ? ». Lecture seule : il "
+                    "n'envoie et n'efface jamais rien.",
+    "MOT DE PASSE D'APPLICATION": "PAS votre mot de passe habituel : un code spécial de 16 lettres. Gmail : « Créer » → "
+                                  "nom « Jarvis » → copiez le code. Il faut la validation en 2 étapes de Google.",
+    "AGENDA": "Google Agenda : « Ouvrir » → votre agenda à gauche → ⋮ → « Paramètres et partage » → tout en bas, "
+              "« Adresse secrète au format iCal » → copiez. Lecture seule.",
+    "EMPLOI DU TEMPS PRONOTE": "Le lien iCal de votre emploi du temps. Pronote (site ou appli) → « Emploi du temps » → "
+                               "icône iCal (calendrier) → « Copier le lien ». Si l'icône n'existe pas, votre "
+                               "établissement ne l'a pas activée : demandez-la à la vie scolaire.",
+    "ADRESSE DE LA PAGE DES DEVOIRS": "Le lien de la page « Mes devoirs » de Planning partagé. Jarvis l'envoie chaque "
+                                      "jour sur Discord à l'heure choisie.",
+}
+
+
+def _aide(title):
+    t = title.upper()
+    return next((v for k, v in AIDE.items() if t.startswith(k)), None)
+
+
 def list_mics():
     """[(index, nom)] des micros d'entrée, sans doublons d'API audio."""
     import sounddevice as sd
@@ -81,7 +179,7 @@ class Wizard:
         W = 600
         H = min(900, w.winfo_screenheight() - 100)  # jamais plus haut que l'écran
         w.geometry(f"{W}x{H}+{(w.winfo_screenwidth()-W)//2}+{max(10, (w.winfo_screenheight()-H)//2 - 30)}")
-        w.attributes("-topmost", True)
+        front_then_normal(w)  # devant à l'ouverture, puis fenêtre normale : passe derrière quand on change d'appli
         style = ttk.Style(w)
         style.theme_use("clam")
         style.configure("J.TCombobox", fieldbackground=FIELD, background=FIELD, foreground=WHITE,
@@ -153,7 +251,13 @@ class Wizard:
             return body
 
         def label(t):
-            tk.Label(f, text=t, fg=CYAN, bg=C, font=("Segoe UI Semibold", 8), anchor="w").pack(fill="x", pady=(10, 3))
+            row = tk.Frame(f, bg=C); row.pack(fill="x", pady=(10, 3))
+            tk.Label(row, text=t, fg=CYAN, bg=C, font=("Segoe UI Semibold", 8), anchor="w").pack(side="left")
+            tip = _aide(t)
+            if tip:  # bulle d'aide au survol du « ? »
+                q = tk.Label(row, text=" ? ", fg=BG, bg=GOLD, font=("Segoe UI Black", 7), cursor="question_arrow")
+                q.pack(side="left", padx=(6, 0))
+                Bulle(q, tip)
 
         def field(parent, val="", show=None, size=11):
             e = tk.Entry(parent, bg=FIELD, fg=WHITE, insertbackground=CYAN, relief="flat", font=("Segoe UI", size),
@@ -344,6 +448,22 @@ class Wizard:
                   GOLD).pack(side="left", padx=(6, 0))
         self._btn(arow, "Tester", self.test_agenda).pack(side="left", padx=(6, 0))
         self.astatus = status()
+
+        # ---- 6 ter bis. emploi du temps Pronote ----
+        section("Emploi du temps (Pronote)", "« Qu'est-ce que j'ai demain ? », « à quelle heure je commence lundi ? », "
+                                             "« je finis à quelle heure ? ». Lecture seule, rien n'est modifié.")
+        tk.Label(f, justify="left", wraplength=WRAP, fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", text=(
+            "1. Ouvrez Pronote sur le site (plutôt que l'appli) avec votre compte élève.\n"
+            "2. « Emploi du temps » → cliquez sur le bouton d'export iCal (petit calendrier).\n"
+            "3. « Copier le lien », collez-le ici, puis « Tester ».\n"
+            "Pas d'icône iCal ? Votre établissement ne l'a pas activée : demandez-la à la vie scolaire.")
+        ).pack(fill="x", pady=(8, 0))
+        label("EMPLOI DU TEMPS PRONOTE : LIEN ICAL")
+        prow2 = tk.Frame(f, bg=C); prow2.pack(fill="x")
+        self.purl = field(prow2, cfg.get("pronote_url", ""), "•", 10)
+        self.purl.pack(side="left", fill="x", expand=True, ipady=4)
+        self._btn(prow2, "Tester", self.test_pronote).pack(side="left", padx=(6, 0))
+        self.pstatus = status()
 
         # ---- 6 bis. téléphone (Discord) ----
         section("Téléphone (Discord)", "Commandez Jarvis depuis votre téléphone, de n'importe où, en message privé "
@@ -691,8 +811,21 @@ class Wizard:
 
         def run():
             from . import agenda
-            ok, msg = agenda.check(cfg)
+            ok, msg = agenda.check(cfg, only="agenda_url")
             self.w.after(0, lambda: self.astatus.config(text=msg[:140], fg=GREEN if ok else RED))
+        threading.Thread(target=run, daemon=True).start()
+
+    def test_pronote(self):
+        self.pstatus.config(text="Lecture de l'emploi du temps…", fg=GREY)
+        cfg = dict(self.cfg, pronote_url=self.purl.get().strip())
+
+        def run():
+            from . import agenda
+            try:
+                ok, msg = agenda.check(cfg, only="pronote_url")
+            except Exception as e:
+                ok, msg = False, f"Erreur : {e}"
+            self.w.after(0, lambda: self.pstatus.config(text=msg[:160], fg=GREEN if ok else RED))
         threading.Thread(target=run, daemon=True).start()
 
     def clear_log(self):
@@ -785,7 +918,7 @@ class Wizard:
                         conversation_mode=self.conv.get(), duck_music=self.duck.get(),
                         morning_briefing=self.brief.get(), discord_push=self.dpush.get(), send_reports=self.reports.get(), discord_token=self.dtoken.get().strip(),
                         mail_address=self.maddr.get().strip(), mail_password="".join(self.mpass.get().split()),
-                        agenda_url=self.aurl.get().strip(),
+                        agenda_url=self.aurl.get().strip(), pronote_url=self.purl.get().strip(),
                         **{k: e.get().strip() for k, e in self.places.items()},
                         other_places=self.oplaces.get("1.0", "end").strip(),
                         devoirs_url=self.hwurl.get().strip(), devoirs_time=self.hwtime.get().strip() or "17:30",

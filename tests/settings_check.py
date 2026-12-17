@@ -61,6 +61,59 @@ diag = diag_texts()
 print("diagnostic :", diag)
 assert any("Ollama" in t for t in diag), diag
 assert not errors, errors
+
+# bulle d'aide « ? » au survol (capture), puis : les Réglages ne restent PLUS au-dessus des autres applis
+from jarvis.settings import front_then_normal  # noqa: E402
+bulles = []
+
+
+def find_q(widget):
+    for c in widget.winfo_children():
+        if isinstance(c, tk.Label) and c.cget("text") == " ? ":
+            bulles.append(c)
+        find_q(c)
+
+
+find_q(wiz._page)
+print("bulles d'aide :", len(bulles))
+assert len(bulles) >= 15, len(bulles)
+wiz._cv.yview_moveto(0.0); pump(0.5)
+bulles[0].event_generate("<Enter>"); pump(0.5)
+tips = [t for t in wiz.w.winfo_children() if isinstance(t, tk.Toplevel)]
+assert tips, "la bulle ne s'ouvre pas au survol"
+from PIL import ImageGrab  # noqa: E402
+x0, y0 = wiz.w.winfo_rootx(), wiz.w.winfo_rooty()
+ImageGrab.grab(bbox=(x0, y0, x0 + wiz.w.winfo_width(), y0 + 360)).save(os.path.join(OUT, "reglages_bulle.png"))
+print("capture : reglages_bulle.png")
+bulles[0].event_generate("<Leave>"); pump(0.3)
+if sys.platform == "win32":
+    import ctypes
+    import subprocess
+    from jarvis import fenetres as FN, actions as AC
+    u = ctypes.windll.user32
+    hwnd = u.GetParent(wiz.w.winfo_id())
+    ex = u.GetWindowLongW(hwnd, -20)
+    print(f"Réglages : toujours au-dessus = {bool(ex & 0x8)}, dans la barre des tâches = {FN._is_app_window(hwnd, 'python.exe', wiz.w.title())}")
+    assert not ex & 0x8, "les Réglages restent au-dessus des autres fenêtres"
+    assert FN._is_app_window(hwnd, "python.exe", wiz.w.title()), "les Réglages ne sont pas dans la barre des tâches"
+    before = AC._hwnds()
+    pn = subprocess.Popen(["notepad.exe"])
+    assert AC._verify_launch("notepad", before, wait=15)
+    pump(1.0)
+    order = FN.app_windows()
+    print("ordre des fenêtres :", [FN.label(e, t) for _, e, t in order][:4])
+    i_note = next(i for i, w in enumerate(order) if w[1] == "notepad.exe")
+    i_set = next(i for i, w in enumerate(order) if w[0] == hwnd)
+    assert i_note < i_set, "le Bloc-notes devrait passer devant les Réglages"
+    ImageGrab.grab().save(os.path.join(OUT, "reglages_derriere.png"))
+    print("capture : reglages_derriere.png (Bloc-notes devant les Réglages)")
+    front_then_normal(wiz.w, force=True)  # menu « Réglages » alors qu'ils sont déjà ouverts : ils reviennent devant
+    pump(1.2)
+    print("Réglages remis devant :", u.GetForegroundWindow() == hwnd)
+    assert u.GetForegroundWindow() == hwnd
+    assert not u.GetWindowLongW(hwnd, -20) & 0x8, "toujours au-dessus après les avoir remis devant"
+    pn.kill()
+    print("FENÊTRE NORMALE OK")
 wiz.close()
 pump(0.3)
 

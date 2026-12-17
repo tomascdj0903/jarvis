@@ -10,36 +10,61 @@ import time
 import requests
 
 NOT_SET = ("Votre agenda n'est pas encore relié. Dans les Réglages, carte « Mails et agenda », collez "
-           "l'adresse secrète au format iCal de votre agenda Google.")
+           "l'adresse secrète au format iCal de votre agenda Google, ou le lien iCal de votre emploi du temps Pronote.")
+SOURCES = (("agenda_url", "agenda"), ("pronote_url", "emploi du temps Pronote"))
 JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
         "novembre", "décembre"]
-_cache = {"url": None, "t": 0.0, "cal": None}
+_cache = {}  # adresse -> (heure de lecture, agenda)
 
 
 class AgendaError(Exception):
     pass
 
 
-def _calendar(cfg, max_age=300):
+def _fetch(url, what="agenda", max_age=300):
     import icalendar
-    url = (cfg.get("agenda_url") or "").strip()
-    if not url:
-        raise AgendaError(NOT_SET)
-    url = re.sub(r"^webcal://", "https://", url)
-    if _cache["url"] == url and time.time() - _cache["t"] < max_age:
-        return _cache["cal"]
+    url = re.sub(r"^webcal://", "https://", url.strip())
+    hit = _cache.get(url)
+    if hit and time.time() - hit[0] < max_age:
+        return hit[1]
     try:
         r = requests.get(url, timeout=15)
     except Exception as e:
-        raise AgendaError(f"Je n'arrive pas à joindre votre agenda ({e.__class__.__name__}).")
+        raise AgendaError(f"Je n'arrive pas à joindre votre {what} ({e.__class__.__name__}).")
     if r.status_code in (401, 403, 404):
-        raise AgendaError("L'adresse de l'agenda est refusée : recopiez l'adresse secrète au format iCal.")
+        raise AgendaError(f"L'adresse de votre {what} est refusée : recopiez le lien au format iCal.")
     if not r.ok or b"BEGIN:VCALENDAR" not in r.content[:2000]:
-        raise AgendaError("Ce lien n'est pas un agenda iCal (il doit finir par .ics).")
+        raise AgendaError(f"Le lien de votre {what} n'est pas un agenda iCal (il doit finir par .ics).")
     cal = icalendar.Calendar.from_ical(r.content)
-    _cache.update(url=url, t=time.time(), cal=cal)
+    _cache[url] = (time.time(), cal)
     return cal
+
+
+def _calendars(cfg):
+    """[(nom, agenda)] : agenda Google ET emploi du temps Pronote, chacun facultatif."""
+    out, errors = [], []
+    for key, what in SOURCES:
+        url = (cfg.get(key) or "").strip()
+        if not url:
+            continue
+        try:
+            out.append((what, _fetch(url, what)))
+        except AgendaError as e:
+            errors.append(str(e))
+    if not out:
+        raise AgendaError(errors[0] if errors else NOT_SET)
+    return out
+
+
+def _calendar(cfg, max_age=300):
+    return _calendars(cfg)[0][1]
+
+
+def _title(t):
+    """Pronote écrit souvent en capitales : « MATHEMATIQUES » -> « Mathematiques »."""
+    t = re.sub(r"\s+", " ", t).strip()
+    return t[:1] + t[1:].lower() if len(t) > 3 and t.isupper() else t
 
 
 def _local(v):
@@ -54,17 +79,18 @@ def _local(v):
 def events(cfg, start: dt.date, days=1):
     """Événements entre start et start+days, triés : [{"start", "end", "all_day", "title", "where"}]."""
     import recurring_ical_events
-    cal = _calendar(cfg)
     a = dt.datetime.combine(start, dt.time())
     b = a + dt.timedelta(days=days)
     out = []
-    for ev in recurring_ical_events.of(cal).between(a, b):
-        if str(ev.get("STATUS", "")).upper() == "CANCELLED":
-            continue
-        s, all_day = _local(ev.decoded("DTSTART"))
-        e = _local(ev.decoded("DTEND"))[0] if ev.get("DTEND") else s
-        out.append({"start": s, "end": e, "all_day": all_day, "title": str(ev.get("SUMMARY", "(sans titre)")).strip(),
-                    "where": str(ev.get("LOCATION", "") or "").strip()})
+    for what, cal in _calendars(cfg):
+        for ev in recurring_ical_events.of(cal).between(a, b):
+            if str(ev.get("STATUS", "")).upper() == "CANCELLED":
+                continue
+            s, all_day = _local(ev.decoded("DTSTART"))
+            e = _local(ev.decoded("DTEND"))[0] if ev.get("DTEND") else s
+            out.append({"start": s, "end": e, "all_day": all_day, "source": what,
+                        "title": _title(str(ev.get("SUMMARY", "(sans titre)"))),
+                        "where": str(ev.get("LOCATION", "") or "").strip()})
     return sorted(out, key=lambda x: (x["start"], x["title"]))
 
 
@@ -132,11 +158,41 @@ def summary(cfg, text="aujourd'hui", today=None) -> str:
     return f"{head} : " + " ; ".join(parts) + more + "."
 
 
-def check(cfg):
+def _hm(d):
+    return f"{d.hour} h" + (f" {d.minute:02d}" if d.minute else "")
+
+
+def bounds(cfg, text="demain", which="start", today=None) -> str:
+    """« À quelle heure je commence / je finis demain ? » (cours de l'emploi du temps, sinon tout l'agenda)."""
     try:
-        evs = events(cfg, dt.date.today(), 7)
-        return True, f"✓ Agenda relié : {len(evs)} événement{'s' if len(evs) > 1 else ''} ces 7 jours."
+        start, days, label = parse_day(text, today)
+        evs = [e for e in events(cfg, start, 1) if not e["all_day"]]
     except AgendaError as e:
-        return False, "✗ " + str(e)
-    except Exception as e:
-        return False, f"✗ Agenda illisible ({e.__class__.__name__})."
+        return str(e)
+    cours = [e for e in evs if e.get("source", "").startswith("emploi")] or evs
+    if not cours:
+        return f"Rien de prévu {label}."
+    if which == "start":
+        e = min(cours, key=lambda x: x["start"])
+        return f"{label[:1].upper() + label[1:]}, vous commencez à {_hm(e['start'])} avec {e['title']}."
+    e = max(cours, key=lambda x: x["end"])
+    return f"{label[:1].upper() + label[1:]}, vous finissez à {_hm(e['end'])}, après {e['title']}."
+
+
+def check(cfg, only=None):
+    """Test du bouton « Tester » : chaque lien rempli (ou seulement « only ») est lu pour de vrai."""
+    msgs, ok_all = [], True
+    for key, what in SOURCES:
+        url = (cfg.get(key) or "").strip()
+        if not url or (only and key != only):
+            continue
+        try:
+            n = len(events({key: url}, dt.date.today(), 7))
+            msgs.append(f"✓ {what[:1].upper() + what[1:]} relié : {n} événement{'s' if n > 1 else ''} ces 7 jours.")
+        except AgendaError as e:
+            ok_all = False; msgs.append("✗ " + str(e))
+        except Exception as e:
+            ok_all = False; msgs.append(f"✗ {what[:1].upper() + what[1:]} illisible ({e.__class__.__name__}).")
+    if not msgs:
+        return False, "✗ " + NOT_SET
+    return ok_all, " ".join(msgs)

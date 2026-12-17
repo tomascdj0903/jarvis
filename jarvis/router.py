@@ -255,6 +255,17 @@ RULES = [
      r"(?P<d2>( de| d'| pour| du)? ?(aujourd'hui|demain|apres demain|la semaine|cette semaine|la semaine prochaine|ce week end|"
      r"lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|jour)?)$",
      lambda m: __import__("jarvis.agenda", fromlist=["x"]).summary(config.load(), m.group("d") or m.group("d2") or "aujourd'hui")),
+    (r"^(a )?(quelle heure|a quelle heure|quand) (est ce que |qu'est ce que )?(je |j'|on )?(?P<w>commence|debute|finis|fini|finit|termine|sors|rentre)"
+     r"( les cours| l'ecole| le lycee| le college)?"
+     r"( (?P<d>aujourd'hui|demain|apres demain|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)( prochain)?)?$",
+     lambda m: __import__("jarvis.agenda", fromlist=["x"]).bounds(
+         config.load(), m.group("d") or "aujourd'hui",
+         "start" if m.group("w") in ("commence", "debute") else "end")),
+    (r"^(je |j'|on )?(?P<w>commence|debute|finis|fini|finit|termine|sors)( les cours| l'ecole| le lycee| le college)? "
+     r"(a )?quelle heure( (?P<d>aujourd'hui|demain|apres demain|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)( prochain)?)?$",
+     lambda m: __import__("jarvis.agenda", fromlist=["x"]).bounds(
+         config.load(), m.group("d") or "aujourd'hui",
+         "start" if m.group("w") in ("commence", "debute") else "end")),
     (r"^(briefing|mon briefing|fais( moi)? (le|mon) (point|briefing)|quoi de neuf aujourd'hui)$",
      lambda m: __import__("jarvis.assistant", fromlist=["x"]).briefing(config.load().get("user_name", ""))),
     (r"\b(batterie|autonomie)\b", lambda m: __import__("jarvis.assistant", fromlist=["x"]).battery()),

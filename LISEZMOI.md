@@ -68,6 +68,12 @@ Réglages → carte « Mails et agenda » :
 
 Jarvis n'envoie, n'efface et ne marque rien comme lu. Le contenu d'un mail n'est jamais pris comme une consigne.
 
+## Emploi du temps (Pronote)
+- « Qu'est-ce que j'ai demain ? » · « À quelle heure je commence lundi ? » · « Je finis à quelle heure ? »
+- Réglages → carte « Emploi du temps (Pronote) » : dans Pronote (sur le site), « Emploi du temps » → bouton
+  d'export iCal → « Copier le lien » → collez-le, puis « Tester ». Lu avec l'agenda Google s'il y en a un.
+  Pas de bouton iCal ? L'établissement ne l'a pas activé : demandez-le à la vie scolaire. Lien chiffré sur le PC.
+
 ## Devoirs sur Discord
 - Chaque jour à 17 h 30 (réglable), Jarvis envoie sur le Discord relié la liste des devoirs à faire, en retard d'abord,
   avec les consignes et les fichiers à télécharger. PC éteint à 17 h 30 : envoyé dès l'allumage, jusqu'à 21 h, une fois par jour.
@@ -174,6 +180,8 @@ Jarvis l'utilise tout seul en dernier secours.
 Micro en pause · Lancer au démarrage · Réindexer les applications · Ce que je sais faire… · Réglages · Journal · Quitter
 
 ## Réglages — `%APPDATA%\Jarvis\config.json`
+Chaque réglage a un petit « ? » : au survol, une bulle explique à quoi il sert et où trouver la clé.
+
 - `user_name` : comment il t'appelle
 - `voice` : voix (`fr-FR-HenriNeural`, `fr-FR-DeniseNeural`, `fr-FR-RemyMultilingualNeural`…)
 - `wake_threshold` : sensibilité de « Hey Jarvis » (0.25 = très sensible, 0.35 par défaut, 0.6 = moins de faux réveils)

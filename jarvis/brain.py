@@ -156,7 +156,7 @@ TOOLS = [
           {"action": {"type": "string", "enum": ["start", "stop", "status"]}, "minutes": {"type": "integer"}}, ["action"]),
     _tool("homework", "Devoirs à faire (page « Mes devoirs »). send_discord = les envoyer sur Discord au lieu de les dire.",
           {"send_discord": {"type": "boolean"}}),
-    _tool("agenda", "Agenda de l'utilisateur (rendez-vous, cours, événements). when = « aujourd'hui », « demain », "
+    _tool("agenda", "Agenda de l'utilisateur et emploi du temps Pronote (rendez-vous, cours, événements). when = « aujourd'hui », « demain », "
           "« vendredi », « cette semaine », « le 24 décembre »…", {"when": S}),
     _tool("app_usage", "Temps passé sur les applis (temps d'écran). app = une appli précise (vide = toutes), "
           "when = « aujourd'hui », « hier » ou « cette semaine ».", {"app": S, "when": S}),
@@ -213,7 +213,7 @@ GROUPS = [
     (r"trajet|itineraire|aller a|aller au|aller chez|pour aller|je vais|bus|tram|metro|train|rer|a pied|velo|voiture|"
      r"habite|adresse|domicile|maison|travail|ecole|college|lycee|fac\b|combien de temps",
      ("travel_time", "set_place")),
-    (r"mails?\b|courriels?|courrier|message|boite|agenda|rendez|rdv|emploi du temps|cours\b|demain|aujourd'hui|"
+    (r"mails?\b|courriels?|courrier|message|boite|agenda|rendez|rdv|emploi du temps|pronote|cours\b|demain|aujourd'hui|"
      r"devoirs?|exercice|interro|controle|temps d'ecran|combien de temps|joue|historique|tu as fait|j'ai fait",
      ("check_mail", "read_mail", "agenda", "homework", "app_usage", "history")),
 ]

@@ -13,6 +13,7 @@ DOMAINES = [
                       "Ajoute du lait et des œufs à la liste de courses", "Lis ma liste de courses",
                       "Tous les soirs à 22 h, éteins l'ordi", "Retiens que Léa aime les sushis"]),
     ("Mails, agenda, devoirs", ["J'ai des nouveaux mails ?", "Lis le dernier mail de Léa", "Qu'est-ce que j'ai demain ?",
+                                "À quelle heure je commence lundi ?", "Je finis à quelle heure ?",
                                 "Quels sont mes devoirs ?", "Envoie-moi les devoirs sur Discord"]),
     ("Trajets et infos", ["Combien de temps pour aller au travail en bus ?", "Montre-moi le trajet pour aller au lycée",
                           "J'habite au 12 rue de la Paix à Nice", "Quel temps fait-il demain ?", "Qui a gagné le match hier ?"]),
@@ -45,7 +46,7 @@ def show(root):
     w.title("Ce que je sais faire — J.A.R.V.I.S.")
     w.configure(bg=BG)
     w.geometry("560x640")
-    w.attributes("-topmost", True)
+
     tk.Label(w, text="CE QUE JE SAIS FAIRE", fg=CYAN, bg=BG, font=("Segoe UI Black", 15)).pack(anchor="w", padx=18, pady=(14, 0))
     tk.Label(w, text="Dites « Hey Jarvis » puis une de ces phrases, ou écrivez-la (clic sur l'orbe).",
              fg=GREY, bg=BG, font=("Segoe UI", 9)).pack(anchor="w", padx=18, pady=(0, 8))
@@ -62,4 +63,6 @@ def show(root):
     tk.Button(w, text="Fermer", command=w.destroy, bg=CYAN, fg=BG, relief="flat", font=("Segoe UI Semibold", 10),
               activebackground=WHITE, cursor="hand2", padx=18, pady=4).pack(pady=(0, 14))
     w.focus_force()
+    from .settings import front_then_normal
+    front_then_normal(w)  # devant à l'ouverture, puis fenêtre normale
     return w

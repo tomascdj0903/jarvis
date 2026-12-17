@@ -265,7 +265,16 @@ class Jarvis:
                     self._start_remote()  # clé Discord ajoutée / changée
             if then:
                 then(saved)
-        Wizard(self.root, self.cfg, first_run=first_run, on_done=done)
+        old = getattr(self, "_wizard", None)
+        try:
+            if old and old.w.winfo_exists():  # déjà ouverts (peut-être derrière une autre fenêtre) : on les remet devant
+                old.w.deiconify()
+                from .settings import front_then_normal
+                front_then_normal(old.w, force=True)
+                return
+        except Exception:
+            pass
+        self._wizard = Wizard(self.root, self.cfg, first_run=first_run, on_done=done)
 
     # ----- parole/écoute -----
     def on_state(self, state, level=0.0):

@@ -1382,7 +1382,7 @@ END:VCALENDAR
     class R:
         status_code, ok, content = 200, True, ics
     AG.requests.get = lambda url, timeout=0: R()
-    AG._cache.update(url=None)
+    AG._cache.clear()
     acfg = dict(cfg, agenda_url="webcal://calendar.google.com/x/basic.ics")
     config.load = lambda: dict(acfg)
     mon = _dt.date(2026, 12, 14)  # lundi
@@ -1409,9 +1409,75 @@ END:VCALENDAR
         r = route(phrase)
         assert r and ("Rien" in r or ":" in r), (phrase, r)
     assert AG.check(acfg)[0]
-    R.content = b"<html>pas un agenda</html>"; AG._cache.update(url=None)
+    R.content = b"<html>pas un agenda</html>"; AG._cache.clear()
     assert "iCal" in AG.summary(acfg, "demain")
-    AG._cache.update(url=None)
+    AG._cache.clear()
+    # --- emploi du temps Pronote (lien iCal) en PLUS de l'agenda Google : les deux sont lus et mélangés
+    R.content = ics
+    pron = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:p1
+SUMMARY:MATHEMATIQUES
+LOCATION:B204
+DTSTART;TZID=Europe/Paris:20261217T081000
+DTEND;TZID=Europe/Paris:20261217T090500
+END:VEVENT
+BEGIN:VEVENT
+UID:p2
+SUMMARY:HISTOIRE-GEOGRAPHIE
+DTSTART;TZID=Europe/Paris:20261217T150000
+DTEND;TZID=Europe/Paris:20261217T165500
+END:VEVENT
+BEGIN:VEVENT
+UID:p3
+SUMMARY:ANGLAIS LV1
+STATUS:CANCELLED
+DTSTART;TZID=Europe/Paris:20261217T100000
+DTEND;TZID=Europe/Paris:20261217T110000
+END:VEVENT
+END:VCALENDAR
+""".replace("\n", "\r\n").encode()
+
+    class RP:
+        status_code, ok, content = 200, True, pron
+    AG.requests.get = lambda url, timeout=0: RP() if "index-education" in url else R()
+    pcfg = dict(acfg, pronote_url="https://0060000x.index-education.net/pronote/ical/Edt.ics?icalsecurise=X")
+    config.load = lambda: dict(pcfg)
+    thu = _dt.date(2026, 12, 17)
+    evs = AG.events(pcfg, thu, 1)
+    assert [e["title"] for e in evs] == ["Mathematiques", "Dentiste", "Histoire-geographie"], evs  # cours annulé retiré
+    def loc(h, m):
+        return _dt.datetime(2026, 12, 17, h, m, tzinfo=ZoneInfo("Europe/Paris")).astimezone()
+    st, en = loc(8, 10), loc(16, 55)
+    want_s = f"{st.hour} h" + (f" {st.minute:02d}" if st.minute else "")
+    want_e = f"{en.hour} h" + (f" {en.minute:02d}" if en.minute else "")
+    assert AG.bounds(pcfg, "jeudi", "start", mon) == f"Jeudi, vous commencez à {want_s} avec Mathematiques.", AG.bounds(pcfg, "jeudi", "start", mon)
+    assert AG.bounds(pcfg, "jeudi", "end", mon) == f"Jeudi, vous finissez à {want_e}, après Histoire-geographie."
+    assert AG.bounds(pcfg, "samedi", "start", mon) == "Rien de prévu samedi."
+    ok, msg = AG.check(pcfg, only="pronote_url")
+    assert ok and msg.startswith("✓ Emploi du temps Pronote relié"), msg
+    # seulement Pronote (pas d'agenda Google) : marche aussi ; lien Pronote cassé : l'agenda Google reste lu
+    assert AG.events({"pronote_url": pcfg["pronote_url"]}, thu, 1)[0]["title"] == "Mathematiques"
+    AG._cache.clear()
+    AG.requests.get = lambda url, timeout=0: type("X", (), {"status_code": 404, "ok": False, "content": b""})() if "index-education" in url else R()
+    assert [e["title"] for e in AG.events(pcfg, thu, 1)] == ["Dentiste"]
+    ok, msg = AG.check(pcfg, only="pronote_url")
+    assert not ok and "Pronote" in msg and "refusée" in msg, msg
+    assert "Pronote" in AG.summary({}, "demain")  # rien de relié : on dit où le faire
+    AG.requests.get = lambda url, timeout=0: RP() if "index-education" in url else R()
+    AG._cache.clear()
+    for phrase, which in (("à quelle heure je commence demain ?", "start"), ("je finis à quelle heure lundi", "end"),
+                          ("quand est-ce que je finis vendredi", "end"), ("je commence à quelle heure", "start")):
+        got = []
+        old_b = AG.bounds
+        AG.bounds = lambda c, d, w: got.append((d, w)) or "OK"
+        try:
+            assert route(phrase) == "OK" and got[0][1] == which, (phrase, got)
+        finally:
+            AG.bounds = old_b
+    assert "pronote_url" in config.SECRETS  # le lien Pronote est secret : chiffré sur le PC
+    AG._cache.clear()
     config.load = real_load
     print("mails et agenda OK")
 
@@ -1496,6 +1562,30 @@ def test_temps_ecran_historique():
     assert looks_like_command("qu'est-ce que tu as fait aujourd'hui") and looks_like_command("mon temps d'écran")
     assert route("efface ton historique") == "Historique effacé." and route("ton historique").startswith("Je n'ai rien fait")
     print("temps d'écran et historique OK")
+
+
+def test_reglages_aide():
+    """Chaque réglage important a sa bulle « ? » ; Pronote a sa carte ; les fenêtres ne restent plus au-dessus."""
+    import re as _re, ast
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "settings.py"), encoding="utf-8").read()
+    tree = ast.parse(src)  # sans tkinter (machine de test sans écran) : on lit la table des bulles dans le code
+    aide = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                and getattr(n.targets[0], "id", "") == "AIDE")
+
+    def tip(t):
+        return next((v for k, v in aide.items() if t.upper().startswith(k)), None)
+    titles = _re.findall(r'label\("([^"]+)"\)', src)
+    missing = [t for t in titles if not tip(t)]
+    assert len(titles) > 15 and not missing, missing
+    assert "iCal" in tip("EMPLOI DU TEMPS PRONOTE : LIEN ICAL")
+    assert all(len(v) < 330 for v in aide.values())  # une bulle se lit d'un coup d'œil
+    assert "self.purl" in src and "pronote_url=self.purl.get()" in src and "def test_pronote" in src
+    # toujours au-dessus = le bug « les Réglages restent au milieu quand je change d'appli »
+    for f in ("settings.py", "capacites.py"):
+        code = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", f), encoding="utf-8").read()
+        assert "front_then_normal(" in code, f
+    assert "-topmost\", False" in src
+    print("réglages : bulles d'aide OK")
 
 
 def test_economie_tokens():
@@ -2075,5 +2165,5 @@ def test_bascule_gemini():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
