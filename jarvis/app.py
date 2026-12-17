@@ -747,9 +747,11 @@ def selftest() -> int:
         ics = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Cours\r\n"
                "DTSTART;TZID=Europe/Paris:20260105T090000\r\nDTEND;TZID=Europe/Paris:20260105T100000\r\n"
                "RRULE:FREQ=WEEKLY;BYDAY=MO\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").encode()
-        agenda._cache.update(url="selftest", t=__import__("time").time(), cal=__import__("icalendar").Calendar.from_ical(ics))
-        evs = agenda.events({"agenda_url": "selftest"}, _dt.date(2026, 12, 14), 7)
-        agenda._cache.update(url=None)
+        agenda._cache["selftest"] = (__import__("time").time(), __import__("icalendar").Calendar.from_ical(ics))
+        try:
+            evs = agenda.events({"agenda_url": "selftest"}, _dt.date(2026, 12, 14), 7)
+        finally:
+            agenda._cache.pop("selftest", None)
         return f"{len(evs)} cours le lundi {evs[0]['start']:%d/%m %H:%M}" if len(evs) == 1 else 1 / 0
     step("agenda (iCal, fuseaux horaires)", agenda_test)
     step("temps d'écran (appli au premier plan)", lambda: (lambda u: f"{u.pretty(u.foreground()[0]) or '(aucune)'}, "

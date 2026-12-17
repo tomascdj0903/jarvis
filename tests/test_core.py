@@ -1477,6 +1477,15 @@ END:VCALENDAR
         finally:
             AG.bounds = old_b
     assert "pronote_url" in config.SECRETS  # le lien Pronote est secret : chiffré sur le PC
+    # l'auto-test du .exe (lancé sur CHAQUE PC avant une mise à jour) remplit la mémoire de l'agenda à la main :
+    # on rejoue exactement son code ici (il avait cassé avec la mémoire à plusieurs liens -> mise à jour refusée)
+    import textwrap  # (sans importer app.py : pas de tkinter sur la machine de test)
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    body = src[src.index("    def agenda_test():"):src.index('    step("agenda (iCal')]
+    ns = {}
+    exec(textwrap.dedent(body), {"__name__": "jarvis.app", "__package__": "jarvis"}, ns)
+    assert ns["agenda_test"]().startswith("1 cours le lundi"), ns["agenda_test"]()
+    assert "selftest" not in AG._cache
     AG._cache.clear()
     config.load = real_load
     print("mails et agenda OK")
