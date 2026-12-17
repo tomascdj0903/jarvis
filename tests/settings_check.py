@@ -79,13 +79,15 @@ print("bulles d'aide :", len(bulles))
 assert len(bulles) >= 15, len(bulles)
 wiz._cv.yview_moveto(0.0); pump(0.5)
 bulles[0].event_generate("<Enter>"); pump(0.5)
-tips = [t for t in wiz.w.winfo_children() if isinstance(t, tk.Toplevel)]
+tips = [t for t in bulles[0].winfo_children() if isinstance(t, tk.Toplevel)]  # la bulle est rattachée au « ? »
 assert tips, "la bulle ne s'ouvre pas au survol"
 from PIL import ImageGrab  # noqa: E402
 x0, y0 = wiz.w.winfo_rootx(), wiz.w.winfo_rooty()
 ImageGrab.grab(bbox=(x0, y0, x0 + wiz.w.winfo_width(), y0 + 360)).save(os.path.join(OUT, "reglages_bulle.png"))
 print("capture : reglages_bulle.png")
 bulles[0].event_generate("<Leave>"); pump(0.3)
+assert not [t for t in bulles[0].winfo_children() if isinstance(t, tk.Toplevel)], "la bulle ne se ferme pas"
+print("bulle d'aide : s'ouvre au survol et se ferme OK")
 if sys.platform == "win32":
     import ctypes
     import subprocess
