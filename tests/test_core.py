@@ -2411,7 +2411,9 @@ def test_mot_de_reveil():
         def __init__(self, model, rate, grammar): self.grammar = _json.loads(grammar); self.buf = ""
         def AcceptWaveform(self, b): self.buf = FakeRec.said.pop(0) if FakeRec.said else ""; return bool(self.buf)
         def PartialResult(self): return _json.dumps({"partial": self.buf})
-        def Result(self): return _json.dumps({"text": self.buf})
+        def Result(self): return _json.dumps({"text": self.buf, "result": [
+            {"word": w, "conf": 0.5 if w == "douteux" else 0.95} for w in self.buf.split()]})
+        def SetWords(self, on): pass
         def Reset(self): self.buf = ""
     fake = types.ModuleType("vosk"); fake.Model, fake.KaldiRecognizer, fake.SetLogLevel = FakeModel, FakeRec, lambda n: None
     old_mod, old_dl = sys.modules.get("vosk"), W.download
@@ -2423,11 +2425,14 @@ def test_mot_de_reveil():
         assert d.kind == "vosk" and d.verify and d.name == "Ok maison"
         assert d.vosk.rec.grammar == ["ok maison", "[unk]"]
         z = np.zeros(1280, dtype=np.int16)
-        FakeRec.said = ["[unk] [unk]", "ok", "maison [unk]", "ok maison"]
-        scores = [d.feed(z) for _ in range(4)]
-        assert scores == [0.0, 0.0, 0.0, 1.0] and not d.command_said, scores  # « maison » seul ne réveille pas
+        FakeRec.said = ["[unk] [unk]", "ok", "maison [unk]", "[unk] ok maison", "ok maison"]
+        scores = [d.feed(z) for _ in range(5)]
+        assert scores == [0.0, 0.0, 0.0, 0.0, 1.0] and not d.command_said, scores  # « maison » seul / pas en tête : non
         FakeRec.said = ["ok maison [unk] [unk]"]
         assert d.feed(z) == 1.0 and d.command_said and d.preroll_s == 6.0  # commande dite dans la foulée
+        d.vosk.words = ["douteux"]; FakeRec.said = ["douteux [unk]"]
+        assert d.feed(z) == 0.0 and d.vosk.conf == 0.5  # mot entendu mais trop incertain : ignoré
+        d.vosk.words = ["ok", "maison"]
         assert W.builtin("Jarvis") == "hey_jarvis"
         assert W.check({"language": "fr"}, "Ordinateur")[0]
         ok, msg = W.check({"language": "en"}, "Friday")

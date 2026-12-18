@@ -45,11 +45,13 @@ assert det.kind == "vosk" and det.verify, det.kind
 h1 = run(det, say("Computer, open the notepad."))
 det.reset()
 h2 = 0
-for neg in ("The weather is nice today, open the notepad.", "I bought a new commuter bike for my office.",
+for neg in ("The weather is nice today, open the notepad.", "I bought a new commuter bike for my office.", "My computer is broken.",
             "Did you watch the movie on television last night?", "Please play some music in the living room."):
     det.reset()
-    h2 += run(det, say(neg))
-print(f"réveils : avec le nom = {h1}, sans le nom (4 phrases) = {h2}")
+    h = run(det, say(neg))
+    print(f"  sans le nom : {neg!r} -> {h} réveil(s) (certitude {det.vosk.conf:.2f})")
+    h2 += h
+print(f"réveils : avec le nom = {h1}, sans le nom (5 phrases) = {h2}")
 assert h1 >= 1, "le nom « Computer » n'a pas réveillé Jarvis"
 assert h2 == 0, "réveil sans le nom (faux réveil)"
 

@@ -27,6 +27,7 @@ VOSK = {"fr": "vosk-model-small-fr-0.22", "en": "vosk-model-small-en-us-0.15", "
         "de": "vosk-model-small-de-0.15", "it": "vosk-model-small-it-0.22", "pt": "vosk-model-small-pt-0.3"}
 VOSK_URL = "https://alphacephei.com/vosk/models/{}.zip"
 MODELS = config.APP_DIR / "models"
+MIN_CONF = 0.75  # certitude minimale de chaque mot du nom (mesurée : vrais noms 0,87-1,0 ; « come put it » 0,61)
 _lock = threading.Lock()
 
 
@@ -112,6 +113,8 @@ class _Vosk:
         if missing:
             raise ValueError(f"« {' '.join(missing)} » n'est pas dans le dictionnaire de cette langue")
         self.rec = KaldiRecognizer(self.model, 16000, json.dumps([self.phrase, "[unk]"]))
+        self.rec.SetWords(True)  # certitude mot par mot : un mot proche (« commuter » pour « computer ») est écarté
+        self.conf = 0.0
         self.words = self.phrase.split()
         self.tail = False
 
@@ -121,10 +124,16 @@ class _Vosk:
         self.tail = False
         if not self.rec.AcceptWaveform(pcm16.tobytes()):
             return 0.0
-        ws = json.loads(self.rec.Result()).get("text", "").split()
+        items = json.loads(self.rec.Result()).get("result") or []
+        ws = [w.get("word", "") for w in items]
         n = len(self.words)
-        for i in range(len(ws) - n + 1):
+        # le nom doit OUVRIR la phrase (on appelle avant de demander) : « mon ordinateur est cassé » ne réveille pas
+        for i in range(1 if len(ws) >= n else 0):
             if ws[i:i + n] == self.words:
+                self.conf = min(float(w.get("conf", 0)) for w in items[i:i + n])
+                if self.conf < MIN_CONF:
+                    log.info("mot de réveil : « %s » trop incertain (%.2f), ignoré", self.phrase, self.conf)
+                    return 0.0
                 self.tail = i + n < len(ws)  # la commande a déjà été dite dans la foulée (« Ordinateur ouvre Word »)
                 return 1.0
         return 0.0
