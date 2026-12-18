@@ -2649,8 +2649,26 @@ def test_phrases_reelles():
     assert route("Minuteur 10 minutes.") is not None  # (add_reminder est simulé par un test plus haut)
 
 
+def test_modules_dans_exe():
+    """Chaque module de jarvis/ doit être importé par une vraie instruction import (PyInstaller ne voit pas
+    importlib.import_module) : sinon il manque dans le .exe et l'auto-test bloque la mise à jour (vu en 2.2.34)."""
+    import ast, glob
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis")
+    seen = set()
+    for f in glob.glob(os.path.join(here, "*.py")):
+        for n in ast.walk(ast.parse(open(f, encoding="utf-8").read())):
+            if isinstance(n, ast.ImportFrom) and n.level == 1:
+                seen.add((n.module or "").split(".")[0]) if n.module else seen.update(a.name for a in n.names)
+            elif isinstance(n, ast.ImportFrom) and (n.module or "").startswith("jarvis"):
+                seen.add(n.module.split(".")[1]) if "." in n.module else seen.update(a.name for a in n.names)
+    mods = {os.path.basename(f)[:-3] for f in glob.glob(os.path.join(here, "*.py"))} - {"__init__", "__main__"}
+    missing = sorted(mods - seen)
+    assert not missing, f"modules jamais importés directement (absents du .exe) : {missing}"
+    print("modules dans l'exe OK")
+
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

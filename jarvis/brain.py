@@ -11,7 +11,7 @@ import requests
 
 log = logging.getLogger("jarvis")
 
-from . import actions, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, fenetres, ocr, listes, cours, revision, usage, vision, weather  # imports statiques : embarqués dans le .exe
+from . import actions, dossiers, musique, wake, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, fenetres, ocr, listes, cours, revision, usage, vision, weather  # imports statiques : embarqués dans le .exe
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
