@@ -22,7 +22,7 @@ DOMAINES = [
                           "J'habite au 12 rue de la Paix à Nice", "Quel temps fait-il demain ?", "Qui a gagné le match hier ?"]),
     ("PC", ["Pourquoi le PC rame ?", "Libère de l'espace", "Quelles applis se lancent au démarrage ?",
             "Combien de temps j'ai passé sur YouTube aujourd'hui ?", "Qu'est-ce que tu as fait aujourd'hui ?",
-            "Éteins l'ordi dans 30 minutes", "Mode avion"]),
+            "Éteins l'ordi dans 30 minutes", "Mode avion", "Signale un problème"]),
 ]
 
 

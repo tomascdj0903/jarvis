@@ -35,14 +35,20 @@ def _unwake(t: str) -> str:
     return re.sub(custom, "", t).strip() if custom else t
 
 
+FILLERS = r"^((euh+|heu+|hum+|bah|ben|bon|du coup|ouais|eh bien|alors euh|bon ben)\b[ ,]*)+"
+
+
 def clean(text: str) -> str:
     t = _norm(text)
     t = _unwake(t)
+    t = re.sub(FILLERS, "", t).strip()  # « Euh, ouvre YouTube » : les hésitations ne comptent pas
     for a, b in ALIASES:
         t = re.sub(a, b, t)
     for p in POLITE:
         t = re.sub(p, "", t).strip()
     t = _unwake(t)
+    t = re.sub(FILLERS, "", t).strip()
+    t = re.sub(r"^met ", "mets ", t)  # la transcription écrit souvent « met du Jul »
     w = t.split(" ", 1)
     if w and w[0] in INFINITIVES:
         t = INFINITIVES[w[0]] + (" " + w[1] if len(w) > 1 else "")
@@ -73,7 +79,7 @@ def _click(target):
 
 def _timer(t):
     from . import assistant
-    when = assistant.parse_when("dans " + re.sub(r"^.*?(de |d')", "", t, count=1))
+    when = assistant.parse_when("dans " + re.sub(r"^.*?minuteur (de |d'|pour )?", "", t, count=1))
     if not when:
         return None
     return assistant.add_reminder("minuteur terminé", when).replace("je vous le rappelle", "minuteur lancé, je vous préviens")
@@ -277,7 +283,7 @@ RULES = [
      lambda m: __import__("jarvis.assistant", fromlist=["x"]).add_note(m.group("n") or m.group("n2"))),
     (r"^(lis|relis|dis moi) mes (dernieres )?notes$", lambda m: __import__("jarvis.assistant", fromlist=["x"]).read_notes()),
     (r"^(est ce que )?(j'?ai|ai je|y a t il|il y a|t'?as|tu as)( des| de| du)? (nouveaux |nouveau |nouvel |du )?(mails?|e ?mails?|courriers?|courriels?)( non lus)?( recus)?$|"
-     r"^(verifie|regarde|check|consulte|relève|releve)( moi)?( mes| les| ma)? (nouveaux )?(mails?|e ?mails?|courriels?|boite mail|boite de reception)$",
+     r"^(verifie|regarde|check|consulte|relève|releve|lis|lit)( moi)?( mes| les| ma)? (nouveaux )?(mails?|e ?mails?|courriels?|boite mail|boite de reception)$",
      lambda m: __import__("jarvis.mail", fromlist=["x"]).summary(config.load())),
     (r"^(lis|lit|ouvre|dis moi)( moi)? (le |mon )?(dernier |nouveau )?(mail|e ?mail|courriel|message mail)( recu)?( de (?P<who>.+))?$",
      lambda m: __import__("jarvis.mail", fromlist=["x"]).read(config.load(), m.group("who") or "")),
@@ -321,9 +327,9 @@ RULES = [
      lambda m: __import__("jarvis.assistant", fromlist=["x"]).open_settings_page(m.string)),
     (r"\b(musique|morceau|chanson|son|titre|piste) suivant|\bchange (de|la) (musique|chanson|son)|\bsuivant(e)?$|\bnext\b",
      lambda m: actions.media("next")),
-    (r"\b(musique|morceau|chanson|piste) precedent|\bprecedent(e)?$|\bremets? la (musique|chanson) d'avant",
+    (r"\b(musique|morceau|chanson|piste) precedent|\bprecedent(e)?$|\bremets? la (musique|chanson) d'avant|^(la |le )?(musique|chanson|son|morceau|titre) d'avant$",
      lambda m: actions.media("previous")),
-    (r"^(mets? (en )?|fais )?pause$|^(arrete|stoppe?|coupe)( la)? (musique|lecture|video)$|^stop$",
+    (r"^(mets? (en )?|fais )?pause$|^(arrete|stoppe?|stop|coupe)( la| le)? (musique|lecture|video)( stp)?$|^stop$",
      lambda m: actions.pause_music()),
     (r"^((lance|mets|reprends?|relance|demarre|remets)( la| le)? (lecture|musique|son|video)|lecture|play|reprends?|reprise|relance|remets)$",
      lambda m: actions.resume()),
@@ -334,13 +340,18 @@ RULES = [
     (r"\b(son|volume)\b\D*?\b(a|au|sur)\s*(?P<v>\d{1,3})\s*(%|pour ?cent)?(?!.*lumin)", lambda m: actions.set_volume(int(m.group("v")))),
     (r"\b(luminosite|lumiere de l'ecran)\b\D*?\b(a|au|sur)\s*(?P<v>\d{1,3})\s*(%|pour ?cent)?(?!.*(son|volume))",
      lambda m: actions.set_brightness(int(m.group("v")))),
-    (r"^(monte|augmente|plus fort)( le (son|volume))?( un peu| encore| a fond)?$", lambda m: actions.volume("up", 5)),
-    (r"^(baisse|diminue|moins fort)( le (son|volume))?( un peu| encore)?$", lambda m: actions.volume("down", 5)),
+    (r"^((monte|mets)( le (son|volume))? a fond|(son|volume) a fond|(le )?(son|volume) au max(imum)?|mets le (son|volume) au max(imum)?)$",
+     lambda m: actions.set_volume(100)),
+    (r"^(monte|augmente|plus fort)( un peu| encore)?( le (son|volume))?( un peu| encore)?$", lambda m: actions.volume("up", 5)),
+    (r"^(baisse|diminue|moins fort)( un peu| encore)?( le (son|volume))?( un peu| encore)?$", lambda m: actions.volume("down", 5)),
     (r"^(coupe|mute)( le)? (son|volume)$|^silence$", lambda m: actions.volume("mute")),
     (r"\b(meteo|temps fait|quel temps|temperature|fait (il |t il )?(chaud|froid)|va t il pleuvoir|il va pleuvoir|pleuvoir)\b",
      lambda m: _weather(m.string)),
     (r"\bquelle heure|\bquel jour|\bon est quel|\bla date\b", lambda m: actions.now()),
     (r"^verrouille( le pc| l'ordi(nateur)?| la session)?$", lambda m: actions.system("lock")),
+    (r"^(?P<a>eteins|arrete|coupe|redemarre|relance)( moi)? (l'ordi|l'ordinateur|le pc|mon pc|mon ordi|mon ordinateur)"
+     r"( dans (?P<n>\d+|une|un) ?(?P<u>minutes?|min|heures?|h)?)?$", lambda m: _power(m)),
+    (r"^ferme( moi)? (?!l'onglet|la fenetre|cette|la page|tout)(?P<n>[a-z0-9][a-z0-9 .'+-]{1,30})$", lambda m: _close(m.group("n"))),
     (r"^(annule|stoppe|arrete) (l'arret|l'extinction|la mise en veille|la veille|le redemarrage)$|^n'eteins pas( l'ordi(nateur)?| le pc)?$",
      lambda m: _cancel_stop()),
     (r"^(mets|lance|joue)( de la| une)? musique$", lambda m: actions.resume()),
@@ -358,6 +369,32 @@ RULES = [
     (r"^(ouvre|affiche|montre)( moi)? (mon |ma |le |la |l')(?P<q>.+)$",
      lambda m: _files().open_best(m.group("q"), None, getattr(route, "confirm", None), config.load(), miss=False)),
 ]
+
+
+def _power(m):
+    """« Éteins l'ordi (dans 30 minutes) » / « redémarre le PC » : toujours avec confirmation."""
+    restart = m.group("a") in ("redemarre", "relance")
+    n = m.group("n")
+    delay = 30
+    if n:
+        k = 1 if n in ("un", "une") else int(n)
+        delay = k * 3600 if (m.group("u") or "").startswith("h") else k * 60
+    when = "maintenant" if delay <= 30 else (f"dans {delay // 3600} h" if delay % 3600 == 0 else f"dans {delay // 60} minutes")
+    ask = getattr(route, "confirm", None)
+    q = f"{'Je redémarre' if restart else 'J’éteins'} l'ordinateur {when} ?".replace("’", "'")
+    if not (ask and ask(q)):
+        return "D'accord, je ne fais rien."
+    return actions.system("restart" if restart else "shutdown", delay)
+
+
+def _close(name):
+    """« Ferme Discord » : seulement une appli connue (sinon l'IA comprend mieux la phrase)."""
+    name = re.sub(r"^(l'appli |l'application |le logiciel |le programme |le jeu )", "", name).strip()
+    if not _is_app(name):
+        return None
+    if name in getattr(actions, "WEB_APPS", {}):  # un site (YouTube, Netflix…) : son onglet, jamais tout le navigateur
+        return actions.close_tab(name)
+    return actions.close_app(name)
 
 
 def _cancel_stop():
@@ -421,7 +458,11 @@ def _music(m):
     if svc:  # « lance PNL sur YouTube Music » : forcément de la musique
         return actions.play_music(_q(raw), SERVICES[svc])
     if raw in SERVICES or raw in ("le site " + k for k in SERVICES):
-        return None  # « lance YouTube Music » tout seul = ouvrir le service
+        return _open(raw) if m.group("verb") == "mets" else None  # « mets YouTube » / « lance YouTube Music » = le service
+    if m.group("verb") == "mets" and raw in getattr(actions, "WEB_APPS", {}) and raw not in SERVICES:
+        return _open(raw)  # « mets Netflix » = ouvrir Netflix, pas chercher « netflix » sur YouTube
+    if m.group("verb") == "lance" and re.match(r"(le |la )?(dernier|derniere|nouveau|nouvelle) (titre|son|morceau|chanson|single|clip) d", raw):
+        return actions.play_music(_q(raw), config.load().get("music_service", "youtube"))
     if m.group("verb") in ("lance", "ecoute", "cherche") and _is_app(raw):
         return None  # « lance Discord » = ouvrir l'appli
     NOT_MUSIC = ("nouveau", "nouvelle", "chat", "conversation", "onglet", "fenetre", "page", "site", "recherche",

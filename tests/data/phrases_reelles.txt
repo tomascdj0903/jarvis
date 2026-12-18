@@ -1,0 +1,167 @@
+# Phrases comme on les dit vraiment (et comme la transcription les écrit). Une par ligne.
+# « python tests/phrases_check.py --maj » enregistre ce que Jarvis en fait ; ensuite le test vérifie que ça ne change pas.
+# Ajouter des phrases d'un vrai journal : python tests/phrases_check.py --journal chemin/vers/jarvis.log
+Jarvis, ouvre Discord.
+Ouvre-moi Discord s'il te plaît.
+Tu peux ouvrir Spotify ?
+Lance Spotify.
+Euh, ouvre YouTube.
+Ouvre YouTube Music.
+Mets YouTube.
+Ferme Discord.
+Ferme Spotify s'il te plaît.
+Tu peux fermer YouTube ?
+Ferme l'onglet.
+Ferme la fenêtre.
+Lance Brawlhalla.
+Lance un jeu au hasard.
+Mets du Stromae.
+Met du Jul.
+Mets du PNL sur YouTube.
+Mets Alors on danse de Stromae.
+Tu peux mettre du Ninho ?
+Joue la dernière de Gims.
+Lance le dernier titre de Jul.
+Mets de la musique.
+Mets de la musique s'il te plaît.
+Remets la musique.
+Pause.
+Mets pause.
+Stop la musique.
+Arrête la musique.
+Coupe le son.
+Chanson suivante.
+Passe à la suivante.
+Musique suivante.
+La chanson d'avant.
+Reviens à la chanson précédente.
+C'est quoi ce son ?
+C'est quoi cette musique ?
+Monte le son.
+Monte un peu le son.
+Baisse le son.
+Baisse un peu.
+Mets le son à 50.
+Mets le volume à 20 %.
+Volume à fond.
+Monte la luminosité.
+Mets la luminosité à 70.
+Quelle heure il est ?
+Il est quelle heure ?
+On est quel jour ?
+Quel temps il fait ?
+Quel temps il fait demain ?
+Est-ce qu'il va pleuvoir aujourd'hui ?
+Il fait combien dehors ?
+Météo à Paris.
+Rappelle-moi dans 10 minutes de sortir le linge.
+Rappelle-moi demain à 8h d'appeler maman.
+Mets un minuteur de 5 minutes.
+Minuteur 10 minutes.
+Lance un pomodoro.
+Arrête le pomodoro.
+Ajoute du pain à la liste de courses.
+Rajoute des pâtes et du riz à ma liste de courses.
+Lis ma liste de courses.
+C'est quoi ma liste de courses ?
+Vide la liste de courses.
+Retiens que mon anniversaire c'est le 3 mars.
+Qu'est-ce que tu sais sur moi ?
+Oublie que mon anniversaire c'est le 3 mars.
+Fais une capture d'écran.
+Prends une capture.
+Ouvre la dernière capture.
+Ouvre le dossier Téléchargements.
+Ouvre mes téléchargements.
+Range mes téléchargements.
+Ouvre mes documents.
+Ouvre le dossier Cours.
+Ouvre mon rapport de stage.
+Où est mon rapport de stage ?
+Cherche des photos de chats.
+Montre-moi des images de voitures.
+Cherche sur Google comment faire des crêpes.
+Recherche la recette des crêpes.
+Ouvre le site de la SNCF.
+Mets Chrome à gauche.
+Mets Discord à droite et Chrome à gauche.
+Mets la fenêtre en plein écran.
+Reviens à la fenêtre d'avant.
+Quelles fenêtres sont ouvertes ?
+Mets le son sur le casque.
+Passe sur les enceintes.
+Lis ce texte.
+Regarde mon écran.
+C'est quoi cette erreur sur mon écran ?
+Clique sur S'abonner.
+Écris bonjour à tous.
+Éteins l'ordi.
+Éteins l'ordinateur dans 30 minutes.
+Redémarre l'ordi.
+Mets l'ordi en veille.
+Annule l'arrêt.
+Verrouille l'ordi.
+Mode avion.
+Active le mode économie d'énergie.
+Mode performance.
+Pourquoi le PC rame ?
+Il reste combien de place sur le disque ?
+Libère de l'espace.
+Nettoie les fichiers temporaires.
+Quelles applis se lancent au démarrage ?
+Copie ça.
+Lis le presse-papiers.
+Combien de temps j'ai passé sur YouTube aujourd'hui ?
+Mon temps d'écran.
+Qu'est-ce que tu as fait aujourd'hui ?
+Tous les soirs à 22h, éteins l'ordi.
+En semaine à 7h, mets de la musique.
+Mes tâches.
+Supprime toutes mes tâches.
+J'ai des nouveaux mails ?
+Lis mes mails.
+Lis le dernier mail.
+Qu'est-ce que j'ai demain ?
+J'ai quoi aujourd'hui ?
+À quelle heure je commence demain ?
+Je finis à quelle heure lundi ?
+Fais-moi le briefing.
+Quels sont mes devoirs ?
+Envoie-moi les devoirs sur Discord.
+Combien de temps pour aller au lycée ?
+Combien de temps pour aller au travail en bus ?
+Comment je vais à l'école ?
+J'habite au 12 rue de la Paix à Nice.
+Marque mon cours pour samedi 12h.
+Réserve mon cours samedi à 14h.
+Quels créneaux sont libres samedi ?
+Quand est mon prochain cours ?
+Annule mon cours.
+Interroge-moi sur la pression.
+Qu'est-ce que je peux réviser ?
+Apprends ma voix.
+Oublie ma voix.
+Qu'est-ce que tu sais faire ?
+Aide.
+Merci.
+Merci beaucoup Jarvis.
+Ça va ?
+T'es nul.
+Bonjour Jarvis.
+Bonne nuit.
+Raconte-moi une blague.
+C'est qui le président de la France ?
+Qui a gagné le match hier ?
+Explique-moi la photosynthèse.
+Combien font 12 fois 13 ?
+Traduis bonjour en anglais.
+Signale un problème.
+Envoie mon journal.
+Nouveau chat sur ChatGPT.
+Ouvre ChatGPT.
+Ouvre Claude.
+Ouvre Netflix.
+Mets Netflix.
+Lance la vidéo de Squeezie.
+Le deuxième.
+Ouvre le premier.

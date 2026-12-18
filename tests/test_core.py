@@ -25,6 +25,9 @@ fake.WEB_APPS["youtube musique"] = ""
 fake.SENSITIVE = {("system", "shutdown")}
 fake.READERS = {"ask_web", "look_at_screen"}
 fake.set_volume = lambda p: f"VOL{p}"; fake.set_brightness = lambda p: f"LUM{p}"
+fake.close_app = lambda n: f"CLOSE:{n}"
+if not hasattr(fake, "type_text"):
+    fake.type_text = lambda t, submit=False: f"TYPE:{t}"
 sys.modules["jarvis.actions"] = fake; jarvis.actions = fake
 import jarvis.config as config
 config.load = lambda: dict(config.DEFAULTS)
@@ -39,6 +42,24 @@ from jarvis.router import route
 
 YT, YTM, DEF = "youtube", "youtube_music", "youtube"
 CASES = {
+    # phrases réelles mal comprises avant 2.2.34 (tests/data/phrases_reelles.txt)
+    "Stop la musique.": "PAUSE",
+    "La chanson d'avant.": "media:('previous',)",
+    "Monte un peu le son.": "volume:('up', 5)",
+    "baisse un peu le son": "volume:('down', 5)",
+    "coupe le son": "volume:('mute',)",
+    "Volume à fond.": "VOL100",
+    "Monte le son à fond": "VOL100",
+    "Euh, ouvre YouTube.": "open:youtube",
+    "Bon ben mets du Ninho": "play[youtube]:ninho",
+    "Met du Jul.": "play[youtube]:jul",
+    "Mets YouTube.": "open:youtube",
+    "Lance le dernier titre de Jul.": "play[youtube]:le dernier titre de jul",
+    "Ferme Discord.": "CLOSE:discord",
+    "Ferme Spotify s'il te plaît.": "CLOSE:spotify",
+    "Ferme YouTube": "TAB:youtube",  # un site : son onglet, jamais tout Chrome
+    "ferme ta gueule": None,
+    "Alors on danse": None,
     # contrôle
     "Hey Jarvis, change de musique": "media:('next',)",
     "musique suivante": "media:('next',)",
@@ -2599,8 +2620,37 @@ def test_premier_lancement_guide():
     print("premier lancement guidé OK")
 
 
+def test_phrases_reelles():
+    """164+ phrases comme on les dit vraiment : même décision qu'avant (tests/phrases_check.py, état neuf, hors ligne)."""
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run([sys.executable, os.path.join(here, "phrases_check.py")], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=600, cwd=os.path.dirname(here),
+                       env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    out = [ln for ln in r.stdout.splitlines() if ln.startswith(("CHANGÉ", "   avant", "   now", "VARIANTE", "PLANTAGE", "Si le"))]
+    print("\n".join(out[:30]) or r.stdout.strip().splitlines()[-1])
+    assert r.returncode == 0 and "PHRASES RÉELLES OK" in r.stdout, r.stdout[-1500:] + r.stderr[-800:]
+    # « éteins l'ordi » : toujours une question avant ; « minuteur 10 minutes » sans « de »
+    from jarvis import router as RT
+    asked = []
+    RT.route.confirm = lambda q: asked.append(q) or False
+    try:
+        assert route("Éteins l'ordinateur dans 30 minutes.") == "D'accord, je ne fais rien."
+        assert asked[-1] == "J'éteins l'ordinateur dans 30 minutes ?", asked
+        assert route("redémarre le pc") == "D'accord, je ne fais rien." and asked[-1] == "Je redémarre l'ordinateur maintenant ?"
+        RT.route.confirm = lambda q: True
+        old_sys = fake.system
+        fake.system = lambda a, delay=30: f"SYS:{a}:{delay}"
+        assert route("éteins l'ordi dans une heure") == "SYS:shutdown:3600"
+        assert route("Éteins l'ordi.") == "SYS:shutdown:30"
+    finally:
+        RT.route.confirm = None
+        fake.system = old_sys
+    assert route("Minuteur 10 minutes.") is not None  # (add_reminder est simulé par un test plus haut)
+
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

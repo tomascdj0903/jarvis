@@ -2,6 +2,12 @@
 
 Dis **« Hey Jarvis »** (prononcé « hé djarvis »), attends le bip, puis donne ta commande.
 Autres façons de le réveiller : **Ctrl + Alt + J**, ou **clic sur l'orbe** en bas à droite.
+Au tout premier lancement, un petit guide en 5 étapes (prénom, clé gratuite, micro, mot de réveil, voix) règle l'essentiel.
+
+**Mot de réveil au choix** : Réglages → « Mot de réveil » → « Hey Jarvis » (le plus fiable), « Alexa », ou le nom
+que tu veux (« Ordinateur », « Vendredi », « Ok maison »…) puis « Tester ». Le nom personnalisé est reconnu sur le PC,
+hors ligne (petit modèle d'environ 40 Mo téléchargé une fois, PC Intel/AMD) ; il doit ouvrir la phrase
+(« Ordinateur, ouvre Word »). « Jarvis » en début de phrase marche toujours.
 
 L'**orbe de veille** reste visible en bas à droite : elle respire doucement et grossit quand
 le micro capte du son. Si elle ne bouge pas quand tu parles, c'est le micro (voir plus bas).
@@ -185,13 +191,14 @@ sans internet, installe **Ollama** (ollama.com) puis un modèle (ex. `ollama pul
 Jarvis l'utilise tout seul en dernier secours.
 
 ## Icône près de l'horloge (clic droit)
-Micro en pause · Lancer au démarrage · Réindexer les applications · Ce que je sais faire… · Réglages · Journal · Quitter
+Micro en pause · Lancer au démarrage · Réindexer les applications · Ce que je sais faire… · Réglages · Signaler un problème… · Journal · Quitter
 
 ## Réglages — `%APPDATA%\Jarvis\config.json`
 Chaque réglage a un petit « ? » : au survol, une bulle explique à quoi il sert et où trouver la clé.
 
 - `user_name` : comment il t'appelle
 - `voice` : voix (`fr-FR-HenriNeural`, `fr-FR-DeniseNeural`, `fr-FR-RemyMultilingualNeural`…)
+- `wake_word` : mot de réveil (« Hey Jarvis » par défaut)
 - `wake_threshold` : sensibilité de « Hey Jarvis » (0.25 = très sensible, 0.35 par défaut, 0.6 = moins de faux réveils)
 - `allowed_folders` : dossiers où Jarvis peut chercher/ouvrir des fichiers
 - `llm_model` : modèle Groq
@@ -203,6 +210,9 @@ Chaque réglage a un petit « ? » : au survol, une bulle explique à quoi il se
 - Clés API, mots de passe, codes reçus par SMS et numéros de carte sont masqués avant d'être envoyés à l'IA.
 
 ## Si ça ne marche pas
+- **Signaler un problème** : dis « Jarvis, signale un problème », ou clic droit sur l'icône → « Signaler un problème… »,
+  ou Réglages → « Envoyer mon journal ». Les dernières lignes du journal partent avec ton message ; clés, mots de passe,
+  mails et numéros sont masqués avant l'envoi. Les erreurs qui reviennent sont toujours envoyées toutes seules (anonymes).
 - Pas de réaction : Paramètres Windows → Confidentialité → Microphone → autoriser les applis de bureau.
 - Voix muette : il faut internet (voix Microsoft Edge).
 - Regarde le Journal (clic droit sur l'icône).

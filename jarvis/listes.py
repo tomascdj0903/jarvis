@@ -127,8 +127,9 @@ def handle(t: str):
     m = re.match(r"^(?:vide|efface|reinitialise)( moi)? (?:la |ma )?liste(?: des(?= )| de(?= )| d'| du(?= )| a(?= ))? ?(?P<l>[\w' -]*)$", t)
     if m:
         return clear(m.group("l") or None)
-    m = re.match(r"^(?:lis|dis|donne|montre|rappelle)?( moi)? ?(?:qu'est ce qu'il y a (?:sur|dans) )?(?:la |ma )?liste(?: des(?= )| de(?= )| d'| du(?= )| a(?= ))? ?(?P<l>[\w' -]*)$", t)
-    if m and (t.startswith(("lis", "dis", "donne", "montre", "rappelle", "qu'est", "ma liste", "la liste"))):
+    m = re.match(r"^(?:lis|dis|donne|montre|rappelle)?( moi)? ?(?:qu'est ce qu'il y a (?:sur|dans) |c'?est quoi |c est quoi |quelle est )?(?:la |ma )?liste(?: des(?= )| de(?= )| d'| du(?= )| a(?= ))? ?(?P<l>[\w' -]*)$", t)
+    if m and (t.startswith(("lis", "dis", "donne", "montre", "rappelle", "qu'est", "ma liste", "la liste", "c'est quoi",
+                            "cest quoi", "c est quoi", "quelle est"))):
         return read(m.group("l") or None)
     if re.match(r"^(?:quelles sont |c'est quoi )?mes listes$", t):
         return all_lists()
