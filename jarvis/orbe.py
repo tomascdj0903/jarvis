@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 CYAN, GOLD, WHITE, RED = (41, 216, 255), (255, 181, 71), (232, 251, 255), (255, 92, 108)
 NUIT = (3, 6, 12)
 PANEL = (8, 18, 30, 222)  # verre sombre des bulles
+PLASMA_A = (232, 251, 255, 255)
 SS = 3  # sur-échantillonnage des anneaux (bords lisses)
 
 
@@ -136,16 +137,63 @@ def bubble(img, text, right, cy, border, header=None, header_col=CYAN, pen=False
     return (left, top, right + 9, bottom)
 
 
+def _pencil(d, x, y, col):
+    """Petit crayon dessiné (le caractère ✎ manque dans Segoe UI : il s'affichait en carré)."""
+    d.line([(x - 4, y + 4), (x + 4, y - 4)], fill=col, width=3)
+    d.polygon([(x - 6, y + 6), (x - 5, y + 2), (x - 2, y + 5)], fill=col)
+    d.line([(x + 3, y - 5), (x + 5, y - 3)], fill=(3, 6, 12, 255), width=1)
+
+
 def pen_button(img, cx, y):
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     f = font(12, True)
-    w = d.textlength("✎ Écrire", font=f)
-    box = (round(cx - w / 2 - 10), y - 11, round(cx + w / 2 + 10), y + 11)
-    d.rounded_rectangle(box, 11, fill=PANEL, outline=CYAN + (140,), width=1)
-    d.text((cx, y), "✎ Écrire", font=f, fill=CYAN + (255,), anchor="mm")
+    w = d.textlength("Écrire", font=f) + 16
+    box = (round(cx - w / 2 - 11), y - 12, round(cx + w / 2 + 11), y + 12)
+    d.rounded_rectangle(box, 12, fill=PANEL, outline=(255, 255, 255, 40), width=1)
+    _pencil(d, box[0] + 16, y, CYAN + (255,))
+    d.text((box[0] + 27, y), "Écrire", font=f, fill=PLASMA_A, anchor="lm")
     img.alpha_composite(layer)
     return box
+
+
+def _vgrad(w, h, top, bottom):
+    t = np.linspace(0, 1, h)[:, None, None]
+    a = np.array(top, float) * (1 - t) + np.array(bottom, float) * t
+    return np.repeat(a, w, axis=1)
+
+
+def write_panel(W, H, field):
+    """Fond « verre » de la case Écrire à Jarvis (image opaque, la fenêtre Tk a des coins arrondis par Windows).
+    field = (x0, y0, x1, y1) de la case de saisie. Renvoie une image RGB."""
+    s = 2
+    a = _vgrad(W * s, H * s, (14, 22, 34), (6, 10, 18))
+    img = Image.fromarray(a.astype(np.uint8), "RGB").convert("RGBA")
+    g = glow((41, 216, 255), 120 * s, 0.16)
+    img.alpha_composite(g, (0, 0), (70 * s, 170 * s))
+    g2 = glow((255, 181, 71), 90 * s, 0.10)
+    img.alpha_composite(g2, (W * s - 110 * s, H * s - 60 * s), (0, 0, g2.width, min(g2.height, 60 * s)))
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.rectangle((0, 0, W * s - 1, H * s - 1), outline=(255, 255, 255, 30), width=s)
+    x0, y0, x1, y1 = (v * s for v in field)
+    d.rounded_rectangle((x0, y0, x1, y1), 12 * s, fill=(3, 6, 12, 200), outline=(41, 216, 255, 90), width=s)
+    img.alpha_composite(layer)
+    return img.resize((W, H), Image.LANCZOS).convert("RGB")
+
+
+def send_button(d_px, bg):
+    """Bouton rond cyan avec une flèche, posé sur la couleur bg (r, g, b)."""
+    s = 4
+    n = d_px * s
+    img = Image.new("RGBA", (n, n), bg + (255,))
+    sph = sphere((41, 216, 255), d_px // 2).resize((n, n), Image.LANCZOS)
+    img.alpha_composite(sph)
+    d = ImageDraw.Draw(img)
+    c = n / 2
+    k = n * 0.18
+    d.polygon([(c - k * 0.9, c - k), (c + k * 1.1, c), (c - k * 0.9, c + k), (c - k * 0.45, c)], fill=(3, 6, 12, 255))
+    return img.resize((d_px, d_px), Image.LANCZOS).convert("RGB")
 
 
 def render(W, H, cx, cy, state, t, level, text="", detail="", header=None, label="", note="", show_orb=True,

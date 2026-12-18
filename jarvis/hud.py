@@ -36,6 +36,16 @@ def rounded(c, x0, y0, x1, y1, r, **kw):
     return c.create_polygon(pts, smooth=True, **kw)
 
 
+class _Tag:
+    """Un dessin du canevas qui se clique comme un bouton (bind sur l'élément)."""
+
+    def __init__(self, canvas, item):
+        self.canvas, self.item = canvas, item
+
+    def bind(self, seq, fn):
+        self.canvas.tag_bind(self.item, seq, fn)
+
+
 class HUD:
     SIZE = 170
 
@@ -61,6 +71,7 @@ class HUD:
         self.W, self.H = 440, self.SIZE + 40
         w.geometry(f"{self.W}x{self.H}+{sw - self.W - 24}+{sh - self.H - 70}")
         self.layer = None  # orbe en verre (vraie transparence) ; sinon ancien dessin Tk
+        self.glass_box = glass  # case Écrire en verre (False = ancienne, option classic_orb)
         self.glass_error = ""  # pourquoi l'orbe en verre n'a pas pu servir (journal, tests)
         if glass and sys.platform == "win32":
             try:
@@ -143,7 +154,7 @@ class HUD:
         if self.box is not None and self.box.winfo_exists():
             self.box.deiconify(); self.box.lift(); self.box.focus_force(); self.entry.focus_set()
             return self.box
-        W, H = 340, 92
+        W, H = 380, 108
         if x is None:
             self.win.update_idletasks()
             cx, cy = self._center()
@@ -151,25 +162,17 @@ class HUD:
             y = self.win.winfo_rooty() + cy - H // 2
             if not self.win.winfo_viewable():  # orbe cachée : en bas à droite de l'écran
                 x, y = self.root.winfo_screenwidth() - W - 140, self.root.winfo_screenheight() - H - 150
-        b = self.box = tk.Toplevel(self.root)
-        b.overrideredirect(True)
-        b.attributes("-topmost", True)
-        b.configure(bg=CYAN)  # liseré de 1 px
-        b.geometry(f"{W}x{H}+{int(x)}+{int(y)}")
-        inner = tk.Frame(b, bg=PANEL); inner.pack(fill="both", expand=True, padx=1, pady=1)
-        top = tk.Frame(inner, bg=PANEL); top.pack(fill="x", padx=12, pady=(8, 4))
-        tk.Label(top, text="ÉCRIRE À JARVIS", fg=GOLD, bg=PANEL, font=("Segoe UI Black", 8)).pack(side="left")
-        x_btn = tk.Label(top, text="✕", fg=GREY, bg=PANEL, font=("Segoe UI", 9), cursor="hand2")
-        x_btn.pack(side="right")
-        row = tk.Frame(inner, bg=PANEL); row.pack(fill="x", padx=12)
-        e = self.entry = tk.Entry(row, bg="#0B1A2B", fg=WHITE, insertbackground=CYAN, relief="flat",
-                                  font=("Segoe UI", 11), highlightthickness=1, highlightbackground=DIM,
-                                  highlightcolor=CYAN)
-        e.pack(side="left", fill="x", expand=True, ipady=4)
-        send = tk.Label(row, text="➤", fg=BG, bg=CYAN, font=("Segoe UI Black", 11), width=3, cursor="hand2")
-        send.pack(side="left", padx=(6, 0), fill="y")
-        tk.Label(inner, text="Entrée pour envoyer · Échap pour fermer", fg=GREY, bg=PANEL,
-                 font=("Segoe UI", 8), anchor="w").pack(fill="x", padx=12, pady=(4, 0))
+        try:
+            if not self.glass_box:
+                raise RuntimeError("classic_orb")
+            b, e, send, x_btn = self._glass_box(W, H, x, y)
+        except Exception as err:  # dessin en verre impossible : ancienne case
+            if self.glass_box:
+                log.exception("case Écrire en verre impossible")
+                self.glass_error = self.glass_error or f"case Écrire : {err}"
+            if self.box is not None:
+                self.box.destroy()
+            b, e, send, x_btn = self._classic_box(W, H, x, y)
 
         def close(_=None):
             if self.box is not None:
@@ -189,6 +192,68 @@ class HUD:
         x_btn.bind("<Button-1>", close)
         b.after(30, lambda: (b.focus_force(), e.focus_set()))  # le clavier va directement dans la case
         return b
+
+    def _classic_box(self, W, H, x, y):
+        b = self.box = tk.Toplevel(self.root)
+        b.overrideredirect(True)
+        b.attributes("-topmost", True)
+        b.configure(bg=CYAN)  # liseré de 1 px
+        b.geometry(f"{W}x{H}+{int(x)}+{int(y)}")
+        inner = tk.Frame(b, bg=PANEL); inner.pack(fill="both", expand=True, padx=1, pady=1)
+        top = tk.Frame(inner, bg=PANEL); top.pack(fill="x", padx=12, pady=(8, 4))
+        tk.Label(top, text="ÉCRIRE À JARVIS", fg=GOLD, bg=PANEL, font=("Segoe UI Black", 8)).pack(side="left")
+        x_btn = tk.Label(top, text="✕", fg=GREY, bg=PANEL, font=("Segoe UI", 9), cursor="hand2")
+        x_btn.pack(side="right")
+        row = tk.Frame(inner, bg=PANEL); row.pack(fill="x", padx=12)
+        e = self.entry = tk.Entry(row, bg="#0B1A2B", fg=WHITE, insertbackground=CYAN, relief="flat",
+                                  font=("Segoe UI", 11), highlightthickness=1, highlightbackground=DIM,
+                                  highlightcolor=CYAN)
+        e.pack(side="left", fill="x", expand=True, ipady=4)
+        send = tk.Label(row, text="➤", fg=BG, bg=CYAN, font=("Segoe UI Black", 11), width=3, cursor="hand2")
+        send.pack(side="left", padx=(6, 0), fill="y")
+        tk.Label(inner, text="Entrée pour envoyer · Échap pour fermer", fg=GREY, bg=PANEL,
+                 font=("Segoe UI", 8), anchor="w").pack(fill="x", padx=12, pady=(4, 0))
+        return b, e, send, x_btn
+
+    def _glass_box(self, W, H, x, y):
+        """Case « Écrire à Jarvis » dans la DA verre : fond dessiné par orbe.write_panel, coins arrondis Windows 11."""
+        from PIL import ImageTk
+        from . import orbe
+        field = (16, 40, W - 62, 76)
+        bgimg = orbe.write_panel(W, H, field)
+        fill = "#%02x%02x%02x" % bgimg.getpixel(((field[0] + field[2]) // 2, (field[1] + field[3]) // 2))
+        sx, sy = W - 36, (field[1] + field[3]) // 2
+        btn = orbe.send_button(36, bgimg.getpixel((sx, sy)))
+        b = self.box = tk.Toplevel(self.root)
+        b.overrideredirect(True)
+        b.attributes("-topmost", True)
+        b.geometry(f"{W}x{H}+{int(x)}+{int(y)}")
+        c = tk.Canvas(b, width=W, height=H, highlightthickness=0, bd=0)
+        c.pack(fill="both", expand=True)
+        b._imgs = (ImageTk.PhotoImage(bgimg), ImageTk.PhotoImage(btn))  # garder une référence
+        c.create_image(0, 0, image=b._imgs[0], anchor="nw")
+        c.create_text(18, 21, text="Écrire à Jarvis", fill=WHITE, anchor="w", font=("Segoe UI Semibold", 11))
+        x_id = c.create_text(W - 18, 21, text="✕", fill="#7F93A6", font=("Segoe UI", 10))
+        c.create_text(18, H - 15, text="Entrée pour envoyer · Échap pour fermer", fill="#7F93A6", anchor="w",
+                      font=("Segoe UI", 8))
+        e = self.entry = tk.Entry(c, bg=fill, fg=WHITE, insertbackground=CYAN, relief="flat", bd=0,
+                                  highlightthickness=0, font=("Segoe UI", 11), selectbackground="#1F6F87")
+        c.create_window(field[0] + 12, (field[1] + field[3]) // 2, window=e, anchor="w",
+                        width=field[2] - field[0] - 24, height=field[3] - field[1] - 10)
+        s_id = c.create_image(sx, sy, image=b._imgs[1])
+        for i in (x_id, s_id):
+            c.tag_bind(i, "<Enter>", lambda _e: c.configure(cursor="hand2"))
+            c.tag_bind(i, "<Leave>", lambda _e: c.configure(cursor=""))
+        if sys.platform == "win32":
+            try:  # coins arrondis (Windows 11 ; ignoré ailleurs)
+                import ctypes
+                b.update_idletasks()
+                hwnd = ctypes.windll.user32.GetAncestor(b.winfo_id(), 2)
+                pref = ctypes.c_int(2)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), 4)
+            except Exception:
+                pass
+        return b, e, _Tag(c, s_id), _Tag(c, x_id)
 
     def notify(self, text, seconds=6):
         self.note, self.note_until = text, time.time() + seconds

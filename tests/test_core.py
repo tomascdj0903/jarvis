@@ -2888,6 +2888,16 @@ def test_orbe_verre():
     import time as _t
     from jarvis import orbe, layered
     from PIL import Image
+    # 2.2.39 : case « Écrire » en verre, crayon dessiné (✎ s'affichait en carré), pastilles du diagnostic rondes
+    import inspect, pathlib
+    assert "✎" not in inspect.getsource(orbe.pen_button)
+    pan = orbe.write_panel(380, 108, (16, 40, 318, 76))
+    assert pan.size == (380, 108) and pan.mode == "RGB"
+    assert orbe.send_button(36, (10, 16, 26)).size == (36, 36)
+    src = (pathlib.Path(orbe.__file__).parent / "hud.py").read_text(encoding="utf-8")
+    assert "self._glass_box(W, H, x, y)" in src and "def _classic_box" in src
+    css = (pathlib.Path(orbe.__file__).parent / "web" / "reglages.html").read_text(encoding="utf-8")
+    assert ".diag .el span.ic { flex: none; }" in css
     W, H, cx, cy = 440, 210, 348, 93
     for st in ("listening", "thinking", "ai", "tool", "error", "speaking"):
         img, bb, pb = orbe.render(W, H, cx, cy, st, 1.0, 0.5, text="ouvre Discord", header="VOUS", label="X")
