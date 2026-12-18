@@ -224,11 +224,21 @@ class Jarvis:
             log.exception("annonce")
 
     def show_help(self):
-        try:
-            from . import capacites
-            capacites.show(self.root)
+        from . import capacites
+
+        def classic():
+            try:
+                capacites.show(self.root)
+            except Exception:
+                log.exception("ce que je sais faire")
+        if self.cfg.get("classic_settings") or os.name != "nt":
+            return classic()
+        try:  # en verre ; un exemple cliqué puis « Essayer » = comme si on l'avait écrit
+            capacites.open_window(on_try=lambda t: threading.Thread(target=self.handle_typed, args=(t,), daemon=True).start(),
+                                  on_fail=lambda: self.root.after(0, classic), wake=self.cfg.get("wake_word"))
         except Exception:
-            log.exception("ce que je sais faire")
+            log.exception("ce que je sais faire en verre")
+            classic()
 
     def _notify_everywhere(self, text, seconds=6):
         """Bulle sur le PC + message sur le téléphone (rappels, tâches répétées), si un téléphone est relié."""
@@ -334,6 +344,28 @@ class Jarvis:
                                  on_fail=lambda: self.root.after(0, classic))
         except Exception:
             log.exception("réglages en verre")
+            classic()
+
+    def first_launch(self):
+        """Premier lancement : 5 petites étapes au lieu de toute la page des Réglages (en verre, sinon Tk)."""
+        def done(ok):
+            if ok:
+                self.start()
+            else:
+                self.root.destroy()
+                os._exit(0)
+
+        def classic():
+            from .guide import Guide
+            self._guide = Guide(self.root, self.cfg, on_done=done)
+        if self.cfg.get("classic_settings") or os.name != "nt":
+            return classic()
+        try:
+            from . import bienvenue
+            bienvenue.open_window(self.cfg, on_done=lambda ok: self.root.after(0, done, ok),
+                                  on_fail=lambda: self.root.after(0, classic))
+        except Exception:
+            log.exception("premier lancement en verre")
             classic()
 
     # ----- parole/écoute -----
@@ -767,9 +799,7 @@ class Jarvis:
         except Exception:
             log.exception("vérification de mise à jour au démarrage")
         if not self.cfg.get("groq_api_key"):
-            from .guide import Guide  # premier lancement : 5 petites étapes au lieu de toute la page des Réglages
-            self._guide = Guide(self.root, self.cfg,
-                                on_done=lambda ok: self.start() if ok else (self.root.destroy(), os._exit(0)))
+            self.first_launch()
         else:
             self.start()
         self.root.mainloop()
@@ -815,8 +845,8 @@ def selftest() -> int:
     def verre_test():  # fenêtres en verre : pages dans l'exe, serveur local protégé par jeton, moteur WebView2
         import urllib.error
         import urllib.request
-        from . import maj, reglages, webui  # noqa: F401 (routes des pages)
-        for f in ("reglages.html", "reglages.js", "maj.html", "verre.css", "commun.js"):
+        from . import bienvenue, capacites, maj, reglages, webui  # noqa: F401 (routes des pages)
+        for f in ("reglages.html", "reglages.js", "maj.html", "bienvenue.html", "bienvenue.js", "capacites.html", "verre.css", "commun.js"):
             if not (webui.WEB / f).is_file():
                 raise RuntimeError(f"page absente de l'exe : {f}")
         op = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # jamais par un proxy : c'est ce PC
@@ -849,7 +879,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()

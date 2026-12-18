@@ -1,4 +1,5 @@
 """Page « Ce que je sais faire » (menu de l'icône, ou « qu'est-ce que tu sais faire ? ») : des exemples par domaine."""
+from . import webui
 
 DOMAINES = [
     ("Applis et fenêtres", ["Ouvre Discord", "Ferme Spotify", "Mets Chrome à gauche et Discord à droite",
@@ -39,6 +40,48 @@ def text() -> str:
         out += [f"  « {e} »" for e in ex]
         out.append("")
     return "\n".join(out).strip()
+
+
+# ---- fenêtre en verre (web/capacites.html) ; show() reste en secours ----
+class _Ctx:
+    window = None
+    on_try = None  # fonction(phrase) : Jarvis exécute la phrase comme si on l'avait écrite
+    wake = "Hey Jarvis"
+
+
+ctx = _Ctx()
+
+
+@webui.route("capacites/state")
+def _state(body):
+    return {"domaines": [{"titre": t, "exemples": ex} for t, ex in DOMAINES], "essai": ctx.on_try is not None,
+            "wake": ctx.wake}
+
+
+@webui.route("capacites/essayer")
+def _essayer(body):
+    phrase = str(body.get("phrase") or "").strip()[:200]
+    if not phrase or ctx.on_try is None:
+        return {"ok": False}
+    ctx.on_try(phrase)
+    return {"ok": True}
+
+
+@webui.route("capacites/fermer")
+def _fermer(body):
+    if ctx.window:
+        ctx.window.close()
+    return {"ok": True}
+
+
+def open_window(on_try=None, on_fail=None, wake="Hey Jarvis"):
+    """Ouvre « Ce que je sais faire » en verre (déjà ouverte : remise devant). on_fail : pas de fenêtre web."""
+    ctx.on_try, ctx.wake = on_try, wake or "Hey Jarvis"
+    if ctx.window and ctx.window.alive():
+        ctx.window.front()
+        return ctx.window
+    ctx.window = webui.open_window("capacites", "Ce que je sais faire — J.A.R.V.I.S.", 820, 720, on_fail=on_fail)
+    return ctx.window
 
 
 def show(root):

@@ -2,7 +2,8 @@
 - les Réglages s'ouvrent dans une vraie fenêtre WebView2 (pas le vieux moteur IE, pas Edge de secours) ;
 - capture de chaque onglet ; « Enregistrer » (comme la page) écrit la config, ferme la fenêtre et prévient Jarvis ;
 - la croix = Annuler ; rouvrir quand c'est déjà ouvert la remet devant au lieu d'en ouvrir une 2e ;
-- la fenêtre de mise à jour : proposition, téléchargement (anneau), redémarrage, puis fermeture."""
+- la fenêtre de mise à jour : proposition, téléchargement (anneau), redémarrage, puis fermeture ;
+- le premier lancement guidé (2.2.37) : vraie fenêtre, la croix arrête, « Terminer » enregistre et prévient Jarvis."""
 import ctypes
 import json
 import os
@@ -15,7 +16,7 @@ from ctypes import wintypes
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["APPDATA"] = os.path.join(os.environ.get("TEMP", "."), "jarvis_verre_test")
 os.makedirs(os.environ["APPDATA"], exist_ok=True)
-from jarvis import config, maj, reglages, webui  # noqa: E402
+from jarvis import bienvenue, capacites, config, maj, reglages, webui  # noqa: E402
 
 ctypes.windll.shcore.SetProcessDpiAwareness(2)  # captures en vrais pixels
 OUT = sys.argv[1] if len(sys.argv) > 1 else "captures"
@@ -139,4 +140,40 @@ th.join(30)
 assert out == [True], out
 assert e.window.closed.is_set()
 print("MISE À JOUR OK")
+
+# 4. premier lancement guidé
+saved.clear()
+config.save = lambda c: saved.append(dict(c))
+neuf = dict(config.DEFAULTS, groq_api_key="", user_name="")
+res = []
+w = bienvenue.open_window(neuf, on_done=res.append, on_fail=lambda: res.append("ÉCHEC"))
+h = hwnd_of(w)
+assert w.kind == "webview", f"fenêtre {w.kind} au lieu de WebView2"
+shot(h, "verre_bienvenue_1.png", wait=2.5)
+u.PostMessageW(h, 0x0010, 0, 0)  # la croix : Jarvis s'arrête, rien d'enregistré
+assert w.closed.wait(15) and res == [False] and not saved, (res, saved)
+res = []
+w = bienvenue.open_window(neuf, on_done=res.append)
+hwnd_of(w)
+time.sleep(2)
+st = post("bienvenue/state")
+assert st["values"]["key_set"] is False and len(st["steps"]) == 5
+assert post("bienvenue/finish", {"values": {"user_name": "Léa"}})["ok"] is False  # pas de clé : refusé
+r = post("bienvenue/finish", {"values": {"user_name": "Léa", "groq_api_key": "gsk_test", "wake_word": "Hey Jarvis"}})
+assert r["ok"] and w.closed.wait(15) and res == [True], (r, res)
+assert saved[-1]["user_name"] == "Léa" and saved[-1]["groq_api_key"] == "gsk_test"
+config.save = real_save
+print("PREMIER LANCEMENT OK")
+
+# 5. « Ce que je sais faire » : vraie fenêtre, rouverte = remise devant, « Essayer » transmis à Jarvis
+tried = []
+w = capacites.open_window(on_try=tried.append, wake="Hey Jarvis")
+h = hwnd_of(w)
+assert w.kind == "webview"
+shot(h, "verre_capacites.png", wait=2.5)
+assert capacites.open_window(on_try=tried.append) is w
+assert post("capacites/essayer", {"phrase": "Quel temps fait-il demain ?"})["ok"] and tried == ["Quel temps fait-il demain ?"]
+post("capacites/fermer")
+assert w.closed.wait(15)
+print("CE QUE JE SAIS FAIRE OK")
 print("FENÊTRES EN VERRE OK")

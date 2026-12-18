@@ -10,34 +10,11 @@ import tkinter as tk
 import webbrowser
 from tkinter import ttk
 
-import requests
-
 from . import config
+from .reglages import EXEMPLES, STEPS, VOICES, check_key  # noqa: F401 (données communes au guide en verre)
 from .settings import BG, CARD, CYAN, FIELD, GOLD, GREEN, GREY, LINE, RED, WHITE, front_then_normal, list_mics
 
 log = logging.getLogger("jarvis")
-
-VOICES = [("fr-FR-HenriNeural", "Henri (homme, défaut)"), ("fr-FR-RemyMultilingualNeural", "Rémy (homme)"),
-          ("fr-FR-DeniseNeural", "Denise (femme)"), ("fr-FR-VivienneMultilingualNeural", "Vivienne (femme)"),
-          ("en-GB-RyanNeural", "Ryan (anglais britannique, façon film)")]
-STEPS = ["Bienvenue", "Clé gratuite", "Micro", "Mot de réveil", "Voix"]
-EXEMPLES = ["« Hey Jarvis, ouvre Discord »", "« Mets du Stromae »", "« Rappelle-moi dans 20 minutes de sortir le linge »",
-            "« Quel temps fait-il demain ? »", "« Qu'est-ce que tu sais faire ? »"]
-
-
-def check_key(key: str):
-    """(ok, message, joignable) : la clé Groq est-elle acceptée ?"""
-    key = (key or "").strip()
-    if not key:
-        return False, "Collez votre clé (elle commence par gsk_).", True
-    try:
-        r = requests.get("https://api.groq.com/openai/v1/models", timeout=10, headers={"Authorization": f"Bearer {key}"})
-    except Exception as e:
-        return False, f"Pas d'internet ? ({e.__class__.__name__})", False
-    if r.ok:
-        return True, "✓ Clé valide.", True
-    return False, f"✗ Clé refusée ({r.status_code}) : recopiez-la en entier.", True
-
 
 class Guide:
     def __init__(self, root, cfg, on_done=None):

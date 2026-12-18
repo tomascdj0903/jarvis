@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="jeton" content="{{TOKEN}}">
+<title>Ce que je sais faire — J.A.R.V.I.S.</title>
+<link rel="icon" href="/s/icone.png">
+<link rel="stylesheet" href="/s/verre.css">
+<style>
+.app { position: relative; z-index: 1; height: 100vh; display: flex; flex-direction: column; gap: 14px; padding: 22px 22px 18px; }
+header { display: flex; align-items: center; gap: 16px; animation: entre .6s var(--ease) both; }
+header .orbe { width: 64px; height: 64px; flex-shrink: 0; } header .orbe .goutte { inset: 12px; }
+header .txt { flex: 1; min-width: 0; }
+header p { color: var(--gris); font-size: 13px; margin-top: 2px; }
+.cherche { position: relative; width: 250px; }
+.cherche .champ { width: 100%; padding-left: 38px; }
+.cherche svg { position: absolute; left: 13px; top: 50%; translate: 0 -50%; color: var(--gris2); pointer-events: none; }
+.puces { display: flex; flex-wrap: wrap; gap: 6px; animation: entre .6s .06s var(--ease) both; }
+.chip { border: 0; cursor: pointer; padding: 7px 13px; border-radius: 12px; background: var(--verre2); box-shadow: inset 0 0 0 1px var(--bord); font-weight: 500; font-size: 13px; transition: all .25s var(--ease); }
+.chip:hover { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+.chip.on { background: var(--cyan); color: var(--nuit); box-shadow: 0 8px 22px rgba(41, 216, 255, .35); }
+.defile { flex: 1; overflow-y: auto; padding: 2px 6px 10px 2px; }
+.grille { columns: 2 340px; column-gap: 14px; }
+.carte { break-inside: avoid; margin-bottom: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; animation: entre .5s var(--ease) both; }
+.carte h2 { color: var(--or); font-size: 15px; margin-bottom: 4px; }
+.ex { border: 0; background: none; cursor: pointer; text-align: left; padding: 5px 10px; margin: 0 -10px; border-radius: 10px; color: var(--plasma); transition: background .2s, color .2s; display: flex; justify-content: space-between; gap: 10px; }
+.ex:hover, .ex:focus-visible { background: var(--verre2); outline: none; }
+.ex i { font-style: normal; color: var(--cyan); opacity: 0; transition: opacity .2s; font-size: 12px; white-space: nowrap; }
+.ex:hover i, .ex:focus-visible i { opacity: 1; }
+.ex mark { background: rgba(41, 216, 255, .22); color: inherit; border-radius: 4px; padding: 0 2px; }
+.vide { color: var(--gris); text-align: center; padding: 40px 0; }
+.essai { display: flex; gap: 8px; align-items: center; padding: 10px; border-radius: 18px; animation: entre .6s .1s var(--ease) both; }
+.essai .champ { flex: 1; }
+.essai .st { white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.cache { display: none !important; }
+</style>
+</head>
+<body>
+<div class="lueur c"></div><div class="lueur o"></div>
+<div class="app">
+  <header>
+    <div class="orbe" aria-hidden="true"><div class="halo"></div><div class="goutte"></div></div>
+    <div class="txt"><h1>Ce que je sais faire</h1><p id="aide">Dites « Hey Jarvis » puis une de ces phrases, ou écrivez-la en bas.</p></div>
+    <label class="cherche"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input class="champ" id="cherche" type="search" placeholder="Chercher (mail, musique…)" aria-label="Chercher" autocomplete="off"></label>
+  </header>
+  <div class="puces" id="puces"></div>
+  <div class="defile"><div class="grille" id="grille"></div><p class="vide cache" id="vide">Rien trouvé. Essayez quand même : écrivez votre demande en bas.</p></div>
+  <div class="essai verre" id="essai">
+    <input class="champ" id="phrase" placeholder="Cliquez sur un exemple ou écrivez une demande…" autocomplete="off" aria-label="Demande à essayer">
+    <p class="st" id="st" role="status"></p>
+    <button class="btn p" id="envoyer">Essayer</button>
+  </div>
+</div>
+<script src="/s/commun.js"></script>
+<script>
+"use strict";
+let domaines = [], filtre = "";
+const sansAccent = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+function surligne(el, texte, q) {
+  el.textContent = "";
+  const i = q ? sansAccent(texte).indexOf(q) : -1;
+  if (i < 0) { el.textContent = texte; return; }
+  const m = document.createElement("mark"); m.textContent = texte.slice(i, i + q.length);
+  el.append(texte.slice(0, i), m, texte.slice(i + q.length));
+}
+
+function dessine() {
+  const q = sansAccent($("#cherche").value.trim());
+  const g = $("#grille"); g.innerHTML = "";
+  let n = 0;
+  domaines.forEach((d, k) => {
+    if (filtre && filtre !== d.titre) return;
+    const titreOk = q && sansAccent(d.titre).includes(q);
+    const ex = d.exemples.filter(e => !q || titreOk || sansAccent(e).includes(q));
+    if (!ex.length) return;
+    const c = document.createElement("section"); c.className = "carte verre"; c.style.animationDelay = (n++ * .04) + "s";
+    const h = document.createElement("h2"); h.textContent = d.titre; c.appendChild(h);
+    for (const e of ex) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "ex";
+      const s = document.createElement("span"); surligne(s, "« " + e + " »", titreOk ? "" : q);
+      const i = document.createElement("i"); i.textContent = "Essayer →";
+      b.append(s, i);
+      b.addEventListener("click", () => { $("#phrase").value = e.replace(/\s*\(.*\)$/, ""); $("#phrase").focus(); });
+      c.appendChild(b);
+    }
+    g.appendChild(c);
+  });
+  $("#vide").classList.toggle("cache", n > 0);
+}
+
+function puces() {
+  const p = $("#puces"); p.innerHTML = "";
+  for (const t of ["Tout", ...domaines.map(d => d.titre)]) {
+    const c = document.createElement("button"); c.type = "button"; c.textContent = t;
+    c.className = "chip" + ((t === "Tout" ? "" : t) === filtre ? " on" : "");
+    c.addEventListener("click", () => { filtre = t === "Tout" ? "" : t; puces(); dessine(); });
+    p.appendChild(c);
+  }
+}
+
+async function envoyer() {
+  const phrase = $("#phrase").value.trim(), st = $("#st");
+  if (!phrase) { $("#phrase").focus(); return; }
+  const r = await api("capacites/essayer", { phrase });
+  st.className = "st " + (r.ok ? "ok" : "err");
+  st.textContent = r.ok ? "✓ Envoyé à Jarvis" : "Jarvis démarre encore…";
+  if (r.ok) $("#phrase").value = "";
+  setTimeout(() => { st.textContent = ""; }, 3500);
+}
+
+(async () => {
+  const s = await api("capacites/state");
+  domaines = s.domaines;
+  $("#aide").textContent = `Dites « ${s.wake} » puis une de ces phrases` + (s.essai ? ", ou écrivez-la en bas." : ".");
+  $("#essai").classList.toggle("cache", !s.essai);
+  puces(); dessine();
+  $("#cherche").focus();
+})().catch(e => toast(String(e.message || e), true));
+$("#cherche").addEventListener("input", dessine);
+$("#envoyer").addEventListener("click", envoyer);
+$("#phrase").addEventListener("keydown", e => { if (e.key === "Enter") envoyer(); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { if ($("#cherche").value) { $("#cherche").value = ""; dessine(); } else api("capacites/fermer"); }
+});
+</script>
+<div class="toast" id="toast" role="status"></div>
+</body>
+</html>

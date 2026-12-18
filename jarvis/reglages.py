@@ -69,6 +69,25 @@ AIDE = {
 }
 
 
+STEPS = ["Bienvenue", "Clé gratuite", "Micro", "Mot de réveil", "Voix"]  # premier lancement guidé
+EXEMPLES = ["« Hey Jarvis, ouvre Discord »", "« Mets du Stromae »", "« Rappelle-moi dans 20 minutes de sortir le linge »",
+            "« Quel temps fait-il demain ? »", "« Qu'est-ce que tu sais faire ? »"]
+
+
+def check_key(key: str):
+    """(ok, message, joignable) : la clé Groq est-elle acceptée ?"""
+    key = (key or "").strip()
+    if not key:
+        return False, "Collez votre clé (elle commence par gsk_).", True
+    try:
+        r = requests.get("https://api.groq.com/openai/v1/models", timeout=10, headers={"Authorization": f"Bearer {key}"})
+    except Exception as e:
+        return False, f"Pas d'internet ? ({e.__class__.__name__})", False
+    if r.ok:
+        return True, "✓ Clé valide.", True
+    return False, f"✗ Clé refusée ({r.status_code}) : recopiez-la en entier.", True
+
+
 def _aide(title):
     t = title.upper()
     return next((v for k, v in AIDE.items() if t.startswith(k)), None)
@@ -275,7 +294,6 @@ def _cfgv(v):
 
 # ---- actions des boutons ----
 def _test_key(v, up):
-    from .guide import check_key
     ok, msg, _ = check_key(v.get("groq_api_key", ""))
     return ok, msg
 

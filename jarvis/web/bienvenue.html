@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="jeton" content="{{TOKEN}}">
+<title>J.A.R.V.I.S. — Bienvenue</title>
+<link rel="icon" href="/s/icone.png">
+<link rel="stylesheet" href="/s/verre.css">
+<style>
+.boite { position: relative; z-index: 1; height: 100vh; padding: 20px; display: flex; }
+.carte { flex: 1; display: flex; flex-direction: column; padding: 22px 28px 20px; gap: 14px; min-height: 0; animation: entre .6s var(--ease) both; }
+.haut { display: flex; align-items: center; justify-content: space-between; }
+.haut b { font-size: 16px; letter-spacing: .3px; }
+.points { display: flex; gap: 7px; }
+.points i { width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, .14); transition: all .4s var(--rebond); }
+.points i.fait { background: var(--ok); }
+.points i.on { background: var(--cyan); width: 26px; border-radius: 5px; box-shadow: 0 0 14px rgba(41, 216, 255, .6); }
+.scene { position: relative; flex: 1; min-height: 0; }
+.etape { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; padding: 2px; opacity: 0; pointer-events: none; transform: translateX(40px); transition: opacity .35s var(--ease), transform .45s var(--ease); }
+.etape.vue { opacity: 1; pointer-events: auto; transform: none; }
+.etape.avant { transform: translateX(-40px); }
+.orbe { width: 132px; height: 132px; align-self: center; margin: 4px 0 2px; } .orbe .goutte { inset: 22px; }
+.sous { color: var(--gris); font-size: 14px; }
+.lb { font-size: 11px; font-weight: 700; letter-spacing: 1.1px; color: var(--cyan); margin-top: 8px; }
+.ligne { display: flex; gap: 8px; align-items: center; }
+.ligne > .champ, .ligne > select { flex: 1; min-width: 0; }
+.champ.grand { font-size: 17px; padding: 14px 16px; }
+ol.pas { margin: 0; padding-left: 20px; color: var(--gris); display: grid; gap: 5px; }
+.niveau { display: flex; gap: 4px; height: 54px; align-items: center; justify-content: center; margin-top: 6px; }
+.niveau i { width: 7px; height: 100%; border-radius: 4px; background: var(--plasma); opacity: .9; transform: scaleY(.1); transition: transform .09s, background .3s; }
+.niveau.ok i { background: var(--ok); }
+.puces { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { border: 0; cursor: pointer; padding: 9px 15px; border-radius: 13px; background: var(--verre2); box-shadow: inset 0 0 0 1px var(--bord); font-weight: 500; transition: all .25s var(--ease); }
+.chip:hover { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+.chip.on { background: var(--cyan); color: var(--nuit); box-shadow: 0 8px 22px rgba(41, 216, 255, .35); }
+.bilan { display: grid; gap: 6px; }
+.bilan div { display: flex; gap: 12px; align-items: center; padding: 7px 14px; border-radius: 14px; background: rgba(3, 6, 12, .4); border: 1px solid var(--bord); }
+.bilan span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: rgba(255, 255, 255, .08); color: var(--gris); flex-shrink: 0; }
+.bilan .ok span { background: rgba(74, 222, 128, .18); color: var(--ok); }
+.exemples { display: grid; gap: 6px; }
+.exemples p { padding: 6px 14px; border-radius: 12px; background: var(--verre2); color: var(--plasma); font-size: 14px; }
+.bas { display: flex; gap: 8px; align-items: center; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .07); }
+.bas .btn.p { margin-left: auto; padding: 12px 30px; font-size: 15px; border-radius: 14px; }
+.cache { display: none !important; }
+</style>
+</head>
+<body>
+<div class="lueur c"></div><div class="lueur o"></div>
+<div class="boite">
+  <div class="carte verre">
+    <div class="haut"><b>J.A.R.V.I.S.</b><div class="points" id="points" aria-hidden="true"></div></div>
+    <div class="scene">
+      <section class="etape" data-n="0" aria-label="Bienvenue">
+        <div class="orbe" id="orbe" aria-hidden="true"><div class="halo"></div><div class="goutte"></div></div>
+        <h1>Bonjour ! Configurons Jarvis en 1 minute.</h1>
+        <p class="sous">5 petites étapes. Tout le reste (mails, agenda, téléphone…) pourra se régler plus tard.</p>
+        <label class="lb" for="nom">COMMENT DOIS-JE VOUS APPELER ?</label>
+        <input class="champ grand" id="nom" autocomplete="off" placeholder="Monsieur">
+        <p class="st">Votre prénom, « Monsieur », « Boss »… Laissez vide pour « Monsieur ».</p>
+      </section>
+      <section class="etape" data-n="1" aria-label="Clé gratuite">
+        <h1>Votre clé gratuite</h1>
+        <p class="sous">C'est le cerveau de Jarvis. Elle reste chiffrée sur ce PC.</p>
+        <ol class="pas">
+          <li>Cliquez sur « Obtenir ma clé » et connectez-vous avec Google.</li>
+          <li>Cliquez sur « Create API Key », puis copiez la clé (gsk_…).</li>
+          <li>Collez-la ci-dessous.</li>
+        </ol>
+        <div class="ligne"><button class="btn o" id="obtenir">Obtenir ma clé</button><button class="btn" id="verifier">Vérifier</button></div>
+        <input class="champ grand" id="cle" type="password" autocomplete="off" placeholder="gsk_…">
+        <p class="st" id="cle_st" role="status"></p>
+      </section>
+      <section class="etape" data-n="2" aria-label="Micro">
+        <h1>Votre micro</h1>
+        <p class="sous">Parlez normalement : les barres doivent bouger et devenir vertes.</p>
+        <select id="micro" aria-label="Micro"></select>
+        <div class="niveau" id="niveau" aria-hidden="true"></div>
+        <p class="st" id="micro_st" role="status">En attente de votre voix…</p>
+      </section>
+      <section class="etape" data-n="3" aria-label="Mot de réveil">
+        <h1>Le mot pour me réveiller</h1>
+        <p class="sous">« Hey Jarvis » est le plus fiable. Vous pouvez en taper un autre (« Ordinateur », « Vendredi »…).</p>
+        <div class="puces" id="mots"></div>
+        <div class="ligne"><input class="champ" id="mot" autocomplete="off" aria-label="Mot de réveil"><button class="btn p" id="essayer">Essayer</button></div>
+        <p class="st" id="mot_st" role="status">Cliquez sur « Essayer » puis dites le mot (8 secondes).</p>
+      </section>
+      <section class="etape" data-n="4" aria-label="Voix">
+        <h1>Ma voix</h1>
+        <p class="sous">Choisissez comment je vous parle.</p>
+        <div class="ligne"><select id="voix" aria-label="Voix"></select><button class="btn" id="ecouter">Écouter</button></div>
+        <p class="lb">N'OBÉIR QU'À MOI (FACULTATIF)</p>
+        <p class="sous">Jarvis apprend votre voix (3 phrases à lire) et ignore la télé et les autres. L'empreinte reste sur ce PC.</p>
+        <div class="ligne"><button class="btn" id="apprendre">Apprendre ma voix</button></div>
+        <p class="st" id="voix_st" role="status"></p>
+      </section>
+      <section class="etape" data-n="5" aria-label="Prêt">
+        <h1 id="pret">C'est prêt !</h1>
+        <div class="bilan" id="bilan"></div>
+        <p class="lb">ESSAYEZ :</p>
+        <div class="exemples" id="exemples"></div>
+        <p class="sous">Mails, agenda, téléphone, trajets… : clic droit sur l'icône près de l'horloge → Réglages. Vous pouvez aussi cliquer sur l'orbe pour écrire au lieu de parler.</p>
+      </section>
+    </div>
+    <div class="bas">
+      <button class="btn g" id="retour">Retour</button>
+      <button class="btn g cache" id="passer">Passer</button>
+      <button class="btn p" id="suivant">Suivant</button>
+    </div>
+  </div>
+</div>
+<script src="/s/commun.js"></script>
+<script src="/s/bienvenue.js"></script>
+<div class="toast" id="toast" role="status"></div>
+</body>
+</html>

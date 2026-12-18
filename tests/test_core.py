@@ -2599,18 +2599,19 @@ def test_premier_lancement_guide():
         class R:
             def __init__(self, ok, code): self.ok, self.status_code = ok, code
         calls = []
-        real = G.requests.get
-        G.requests.get = lambda url, timeout=0, headers=None: calls.append(headers) or (R(True, 200) if headers["Authorization"] == "Bearer gsk_bonne" else R(False, 401))
+        RQ = importlib.import_module("jarvis.reglages").requests  # check_key vit dans reglages (sans Tk)
+        real = RQ.get
+        RQ.get = lambda url, timeout=0, headers=None: calls.append(headers) or (R(True, 200) if headers["Authorization"] == "Bearer gsk_bonne" else R(False, 401))
         try:
             assert G.check_key("  gsk_bonne ") == (True, "✓ Clé valide.", True) and calls[-1]["Authorization"] == "Bearer gsk_bonne"
             ok, msg, reach = G.check_key("gsk_fausse")
             assert not ok and reach and "refusée (401)" in msg
             assert G.check_key("")[0] is False and len(calls) == 2  # rien envoyé sans clé
-            G.requests.get = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("x"))
+            RQ.get = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("x"))
             ok, msg, reach = G.check_key("gsk_x")
             assert not ok and not reach and "internet" in msg  # hors ligne : on pourra continuer
         finally:
-            G.requests.get = real
+            RQ.get = real
         assert G.STEPS == ["Bienvenue", "Clé gratuite", "Micro", "Mot de réveil", "Voix"]
         assert all(v.startswith(("fr-FR", "en-GB")) for v, _ in G.VOICES)
     finally:
@@ -2769,6 +2770,112 @@ def test_fenetres_verre():
     print("fenêtres en verre OK")
 
 
+def test_bienvenue_verre():
+    """Premier lancement guidé et « Ce que je sais faire » en verre (2.2.37) : mêmes 5 étapes que guide.py (gardé en secours), mêmes règles
+    d'enregistrement, routes de la page toutes connues, Jarvis prévenu une seule fois."""
+    import re as _re, time as _t, json as _j, urllib.request, urllib.error
+    from jarvis import webui, reglages as RG, bienvenue as BV
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    srv = webui.server()
+    base = f"http://127.0.0.1:{srv.server_port}"
+
+    def post(name, body=None):
+        rq = urllib.request.Request(base + "/api/" + name, data=_j.dumps(body or {}).encode(), method="POST",
+                                    headers={"X-Jarvis": srv.token, "Content-Type": "application/json"})
+        return _j.loads(op.open(rq, timeout=5).read())
+
+    def wait(jid):
+        for _ in range(100):
+            st = post("job", {"id": jid})
+            if st["done"]:
+                return st
+            _t.sleep(0.05)
+    page = op.open(webui.url("bienvenue"), timeout=5).read().decode()
+    assert srv.token in page and "/s/bienvenue.js" in page
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis")
+    js = open(os.path.join(here, "web", "bienvenue.js"), encoding="utf-8").read()
+    for r in set(_re.findall(r'api\("([a-z/_]+)"', js)) | set(_re.findall(r'"((?:bienvenue|reglages)/[a-z_]+)"', js)):
+        assert r == "job" or r in webui.ROUTES, r  # chaque appel de la page a sa route
+    for a in _re.findall(r'name: "([a-z_]+)"', js):
+        assert a in RG.ACTIONS, a
+    for i in set(_re.findall(r'\$\("#([a-z_0-9]+)"\)', js)):
+        assert f'id="{i}"' in page, i  # chaque élément cherché par la page existe
+    assert page.count('class="etape"') == len(RG.STEPS) + 1
+    # état de départ : la clé déjà là n'est jamais renvoyée à la page
+    real_mics, real_start = RG.list_mics, RG.start_meter
+    RG.list_mics, RG.start_meter = (lambda: [(2, "Micro USB")]), (lambda d=None: None)
+    got, wrote = [], []
+    real_save, real_check = config.save, BV.check_key
+    config.save = lambda c: wrote.append(dict(c))
+    try:
+        cfg = dict(config.DEFAULTS, groq_api_key="", user_name="")
+        BV.ctx.cfg, BV.ctx.finished, BV.ctx.on_done = cfg, False, got.append
+        BV.ctx.window = type("W", (), {"close": lambda s: got.append("close")})()
+        st = post("bienvenue/state")
+        assert st["values"]["key_set"] is False and st["mics"] == [{"i": 2, "n": "Micro USB"}]
+        assert "gsk" not in _j.dumps(st) and st["steps"] == RG.STEPS and len(st["voices"]) == len(RG.VOICES)
+        cfg["groq_api_key"] = "gsk_secret"
+        assert "gsk_secret" not in _j.dumps(post("bienvenue/state")) and post("bienvenue/state")["values"]["key_set"]
+        cfg["groq_api_key"] = ""
+        # vérification de la clé : hors ligne = on peut continuer
+        BV.check_key = lambda k: (False, "Pas d'internet ? (ConnectionError)", False)
+        s = wait(post("bienvenue/key", {"key": "gsk_a"})["job"])
+        assert s["ok"] is False and s["data"]["reachable"] is False
+        BV.check_key = lambda k: (k == "gsk_bon", "✓ Clé valide.", True)
+        assert wait(post("bienvenue/key", {"key": "gsk_bon"})["job"])["ok"] is True
+        # Terminer sans clé : refusé, rien d'écrit
+        r = post("bienvenue/finish", {"values": {"user_name": "Léa"}})
+        assert r["ok"] is False and "clé" in r["msg"] and not wrote and not got
+        r = post("bienvenue/finish", {"values": {"user_name": " ", "groq_api_key": " gsk_bon ", "input_device": "2",
+                                                 "wake_word": "", "voice": "inconnue"}, "done": {"mic": True}})
+        assert r["ok"] is True
+        _t.sleep(0.8)
+        post("bienvenue/cancel")  # la croix après coup ne prévient pas une 2e fois
+        w = wrote[-1]
+        assert w["user_name"] == "Monsieur" and w["groq_api_key"] == "gsk_bon" and w["input_device"] == 2
+        assert w["wake_word"] == "Hey Jarvis" and w["voice"] == RG.VOICES[0][0]
+        assert got == ["close", True], got
+        # clé déjà enregistrée et champ laissé vide : on la garde
+        assert BV.values({"groq_api_key": "gsk_old"}, {"groq_api_key": ""})["groq_api_key"] == "gsk_old"
+        assert BV.values({}, {"input_device": None})["input_device"] is None
+        # croix pendant le guide = Jarvis s'arrête (on_done(False))
+        got.clear()
+        BV.ctx.finished = False
+        post("bienvenue/cancel")
+        assert got == ["close", False], got
+    finally:
+        config.save, BV.check_key = real_save, real_check
+        RG.list_mics, RG.start_meter = real_mics, real_start
+        BV.ctx.cfg = RG.ctx.cfg = None
+    app = open(os.path.join(here, "app.py"), encoding="utf-8").read()
+    fl = app[app.index("def first_launch"):app.index("# ----- parole/écoute")]
+    assert "bienvenue.open_window" in fl and "on_fail=lambda: self.root.after(0, classic)" in fl and "Guide(" in fl
+    assert "self.first_launch()" in app and '"bienvenue.html", "bienvenue.js"' in app
+    gsrc = open(os.path.join(here, "guide.py"), encoding="utf-8").read()
+    assert "from .reglages import EXEMPLES, STEPS, VOICES, check_key" in gsrc
+    print("premier lancement en verre OK")
+    # « Ce que je sais faire » en verre : mêmes exemples, « Essayer » = comme une phrase écrite
+    from jarvis import capacites as CA
+    cpage = op.open(webui.url("capacites"), timeout=5).read().decode()
+    for i in set(_re.findall(r'\$\("#([a-z_0-9]+)"\)', cpage)):
+        assert f'id="{i}"' in cpage, i
+    for r in set(_re.findall(r'api\("([a-z/_]+)"', cpage)):
+        assert r in webui.ROUTES, r
+    tried = []
+    CA.ctx.on_try, CA.ctx.wake = None, "Vendredi"
+    st = post("capacites/state")
+    assert st["essai"] is False and st["wake"] == "Vendredi" and len(st["domaines"]) == len(CA.DOMAINES)
+    assert post("capacites/essayer", {"phrase": "Ouvre Discord"})["ok"] is False  # Jarvis pas encore prêt
+    CA.ctx.on_try = tried.append
+    assert post("capacites/essayer", {"phrase": "  Ouvre Discord "})["ok"] and tried == ["Ouvre Discord"]
+    assert post("capacites/essayer", {"phrase": " "})["ok"] is False and post("capacites/essayer", {"phrase": "x" * 900})["ok"]
+    assert len(tried[-1]) == 200
+    CA.ctx.on_try = None
+    sh = app[app.index("    def show_help"):app.index("    def _notify_everywhere")]
+    assert "capacites.open_window" in sh and "self.handle_typed" in sh and "classic()" in sh
+    print("« ce que je sais faire » en verre OK")
+
+
 def test_methodes_existent():
     """2.2.35 plantait au lancement : « update_before_start » avait été effacé par erreur (remplacement de texte
     qui a pris la 1re occurrence). Toute méthode lue sur self doit exister ; l'auto-test de l'exe le vérifie aussi,
@@ -2826,5 +2933,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
