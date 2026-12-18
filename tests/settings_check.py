@@ -129,8 +129,8 @@ clicks = {"listen": 0, "type": 0}
 hud = HUD(root, on_click=lambda: clicks.__setitem__("listen", clicks["listen"] + 1),
           on_type=lambda: clicks.__setitem__("type", clicks["type"] + 1))
 if sys.platform == "win32":
-    pump(0.3)
-    assert hud.layer is not None, "orbe en verre absente (ancien dessin utilisé) : " + hud.glass_error
+    pump(0.5)
+    assert hud.layer is not None and not hud.glass_error, "orbe en verre absente (ancien dessin) : " + hud.glass_error
     print("orbe en verre active")
 for name, st, lvl, txt, note, det in (
         ("orbe_veille.png", "idle", 0, None, "Dites « Hey Jarvis », appuyez sur Ctrl+Alt+J ou cliquez sur l'orbe", None),
@@ -170,6 +170,7 @@ if sys.platform == "win32" and hud.layer is not None:
     pump(0.6)
     assert clicks["listen"] == n0 + 1, ("clic réel sur l'orbe non reçu", clicks)
     clicks["listen"] = n0
+    assert not hud.glass_error, hud.glass_error  # toujours en verre après tous les états
     print("ORBE EN VERRE : VRAI CLIC OK")
 
 # --- écrire au lieu de parler ---
@@ -368,8 +369,12 @@ finally:
     config.save(saved_cfg)  # remet la config du test d'avant
 
 done = threading.Event()
-splash(root, done)
+sret = splash(root, done)
 pump(1.0)
+if sys.platform == "win32":
+    from jarvis.app import _SplashText  # noqa: E402
+    assert isinstance(sret, _SplashText), "écran de démarrage en verre absent (ancien écran)"
+    print("ÉCRAN DE DÉMARRAGE EN VERRE OK")
 sp = [t for t in root.winfo_children() if isinstance(t, tk.Toplevel) and t is not hud.win][-1]
 x, y = sp.winfo_rootx(), sp.winfo_rooty()
 ImageGrab.grab(bbox=(x, y, x + sp.winfo_width(), y + sp.winfo_height())).save(os.path.join(OUT, "demarrage.png"))

@@ -44,6 +44,7 @@ class Layer:
         u.GetAncestor.restype = wintypes.HWND
         u.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
         u.GetWindowLongW.restype = ctypes.c_long
+        u.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
         u.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
         u.GetDC.restype = wintypes.HDC
         u.GetDC.argtypes = [wintypes.HWND]
@@ -60,10 +61,14 @@ class Layer:
         u.UpdateLayeredWindow.argtypes = [wintypes.HWND, wintypes.HDC, ctypes.c_void_p, ctypes.POINTER(wintypes.SIZE),
                                           wintypes.HDC, ctypes.POINTER(wintypes.POINT), wintypes.DWORD,
                                           ctypes.POINTER(BLENDFUNCTION), wintypes.DWORD]
-        tk_window.update_idletasks()
-        self.hwnd = u.GetAncestor(tk_window.winfo_id(), 2) or tk_window.winfo_id()  # GA_ROOT : la vraie fenêtre
-        ex = u.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
-        u.SetWindowLongW(self.hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED | WS_EX_TOOLWINDOW)
+        # Tk ne crée la vraie fenêtre Windows qu'au premier affichage (et peut la recréer) : on la retrouve à
+        # chaque image. -alpha 0 : rien ne s'affiche avant la première image (pas de rectangle noir).
+        self.tkw = tk_window
+        try:
+            tk_window.attributes("-alpha", 0.0)
+        except Exception:
+            pass
+        self.hwnd = None
         self.size = None
         self.dc = g.CreateCompatibleDC(None)
         self.bmp = self.old = None
@@ -81,7 +86,25 @@ class Layer:
         self.old = self.g.SelectObject(self.dc, self.bmp)
         self.size = (w, h)
 
+    def _target(self):
+        """La vraie fenêtre (celle que Tk a créée en l'affichant), rendue « à couches » pour UpdateLayeredWindow."""
+        if not self.tkw.winfo_ismapped():
+            self.tkw.update_idletasks()
+            if not self.tkw.winfo_ismapped():
+                return None  # pas encore affichée : rien à faire pour cette image
+        hwnd = self.u.GetAncestor(self.tkw.winfo_id(), 2)  # GA_ROOT
+        if hwnd and hwnd != self.hwnd:
+            ex = self.u.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            # retirer puis remettre « layered » annule le -alpha de Tk (sinon UpdateLayeredWindow est refusé)
+            self.u.SetWindowLongW(hwnd, GWL_EXSTYLE, (ex & ~WS_EX_LAYERED) | WS_EX_TOOLWINDOW)
+            self.u.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED | WS_EX_TOOLWINDOW)
+            self.hwnd = hwnd
+        return self.hwnd
+
     def show(self, img):
+        hwnd = self._target()
+        if not hwnd:
+            return False
         w, h = img.size
         if self.size != (w, h):
             self._alloc(w, h)
@@ -89,18 +112,21 @@ class Layer:
         ctypes.memmove(self.bits, data, len(data))
         screen = self.u.GetDC(None)
         try:
-            ok = self.u.UpdateLayeredWindow(self.hwnd, screen, None, ctypes.byref(wintypes.SIZE(w, h)), self.dc,
+            ok = self.u.UpdateLayeredWindow(hwnd, screen, None, ctypes.byref(wintypes.SIZE(w, h)), self.dc,
                                             ctypes.byref(wintypes.POINT(0, 0)), 0, ctypes.byref(self.blend), ULW_ALPHA)
         finally:
             self.u.ReleaseDC(None, screen)
         if not ok:
             raise OSError(f"UpdateLayeredWindow ({ctypes.GetLastError()})")
+        return True
 
     def close(self):
         """Libère l'image et rend une fenêtre normale (l'ancien dessin Tk peut reprendre)."""
         try:
-            ex = self.u.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
-            self.u.SetWindowLongW(self.hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED)
+            if self.hwnd:
+                ex = self.u.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
+                self.u.SetWindowLongW(self.hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED)
+            self.tkw.attributes("-alpha", 1.0)
         except Exception:
             pass
         try:
