@@ -62,6 +62,7 @@ class HUD:
         self.idle_until = 0
         self.q = queue.Queue()
         self.state, self.level, self.t, self.text = "idle", 0.0, 0.0, ""
+        self.spoken = None  # (morceau dit en ce moment, début) : la bulle défile avec la voix
         self.detail, self.error_until = "", 0.0  # nom de l'action en cours ; fin de l'affichage d'erreur
         self.smooth = 0.0  # niveau du micro lissé (évite que l'orbe tremble)
         w = tk.Toplevel(root)
@@ -123,7 +124,8 @@ class HUD:
                     left = self.error_until - time.time()
                     shake = 4 * math.sin(t * 40) * max(0.0, left - (ERROR_SECONDS - 0.6)) / 0.6
                 img, bb, pb = orbe.render(self.W, self.H, cx, cy, st, t, self.smooth, text=self.text,
-                                          header=HEADERS.get(st), label=label, typed=bool(self.on_type), shake=shake)
+                                          header=HEADERS.get(st), label=label, typed=bool(self.on_type), shake=shake,
+                                          progress=self.progress() if st == "speaking" else None)
             self.layer.show(img)
             self.bubble_box, self.pen_box = bb, pb
             return True
@@ -314,6 +316,20 @@ class HUD:
     def notify(self, text, seconds=6):
         self.note, self.note_until = text, time.time() + seconds
 
+    CPS = 15.0  # caractères dits par seconde par la voix (edge-tts, vitesse normale), pour faire défiler la bulle
+
+    def follow(self, chunk):
+        """La voix commence ce morceau de la réponse : la bulle le montre et le fait défiler en même temps."""
+        self.q.put(("_follow", 0, chunk, None))
+
+    def progress(self, now=None):
+        from . import orbe
+        return orbe.speech_progress(self.spoken, self.CPS, now)
+
+    def spoken_text(self, now=None):
+        from . import orbe
+        return orbe.spoken_window(self.text, self.progress(now))
+
     def set(self, state, level=0.0, text=None, detail=None):
         """detail : ce que Jarvis fait (« ouvre une appli ») pour l'état « tool »."""
         self.q.put((state, level, text, detail))
@@ -321,6 +337,12 @@ class HUD:
     def _tick(self):
         while not self.q.empty():
             s, lvl, txt, det = self.q.get()
+            if s == "_follow":  # nouveau morceau dit par la voix
+                if self.state == "speaking":
+                    self.text, self.spoken = txt, (txt, time.time())
+                continue
+            if txt is not None or s != "speaking":
+                self.spoken = None
             if s == "idle" and self.state == "error" and time.time() < self.error_until:
                 continue  # le micro ne cache pas un message d'erreur qu'on n'a pas eu le temps de lire
             self.state, self.level = s, lvl
@@ -503,5 +525,5 @@ class HUD:
         c.create_text(cx, cy + 101, text=label, fill=accent, font=("Segoe UI Black", 9))
 
         if self.text:
-            txt = self.text if len(self.text) < 140 else self.text[:137] + "…"
+            txt = self.spoken_text() if st == "speaking" else (self.text if len(self.text) < 140 else self.text[:137] + "…")
             self._bubble(txt, cx - 100, cy, mix(DISC, RED if err else CYAN, 0.45), HEADERS.get(st), accent)

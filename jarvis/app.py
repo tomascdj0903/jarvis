@@ -626,6 +626,7 @@ class Jarvis:
             log.exception("mot de réveil")
         try:
             self.voice = Voice(self.cfg, self.on_state)
+            self.voice.on_chunk = self.hud.follow  # la bulle défile en même temps que Jarvis parle
             self.voice.on_notice = lambda t: self.hud.notify(t, 10)
             if getattr(self.voice.wake, "error", ""):  # mot choisi impossible dès le démarrage : on le dit
                 self.voice.on_notice(f"« {self.voice.wake_cfg} » impossible ({self.voice.wake.error}) : "

@@ -907,6 +907,32 @@ def test_fenetre_maj_centree():
     print("fenêtre de mise à jour centrée, orbe ronde OK")
 
 
+def test_bulle_suit_la_voix():
+    """Demande de Tomas (18/12) : le texte de la bulle doit défiler en même temps que Jarvis parle (avant : coupé
+    par « … » après 4 lignes, la suite n'était jamais lisible)."""
+    from jarvis import orbe, voice as VO
+    lines = ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8"]
+    assert orbe.follow_lines(lines, 0.0) == ["l1", "l2", "l3", "l4…"]
+    assert orbe.follow_lines(lines, 1.0) == ["…l5", "l6", "l7", "l8"], "à la fin : la fin de la phrase"
+    mid = orbe.follow_lines(lines, 0.5)
+    assert mid[0].startswith("…") and mid[-1].endswith("…") and len(mid) == 4
+    assert orbe.follow_lines(["a", "b"], 0.7) == ["a", "b"], "réponse courte : rien ne bouge"
+    t = "Obsidian Sync, c'est le service payant qui chiffre tes fichiers — notes, pièces jointes, plugins — et les " \
+        "pousse automatiquement sur tous tes appareils, avec l'historique des versions pendant un an."
+    end = orbe.render(440, 210, 348, 93, "speaking", 1.0, 0.3, text=t, header="JARVIS", progress=1.0)
+    assert end[1] is not None
+    # progression d'après le temps écoulé, et fenêtre de texte pour l'ancien dessin Tk
+    assert orbe.speech_progress(None) is None
+    assert orbe.speech_progress((t, 100.0), 15, 100.0) == 0.0 and orbe.speech_progress((t, 100.0), 15, 100.0 + len(t) / 15) == 1.0
+    assert orbe.spoken_window(t, 0.0).startswith("Obsidian") and orbe.spoken_window(t, 1.0).endswith("un an.")
+    assert orbe.spoken_window("court", 0.5) == "court"
+    hud_src = open(os.path.join(os.path.dirname(VO.__file__), "hud.py"), encoding="utf-8").read()
+    assert "progress=self.progress()" in hud_src and "spoken_text()" in hud_src
+    src = open(VO.__file__, encoding="utf-8").read()
+    assert "self.on_chunk(chunk)" in src, "la voix prévient la bulle à chaque morceau"
+    print("bulle qui suit la voix OK")
+
+
 if __name__ == "__main__":
     pass
 
@@ -3393,5 +3419,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

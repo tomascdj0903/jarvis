@@ -107,12 +107,53 @@ def _wrap(text, f, width, max_lines=4):
     return lines
 
 
-def bubble(img, text, right, cy, border, header=None, header_col=CYAN, pen=False):
-    """Bulle de verre à gauche de l'orbe (pointe vers elle). Renvoie sa zone (pour les clics)."""
+def speech_progress(spoken, cps=15.0, now=None):
+    """Part du morceau en cours déjà dite (0 à 1) d'après le temps écoulé ; None quand rien n'est suivi.
+    spoken = (morceau, heure de début)."""
+    if not spoken:
+        return None
+    import time
+    chunk, t0 = spoken
+    return max(0.0, min(1.0, ((now or time.time()) - t0) * cps / max(1, len(chunk))))
+
+
+def spoken_window(text, progress, size=130):
+    """Ancien dessin Tk : ~130 caractères autour de ce qui est dit (coupé aux mots)."""
+    if progress is None or len(text) < 140:
+        return text if len(text) < 140 else text[:137] + "…"
+    start = max(0, min(len(text) - size, int(progress * len(text)) - 40))
+    if start:
+        sp = text.find(" ", start)
+        start = sp + 1 if 0 < sp < len(text) - 20 else start
+    end = start + size
+    return ("…" if start else "") + text[start:end].rstrip() + ("…" if end < len(text) else "")
+
+
+def follow_lines(lines, progress, shown=4):
+    """Les lignes à montrer quand la réponse est plus longue que la bulle : la fenêtre descend au fil de la voix
+    (progress = part déjà dite, 0 à 1), la ligne en train d'être dite reste en 2e position."""
+    n = len(lines)
+    if n <= shown:
+        return list(lines)
+    first = max(0, min(n - shown, int(progress * n) - 1))
+    out = list(lines[first:first + shown])
+    if first > 0:
+        out[0] = "…" + out[0]
+    if first + shown < n:
+        out[-1] = out[-1].rstrip(".,; ") + "…"
+    return out
+
+
+def bubble(img, text, right, cy, border, header=None, header_col=CYAN, pen=False, progress=None):
+    """Bulle de verre à gauche de l'orbe (pointe vers elle). Renvoie sa zone (pour les clics).
+    progress (0 à 1) : le texte défile en même temps que Jarvis parle, au lieu d'être coupé par « … »."""
     W, H = img.size
     left, pad = 6, 14
     f, fh = font(14), font(11, True)
-    lines = _wrap(text, f, right - left - 2 * pad)
+    if progress is None:
+        lines = _wrap(text, f, right - left - 2 * pad)
+    else:
+        lines = follow_lines(_wrap(text, f, right - left - 2 * pad, max_lines=99), progress)
     lh = 19
     hh = 16 if header else 0
     h = len(lines) * lh + hh + 2 * pad - 4
@@ -198,7 +239,7 @@ def send_button(d_px, bg):
 
 
 def render(W, H, cx, cy, state, t, level, text="", detail="", header=None, label="", note="", show_orb=True,
-           pen=False, typed=False, shake=0.0):
+           pen=False, typed=False, shake=0.0, progress=None):
     """Une image de l'orbe. Renvoie (image RGBA, zone de la bulle, zone du bouton Écrire)."""
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     bubble_box = pen_box = None
@@ -283,8 +324,8 @@ def render(W, H, cx, cy, state, t, level, text="", detail="", header=None, label
     if label:
         ImageDraw.Draw(img).text((cx, cy + 101), label, font=font(12, True), fill=col + (255,), anchor="mm")
     if text:
-        txt = text if len(text) < 140 else text[:137] + "…"
-        bubble_box = bubble(img, txt, cx - 100, cy, col, header, col, pen=typed)
+        txt = text if progress is not None or len(text) < 140 else text[:137] + "…"
+        bubble_box = bubble(img, txt, cx - 100, cy, col, header, col, pen=typed, progress=progress)
     return img, bubble_box, pen_box
 
 

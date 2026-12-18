@@ -27,6 +27,7 @@ class Voice:
     def __init__(self, cfg, on_state=lambda s, lvl=0: None):
         self.cfg = cfg
         self.on_state = on_state
+        self.on_chunk = None  # prévenu à chaque morceau commencé (la bulle défile en même temps que la voix)
         self.paused = False
         self.speaking = threading.Event()
         self.trigger = threading.Event()  # écoute forcée (raccourci / clic sur l'orbe)
@@ -246,6 +247,11 @@ class Voice:
                 if first:
                     log.info("voix prête en %.1f s%s", time.time() - t0, " (cache)" if cached else "")
                     first = False
+                if getattr(self, "on_chunk", None) and not self.stop_speech.is_set():
+                    try:
+                        self.on_chunk(chunk)
+                    except Exception:
+                        pass
                 if self.stop_speech.is_set():
                     pass
                 elif path:
