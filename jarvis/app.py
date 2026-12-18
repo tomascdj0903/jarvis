@@ -24,7 +24,65 @@ from .util import is_yes, has_wake_word, strip_wake_word, _privacy, session_lock
 
 
 # ---------- Écran de démarrage ----------
-def splash(root, done):
+class _SplashText:
+    """Texte sous la barre de l'écran en verre ; .config(text=…) comme un Label Tk."""
+    def __init__(self, text):
+        self.text = text
+
+    def config(self, text=None, **_):
+        if text is not None:
+            self.text = text
+    configure = config
+
+
+def splash(root, done, glass=True):
+    """Écran de démarrage : en verre (vraie transparence) sous Windows, sinon l'ancien écran Tk."""
+    if glass and sys.platform == "win32":
+        try:
+            return _glass_splash(root, done)
+        except Exception:
+            log.exception("écran de démarrage en verre : ancien écran")
+    return _classic_splash(root, done)
+
+
+def _glass_splash(root, done):
+    from . import __version__, orbe
+    from .layered import Layer
+    s = tk.Toplevel(root)
+    s.overrideredirect(True)
+    s.configure(bg="#03060C")
+    W, H = 460, 360
+    s.geometry(f"{W}x{H}+{(s.winfo_screenwidth()-W)//2}+{(s.winfo_screenheight()-H)//2}")
+    s.attributes("-topmost", True)
+    msg = _SplashText("INITIALISATION DES SYSTÈMES…")
+    try:
+        layer = Layer(s)
+        layer.show(orbe.splash_frame(W, H, 0, 0, __version__, msg.text))
+    except Exception:
+        s.destroy()  # pas de fenêtre vide qui traîne : l'appelant ouvre l'ancien écran
+        raise
+    state = {"p": 0.0, "t": 0.0}
+
+    def step():
+        state["p"] = min(1.0, state["p"] + 0.024)
+        state["t"] += 0.05
+        try:
+            layer.show(orbe.splash_frame(W, H, state["t"], state["p"], __version__, msg.text))
+        except Exception:
+            log.exception("écran de démarrage en verre")
+            layer.close()
+            s.destroy()
+            return
+        if state["p"] < 1.0 or not done.is_set():
+            s.after(30, step)
+        else:
+            layer.close()
+            s.destroy()
+    s.after(30, step)
+    return msg
+
+
+def _classic_splash(root, done):
     from . import __version__
     s = tk.Toplevel(root)
     s.overrideredirect(True)
@@ -114,7 +172,7 @@ class Jarvis:
         except Exception:
             pass
         self.hud = HUD(self.root, on_click=self.listen_now, show_idle=self.cfg.get("show_idle_orb", True),
-                       on_type=self.type_now)
+                       on_type=self.type_now, glass=not self.cfg.get("classic_orb"))
         self._proc_lock = threading.Lock()
         self._busy = False
         self._ctx = threading.local()
@@ -780,7 +838,7 @@ class Jarvis:
             return False
 
     def start(self):
-        splash(self.root, self.ready)
+        splash(self.root, self.ready, glass=not self.cfg.get("classic_orb"))
         threading.Thread(target=self.loop, daemon=True).start()
         self.tray()
 
@@ -873,13 +931,21 @@ def selftest() -> int:
             raise RuntimeError(f"méthodes manquantes : {miss}")
         return "toutes présentes"
     step("méthodes de Jarvis", methodes)
+    def orbe_test():  # orbe en verre : dessin + police Segoe UI trouvée (sinon texte illisible)
+        from . import orbe
+        img = orbe.render(440, 210, 348, 93, "speaking", 1.0, 0.3, text="Bonjour", header="JARVIS", label="J.A.R.V.I.S.")[0]
+        if img.getchannel("A").getpixel((348, 93)) != 255:
+            raise RuntimeError("orbe vide")
+        f = orbe.font(14)
+        return "dessin OK ; police " + (getattr(f, "path", "") or "par défaut").replace("\\", "/").split("/")[-1]
+    step("orbe en verre", orbe_test)
     step("chiffrement de la clé (DPAPI)", lambda: config._unprotect(config._protect("test")) == "test" or 1/0)
     step("architecture", lambda: ("ARM64 natif" if __import__("platform").machine().upper() == "ARM64" else
                                   __import__("platform").machine()) + (" sur PC ARM64" if __import__("jarvis.updater", fromlist=["x"]).native_arm64() else ""))
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()

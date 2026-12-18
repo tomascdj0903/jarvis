@@ -15,7 +15,9 @@ Ces fenêtres sont de petites pages servies par Jarvis lui-même, uniquement sur
 secret), affichées avec Edge WebView2 déjà présent dans Windows. Sans WebView2 : fenêtre Edge ; en dernier recours,
 l'ancienne fenêtre. « Animations calmes » (Général → Options) réduit les mouvements.
 Depuis 2.2.37, le **premier lancement guidé** (5 étapes) et **« Ce que je sais faire »** (recherche, filtres,
-clic sur un exemple puis « Essayer ») sont aussi en verre.
+clic sur un exemple puis « Essayer ») sont aussi en verre, tout comme l'orbe en bas à droite et l'écran de
+démarrage (vraie transparence : lueur douce par-dessus le bureau). `"classic_orb": true` dans config.json
+remet l'ancienne orbe.
 
 L'**orbe de veille** reste visible en bas à droite : elle respire doucement et grossit quand
 le micro capte du son. Si elle ne bouge pas quand tu parles, c'est le micro (voir plus bas).

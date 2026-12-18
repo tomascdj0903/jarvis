@@ -2876,6 +2876,50 @@ def test_bienvenue_verre():
     print("« ce que je sais faire » en verre OK")
 
 
+def test_orbe_verre():
+    """Orbe et écran de démarrage en verre (2.2.38) : images RGBA à vraie transparence, zones de clic des bulles et
+    du bouton « Écrire », assez rapide pour 30 images/s, et toujours l'ancien dessin en secours."""
+    import time as _t
+    from jarvis import orbe, layered
+    from PIL import Image
+    W, H, cx, cy = 440, 210, 348, 93
+    for st in ("listening", "thinking", "ai", "tool", "error", "speaking"):
+        img, bb, pb = orbe.render(W, H, cx, cy, st, 1.0, 0.5, text="ouvre Discord", header="VOUS", label="X")
+        assert img.size == (W, H) and img.mode == "RGBA"
+        a = img.getchannel("A")
+        assert a.getpixel((0, 0)) == 0 and a.getpixel((W - 1, H - 1)) == 0, st  # coins transparents
+        assert a.getpixel((cx, cy)) == 255, st  # l'orbe est pleine (elle reçoit les clics)
+        assert bb and bb[2] < cx - 60 and pb is None, (st, bb)
+        assert a.getpixel(((bb[0] + bb[2]) // 2, (bb[1] + bb[3]) // 2)) > 200  # la bulle aussi
+    r, g, b_, _ = orbe.render(W, H, cx, cy, "error", 1.0, 0)[0].getpixel((cx + 25, cy + 25))
+    assert r > g and r > b_  # l'erreur est rouge
+    r, g, b_, _ = orbe.render(W, H, cx, cy, "listening", 1.0, 0)[0].getpixel((cx + 25, cy + 25))
+    assert b_ > r  # l'écoute est cyan
+    img, bb, pb = orbe.render(W, H, cx, cy, "idle", 0, 0, note="Bonjour", pen=True)
+    assert bb and pb and pb[1] > cy + 30 and img.getchannel("A").getpixel((5, 5)) == 0
+    img, bb, pb = orbe.render(W, H, cx, cy, "idle", 0, 0, show_orb=False)
+    assert bb is None and pb is None and img.getchannel("A").getextrema() == (0, 0)  # rien à l'écran
+    long = orbe.render(W, H, cx, cy, "speaking", 0, 0, text="mot " * 200)[1]
+    assert long[1] >= 2 and long[3] <= H - 2  # une très longue réponse reste dans la fenêtre
+    t0 = _t.perf_counter()
+    for k in range(20):
+        orbe.render(W, H, cx, cy, "listening", k * 0.06, 0.4, text="bonjour", header="VOUS", label="À L'ÉCOUTE")
+    ms = (_t.perf_counter() - t0) * 50
+    assert ms < 30, f"{ms:.1f} ms par image"
+    sp = orbe.splash_frame(460, 360, 0.5, 0.5, "9.9.9", "INITIALISATION")
+    assert sp.size == (460, 360) and sp.getchannel("A").getpixel((0, 0)) == 0 and sp.getchannel("A").getpixel((230, 180)) > 200
+    # Windows attend du BGRA « prémultiplié »
+    px = Image.new("RGBA", (1, 1), (255, 100, 0, 128))
+    assert layered.premultiply(px) == bytes([0, 50, 128, 128])
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis")
+    hs = open(os.path.join(here, "hud.py"), encoding="utf-8").read()
+    assert "self._classic_window(self.win)" in hs and "if not (self.layer and self._glass(idle=False))" in hs
+    app = open(os.path.join(here, "app.py"), encoding="utf-8").read()
+    assert 'glass=not self.cfg.get("classic_orb")' in app and "return _classic_splash(root, done)" in app
+    assert '"orbe", "layered"' in app  # embarqués et vérifiés par l'auto-test de l'exe
+    print(f"orbe en verre OK ({ms:.1f} ms par image)")
+
+
 def test_methodes_existent():
     """2.2.35 plantait au lancement : « update_before_start » avait été effacé par erreur (remplacement de texte
     qui a pris la 1re occurrence). Toute méthode lue sur self doit exister ; l'auto-test de l'exe le vérifie aussi,
@@ -2933,5 +2977,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

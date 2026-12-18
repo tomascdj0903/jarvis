@@ -128,6 +128,9 @@ from jarvis.app import splash  # noqa: E402
 clicks = {"listen": 0, "type": 0}
 hud = HUD(root, on_click=lambda: clicks.__setitem__("listen", clicks["listen"] + 1),
           on_type=lambda: clicks.__setitem__("type", clicks["type"] + 1))
+if sys.platform == "win32":
+    assert hud.layer is not None, "orbe en verre absente (ancien dessin utilisé)"
+    print("orbe en verre active")
 for name, st, lvl, txt, note, det in (
         ("orbe_veille.png", "idle", 0, None, "Dites « Hey Jarvis », appuyez sur Ctrl+Alt+J ou cliquez sur l'orbe", None),
         ("orbe_ecoute.png", "listening", 0.7, "", None, None),
@@ -153,6 +156,20 @@ hud.error_until = time.time(); pump(0.3)
 assert hud.state == "idle" and hud.text == "", (hud.state, hud.text)
 print("états de l'orbe (réfléchit, action, erreur) OK")
 hud.set("speaking", 0, "C'est parti : Alors on danse de Stromae, volume à 40 %."); pump(0.5)
+
+# vrai clic de souris Windows sur l'orbe en verre : la fenêtre à transparence réelle reçoit bien les clics
+if sys.platform == "win32" and hud.layer is not None:
+    import ctypes
+    n0 = clicks["listen"]
+    ocx, ocy = hud._center()
+    ctypes.windll.user32.SetCursorPos(hud.win.winfo_rootx() + ocx, hud.win.winfo_rooty() + ocy)
+    pump(0.2)
+    ctypes.windll.user32.mouse_event(0x0002, 0, 0, 0, 0)  # bouton gauche enfoncé
+    ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)  # relâché
+    pump(0.6)
+    assert clicks["listen"] == n0 + 1, ("clic réel sur l'orbe non reçu", clicks)
+    clicks["listen"] = n0
+    print("ORBE EN VERRE : VRAI CLIC OK")
 
 # --- écrire au lieu de parler ---
 # 1. clic sur la bulle = saisie ; clic sur l'orbe = écoute ; clic droit = saisie

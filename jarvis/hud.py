@@ -1,9 +1,13 @@
 """HUD : petit réacteur animé en bas à droite, visible quand Jarvis écoute, analyse ou parle.
 DA : nuit #03060C, cyan #29D8FF, or Stark #FFB547, plasma #E8FBFF."""
+import logging
 import math
+import sys
 import time
 import queue
 import tkinter as tk
+
+log = logging.getLogger("jarvis")
 
 BG = "#010203"  # rendue transparente
 CYAN, GOLD, WHITE, DIM = "#29D8FF", "#FFB547", "#E8FBFF", "#12324A"
@@ -35,7 +39,7 @@ def rounded(c, x0, y0, x1, y1, r, **kw):
 class HUD:
     SIZE = 170
 
-    def __init__(self, root: tk.Tk, on_click=None, show_idle=True, on_type=None):
+    def __init__(self, root: tk.Tk, on_click=None, show_idle=True, on_type=None, glass=True):
         self.root = root
         self.on_click = on_click
         self.on_type = on_type        # clic sur une bulle / « ✎ Écrire » / clic droit : écrire au lieu de parler
@@ -53,13 +57,18 @@ class HUD:
         w.overrideredirect(True)
         w.attributes("-topmost", True)
         w.configure(bg=BG)
-        try:
-            w.attributes("-transparentcolor", BG)
-        except tk.TclError:
-            pass
         sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
         self.W, self.H = 440, self.SIZE + 40
         w.geometry(f"{self.W}x{self.H}+{sw - self.W - 24}+{sh - self.H - 70}")
+        self.layer = None  # orbe en verre (vraie transparence) ; sinon ancien dessin Tk
+        if glass and sys.platform == "win32":
+            try:
+                from .layered import Layer
+                self.layer = Layer(w)
+            except Exception:
+                log.exception("orbe en verre indisponible : ancien dessin")
+        if self.layer is None:
+            self._classic_window(w)
         self.c = tk.Canvas(w, width=self.W, height=self.H, bg=BG, highlightthickness=0)
         self.c.pack()
         self.c.bind("<Button-1>", self._clicked)
@@ -71,6 +80,48 @@ class HUD:
         self._tick()
 
     note, note_until = "", 0.0
+
+    @staticmethod
+    def _classic_window(w):
+        try:
+            w.attributes("-transparentcolor", BG)
+        except tk.TclError:
+            pass
+
+    def _glass(self, idle):
+        """Une image de l'orbe en verre, affichée avec sa vraie transparence. False = repasser à l'ancien dessin."""
+        from . import orbe
+        cx, cy = self._center()
+        st, t = self.state, self.t
+        try:
+            if idle:
+                note = self.note if time.time() < self.note_until else ""
+                pen = bool(self.show_idle and self.on_type and time.time() < self.hover_until)
+                img, bb, pb = orbe.render(self.W, self.H, cx, cy, "idle", t, self.smooth, note=note,
+                                          show_orb=self.show_idle, pen=pen)
+            else:
+                busy, err = st in BUSY, st == "error"
+                label = (self.detail.upper()[:30] if st == "tool" and self.detail else LABELS.get(st, ""))
+                if busy:
+                    label += "." * (int(t * 4) % 4)
+                shake = 0.0
+                if err:
+                    left = self.error_until - time.time()
+                    shake = 4 * math.sin(t * 40) * max(0.0, left - (ERROR_SECONDS - 0.6)) / 0.6
+                img, bb, pb = orbe.render(self.W, self.H, cx, cy, st, t, self.smooth, text=self.text,
+                                          header=HEADERS.get(st), label=label, typed=bool(self.on_type), shake=shake)
+            self.layer.show(img)
+            self.bubble_box, self.pen_box = bb, pb
+            return True
+        except Exception:
+            log.exception("orbe en verre : retour à l'ancien dessin")
+            try:
+                self.layer.close()
+            except Exception:
+                pass
+            self.layer = None
+            self._classic_window(self.win)
+            return False
 
     @staticmethod
     def _inside(box, x, y):
@@ -163,10 +214,12 @@ class HUD:
         elif self.state == "idle":
             self.text = ""
             self.win.deiconify()
-            self._draw_idle(orb=self.show_idle)
+            if not (self.layer and self._glass(idle=True)):
+                self._draw_idle(orb=self.show_idle)
         else:
             self.win.deiconify()
-            self._draw()
+            if not (self.layer and self._glass(idle=False)):
+                self._draw()
         self.t += 0.06
         self.root.after(33, self._tick)
 
