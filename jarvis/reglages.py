@@ -568,10 +568,12 @@ def _r_outil(body):
     if not fn:
         return {"error": True, "msg": "Indisponible ici."}
     try:
-        fn()
+        res = fn()
     except Exception as e:
         log.exception("outil %s", what)
         return {"error": True, "msg": f"Impossible : {e}"}
+    if isinstance(res, str) and res:  # réponse à montrer dans les Réglages (ex. « Jarvis est à jour »)
+        return {"msg": res, "error": res.startswith("Impossible")}
     return {"msg": TOOL_MSG.get(what, "")}
 
 

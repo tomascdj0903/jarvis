@@ -71,10 +71,13 @@ def _later(body):
 def wait_alive(ev, step=0.05):
     """Attend l'événement en laissant vivre Tk (orbe, écran de démarrage). Avant, l'attente bloquait tout : au bout de
     5 s Windows remplaçait l'orbe par une copie figée « ne répond pas », avec un grand carré noir (vu le 18/12)."""
+    import threading
     try:
         import tkinter
     except ImportError:
-        ev.wait()
+        tkinter = None
+    if tkinter is None or threading.current_thread() is not threading.main_thread():
+        ev.wait()  # Tk ne se manipule que depuis le fil principal (bouton des Réglages : autre fil)
         return
     while not ev.wait(step):
         root = getattr(tkinter, "_default_root", None)

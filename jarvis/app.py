@@ -875,7 +875,7 @@ class Jarvis:
         # menu court (demande de Tomas) : le reste est dans Réglages › PC › Outils
         from . import reglages
         reglages.TOOLS.update({
-            "update": lambda: threading.Thread(target=self.check_update, args=(True,), daemon=True).start(),
+            "update": self.update_from_settings,  # réponse dans les Réglages, fenêtre en verre devant
             "rescan": lambda: rescan(None, None),
             "macros": lambda: (__import__("jarvis.macros", fromlist=["load"]).load(),
                                os.startfile(str(config.APP_DIR / "macros.json"))),
@@ -897,6 +897,35 @@ class Jarvis:
         icon = pystray.Icon("jarvis", Image.open(config.resource("assets/tray.png")), "J.A.R.V.I.S.", menu)
         icon.run_detached()
 
+    def update_from_settings(self) -> str:
+        """Bouton « Rechercher une mise à jour » des Réglages : la réponse s'affiche DANS les Réglages (avant : boîte
+        Windows ouverte derrière la fenêtre des Réglages, 18/12) ; s'il y en a une, la fenêtre en verre s'ouvre devant."""
+        from . import updater, __version__
+        info = updater.check()
+        if not info:
+            if getattr(updater.check, "failed", False):
+                return "Impossible de vérifier : GitHub ne répond pas (pas d'internet ?)."
+            return f"Jarvis est à jour (v{__version__})."
+        tag, url, notes = info
+        if not getattr(sys, "frozen", False):
+            return f"Nouvelle version {tag} disponible : relancez l'installateur (mode script)."
+
+        def run():
+            res = None
+            if not self.cfg.get("classic_settings"):
+                try:
+                    from . import maj
+                    res = maj.propose(tag, notes, __version__, url, updater.install)
+                except Exception:
+                    log.exception("fenêtre de mise à jour")
+            if res is None:  # pas de fenêtre web : l'ancienne boîte
+                self.root.after(0, lambda: self._ask_install(tag, url, notes))
+            elif res:
+                self.running = False
+                os._exit(0)
+        threading.Thread(target=run, daemon=True).start()
+        return f"Nouvelle version {tag} : la fenêtre de mise à jour s'ouvre."
+
     def check_update(self, manual=False):
         from . import updater, __version__
         info = updater.check()
@@ -905,20 +934,21 @@ class Jarvis:
                 self.root.after(0, lambda: messagebox.showinfo("J.A.R.V.I.S.", f"Jarvis est à jour (v{__version__})."))
             return
         tag, url, notes = info
+        self.root.after(0, lambda: self._ask_install(tag, url, notes))
 
-        def ask():
-            if messagebox.askyesno("J.A.R.V.I.S. — mise à jour",
-                                   f"Nouvelle version {tag} disponible (actuelle : v{__version__}).\n\n{notes}\n\nInstaller maintenant ?"):
-                try:
-                    if updater.install(url):
-                        self.running = False
-                        self.root.destroy()
-                        os._exit(0)
-                    else:
-                        messagebox.showinfo("J.A.R.V.I.S.", "Mode script : relance INSTALLER JARVIS.bat après avoir téléchargé la nouvelle version.")
-                except Exception as e:
-                    messagebox.showerror("J.A.R.V.I.S.", f"Échec de la mise à jour :\n{e}")
-        self.root.after(0, ask)
+    def _ask_install(self, tag, url, notes):
+        from . import updater, __version__
+        if messagebox.askyesno("J.A.R.V.I.S. — mise à jour",
+                               f"Nouvelle version {tag} disponible (actuelle : v{__version__}).\n\n{notes}\n\nInstaller maintenant ?"):
+            try:
+                if updater.install(url):
+                    self.running = False
+                    self.root.destroy()
+                    os._exit(0)
+                else:
+                    messagebox.showinfo("J.A.R.V.I.S.", "Mode script : relance INSTALLER JARVIS.bat après avoir téléchargé la nouvelle version.")
+            except Exception as e:
+                messagebox.showerror("J.A.R.V.I.S.", f"Échec de la mise à jour :\n{e}")
 
     def update_before_start(self) -> bool:
         """Vérifie les mises à jour avant de lancer quoi que ce soit. True = on quitte pour mettre à jour."""

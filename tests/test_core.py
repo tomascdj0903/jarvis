@@ -1089,6 +1089,38 @@ def test_tutoiement():
     print("tutoiement / vouvoiement OK")
 
 
+def test_maj_depuis_reglages():
+    """18/12 : « Rechercher une mise à jour » (Réglages › PC) ouvrait une boîte Windows DERRIÈRE les Réglages.
+    Maintenant : la réponse s'affiche dans les Réglages, et la fenêtre de mise à jour passe devant."""
+    import threading
+    from jarvis import reglages as RG, updater as UP, maj
+    RG.TOOLS["update"] = lambda: "Jarvis est à jour (v9)."
+    try:
+        assert RG._r_outil({"what": "update"}) == {"msg": "Jarvis est à jour (v9).", "error": False}
+        RG.TOOLS["update"] = lambda: "Impossible de vérifier : GitHub ne répond pas (pas d'internet ?)."
+        assert RG._r_outil({"what": "update"})["error"] is True
+        RG.TOOLS["update"] = lambda: None  # outil sans réponse : message habituel
+        assert RG._r_outil({"what": "update"})["msg"] == RG.TOOL_MSG["update"]
+    finally:
+        RG.TOOLS.pop("update", None)
+    old = UP.requests.get
+    UP.requests.get = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("hors ligne"))
+    try:
+        assert UP.check() is None and UP.check.failed is True, "hors ligne : PAS « à jour »"
+    finally:
+        UP.requests.get = old
+    ev, done = threading.Event(), []
+    t = threading.Thread(target=lambda: (maj.wait_alive(ev), done.append(1)))
+    t.start(); ev.set(); t.join(2)
+    assert done, "attente depuis un autre fil : jamais Tk (le bouton des Réglages n'est pas le fil principal)"
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis")
+    app = open(os.path.join(here, "app.py"), encoding="utf-8").read()
+    assert '"update": self.update_from_settings' in app and "def update_from_settings(self) -> str:" in app
+    web = open(os.path.join(here, "webui.py"), encoding="utf-8").read()
+    assert "bring_front(hwnd)" in web and "SetForegroundWindow" in web
+    print("mise à jour depuis les Réglages OK")
+
+
 if __name__ == "__main__":
     pass
 
@@ -3577,5 +3609,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

@@ -311,6 +311,17 @@ def center_window(hwnd):
     return pos
 
 
+def bring_front(hwnd):
+    """Passe la fenêtre DEVANT : ouverte par Jarvis (qui n'est pas au premier plan), Windows la laissait derrière la
+    fenêtre active, par exemple les Réglages (18/12). Brièvement « toujours au-dessus », puis fenêtre normale."""
+    import ctypes
+    u = ctypes.windll.user32
+    flags = 0x0001 | 0x0002 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+    u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags)  # HWND_TOPMOST
+    u.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)  # HWND_NOTOPMOST : reste devant, sans bloquer les autres
+    u.SetForegroundWindow(hwnd)
+
+
 def centered(win, work, margin=8):
     """(g, h, d, b) de la fenêtre et de la zone utile -> (x, y, largeur, hauteur) centrés, jamais plus grands que l'écran."""
     w = min(win[2] - win[0], work[2] - work[0] - 2 * margin)
@@ -337,6 +348,7 @@ def fenetre(page_url, title, w, h, mode=""):
             _dark_title(hwnd)
             if mode != "max":
                 center_window(hwnd)
+            bring_front(hwnd)
         except Exception:
             pass
     win.events.shown += shown

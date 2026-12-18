@@ -59,10 +59,13 @@ def native_arm64() -> bool:
 
 
 def check():
-    """Renvoie (version, url_zip, notes) si une version plus récente existe, sinon None."""
+    """Renvoie (version, url_zip, notes) si une version plus récente existe, sinon None.
+    check.failed = True quand GitHub n'a pas pu être joint (None ne veut alors PAS dire « à jour »)."""
+    check.failed = False
     try:
         r = requests.get(API, timeout=8, headers={"Accept": "application/vnd.github+json"})
         if r.status_code != 200:
+            check.failed = True
             return None
         d = r.json()
         tag = d.get("tag_name", "")
@@ -79,8 +82,11 @@ def check():
             check.sha_url = sums[0]["browser_download_url"] if sums else None
             return tag, url, (d.get("body") or "")[:400]
     except Exception:
-        pass
+        check.failed = True
     return None
+
+
+check.failed = False
 
 
 def install(url: str, progress=lambda p: None) -> bool:

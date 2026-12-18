@@ -218,6 +218,7 @@ $$(".tg").forEach(t => t.addEventListener("click", e => {
 $$(".inter").forEach(r => r.addEventListener("click", () => { const t = $(".tg", r); if (t) t.click(); }));
 $$("[data-act]").forEach(b => b.addEventListener("click", () => action(b)));
 $$("[data-outil]").forEach(b => b.addEventListener("click", async () => {
+  if (b.dataset.outil === "update") toast("Recherche d'une mise à jour…");  // la réponse arrive ici même
   const r = await api("reglages/outil", { what: b.dataset.outil });
   if (r.msg) toast(r.msg, !!r.error);
 }));
