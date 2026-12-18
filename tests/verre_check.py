@@ -31,8 +31,12 @@ def post(name, body=None):
     return json.loads(op.open(rq, timeout=10).read())
 
 
-def hwnd_of(pid, timeout=40):
+def hwnd_of(win, timeout=40):
     t0 = time.time()
+    while win.proc is None and not win.closed.is_set() and time.time() - t0 < 10:  # lancement en cours
+        time.sleep(0.05)
+    assert win.proc is not None, "aucune fenêtre lancée"
+    pid = win.proc.pid
     while time.time() - t0 < timeout:
         found = []
 
@@ -71,7 +75,7 @@ config.save = lambda c: saved.append(dict(c))
 for i, tab in enumerate(["general", "voix", "ia", "services", "telephone", "prive", "pc"]):
     res = []
     w = reglages.open_window(cfg, on_done=res.append, on_fail=lambda: res.append("ÉCHEC"), onglet=tab)
-    h = hwnd_of(w.proc.pid)
+    h = hwnd_of(w)
     assert w.kind == "webview", f"fenêtre {w.kind} au lieu de WebView2"
     shot(h, f"verre_{i + 1}_{tab}.png", wait=6 if tab == "pc" else 2.5)
     if i == 0:  # déjà ouverte : « Réglages » la remet devant, pas de 2e fenêtre
@@ -92,7 +96,7 @@ print("onglets : 7 captures OK")
 # 2. « Enregistrer » comme le ferait la page : config écrite, fenêtre fermée, Jarvis prévenu
 res = []
 w = reglages.open_window(cfg, on_done=res.append, onglet="general")
-hwnd_of(w.proc.pid)
+hwnd_of(w)
 time.sleep(2)
 st = post("reglages/state")
 v = dict(st["values"], user_name="Nico", sens=9)
@@ -119,10 +123,10 @@ out = []
 th = threading.Thread(target=lambda: out.append(maj.propose("v9.9.9", "## Nouveautés\n- Réglages en verre\n- Mise à jour animée",
                                                             "2.2.35", "u", fake_install)), daemon=True)
 th.start()
-while maj._etat is None or maj._etat.window is None or maj._etat.window.proc is None:
-    time.sleep(0.1)
+while maj._etat is None or maj._etat.window is None:
+    time.sleep(0.05)
 e = maj._etat
-h = hwnd_of(e.window.proc.pid)
+h = hwnd_of(e.window)
 assert e.window.kind == "webview"
 shot(h, "verre_maj_1_proposition.png", wait=2)
 assert post("maj/go")["ok"]
