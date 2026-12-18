@@ -27,17 +27,57 @@ def _dist(a, b):
     return prev[-1]
 
 
+_WAKE = {"core": "", "words": []}  # mot de réveil personnalisé (Réglages), sans accents
+
+
+def _plain(t: str) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFD", t.lower())
+    return "".join(c for c in t if unicodedata.category(c) != "Mn")
+
+
+def set_wake(name: str):
+    """Mot de réveil choisi : « Jarvis » reste toujours compris, le nom personnalisé en plus."""
+    from . import wake
+    core = wake.core_word(name or "")
+    _WAKE["core"] = "" if core in ("jarvis", "") else core
+    _WAKE["words"] = [w for w in wake.norm(name or "").split()] if _WAKE["core"] else []
+
+
+def wake_regex() -> str:
+    """Regex du nom personnalisé en tête de phrase (texte déjà sans accents), « » s'il n'y en a pas."""
+    import re
+    if not _WAKE["core"]:
+        return ""
+    name = r"\W+".join(re.escape(w) for w in _WAKE["words"] if w not in ("hey", "ok", "okay"))
+    return rf"^\W*((hey|he|eh|et|ok|oke|okay|dis|salut)\W+)?{name}\w?\b\W*"
+
+
 def has_wake_word(text: str) -> bool:
-    """Le mot « Jarvis » (ou une transcription approchante) dans les premiers mots."""
+    """Le mot « Jarvis » (ou le nom choisi, ou une transcription approchante) dans les premiers mots."""
     import re
     words = re.findall(r"[a-zà-ÿ]+", text.lower())[:6]
-    return any(w in WAKE_FORMS or (len(w) >= 5 and _dist(w, "jarvis") <= 2) for w in words)
+    if any(w in WAKE_FORMS or (len(w) >= 5 and _dist(w, "jarvis") <= 2) for w in words):
+        return True
+    core = _WAKE["core"]
+    return bool(core) and any(_dist(_plain(w), core) <= (2 if len(core) >= 6 else 1 if len(core) >= 4 else 0)
+                              for w in words)
 
 
 def strip_wake_word(text: str) -> str:
     import re
-    return re.sub(r"^\W*((hey|hé|he|eh|et|ok|okay|dis|salut)\W+)?\w*(jarvis|jervis|jarvi|service)\w*\W*", "", text,
-                  flags=re.I).strip() or text
+    t = re.sub(r"^\W*((hey|hé|he|eh|et|ok|okay|dis|salut)\W+)?\w*(jarvis|jervis|jarvi|service)\w*\W*", "", text,
+               flags=re.I).strip()
+    if t == text.strip() and _WAKE["core"]:
+        # le nom choisi, accents ignorés : on enlève autant de mots que le nom en compte (avec « hey » / « ok »)
+        words = text.split()
+        core = _WAKE["core"]
+        for k in range(1, min(len(_WAKE["words"]) + 1, len(words)) + 1):
+            last = re.sub(r"\W+", "", _plain(words[k - 1]))
+            if _dist(last, core) <= (2 if len(core) >= 6 else 1 if len(core) >= 4 else 0):
+                t = " ".join(words[k:]).strip()
+                break
+    return t or text
 
 
 def _privacy(text: str, cfg) -> str:

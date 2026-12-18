@@ -86,6 +86,9 @@ AIDE = {
     "VOTRE VILLE": "Pour la météo. Laissez vide : Jarvis devine la ville d'après la connexion internet.",
     "LANGUE": "La langue dans laquelle Jarvis vous répond.",
     "CARACTÈRE": "Le ton de Jarvis. « Cash » vanne et peut parler cru ; « Poli » vouvoie comme un majordome.",
+    "MOT DE RÉVEIL": "Le mot qui réveille Jarvis. « Hey Jarvis » est le plus fiable. Vous pouvez taper un autre nom "
+                     "(« Ordinateur », « Vendredi »…) puis « Tester » : petit modèle hors ligne téléchargé une fois. "
+                     "« Jarvis » au début d'une phrase marche toujours.",
     "RECONNAÎTRE MA VOIX": "Jarvis apprend votre voix en 20 secondes et ignore ensuite la télé, les vidéos et les "
                            "autres personnes. L'empreinte reste sur ce PC, jamais envoyée.",
     "TRANSCRIPTION": "Comment Jarvis transforme votre voix en texte. « Auto » est le meilleur choix : en ligne quand "
@@ -354,6 +357,15 @@ class Wizard:
 
         # ---- 4. votre voix ----
         section("Votre voix", "Jarvis peut n'obéir qu'à vous, et comprendre sans internet.")
+        label("MOT DE RÉVEIL")
+        from . import wake as _wake
+        wrow = tk.Frame(f, bg=C); wrow.pack(fill="x")
+        self.wakew = ttk.Combobox(wrow, values=_wake.CHOICES, style="J.TCombobox", font=("Segoe UI", 10))
+        self.wakew.set(_wake.current(cfg))
+        self.wakew.pack(side="left", fill="x", expand=True, ipady=4)
+        self._btn(wrow, "Tester", self.test_wake).pack(side="left", padx=(6, 0))
+        self.wstatus = status()
+        self.wstatus.config(text="Choisissez dans la liste ou tapez le nom de votre choix. « Jarvis » marche toujours en plus.")
         label("RECONNAÎTRE MA VOIX — TÉLÉ, VIDÉOS ET INVITÉS IGNORÉS")
         vrow0 = tk.Frame(f, bg=C); vrow0.pack(fill="x")
         self._btn(vrow0, "Apprendre ma voix", self.learn_voice).pack(side="left")
@@ -531,12 +543,12 @@ class Wizard:
         tk.Frame(f, bg=C, height=6).pack()
         checks_(((self.autostart, "Lancer Jarvis au démarrage de Windows (en arrière-plan)"),
                  (self.orb, "Afficher l'orbe de veille en bas à droite"),
-                 (self.conv, "Mode conversation : après une réponse, écouter la suite sans « Hey Jarvis »"),
+                 (self.conv, "Mode conversation : après une réponse, écouter la suite sans redire le mot de réveil"),
                  (self.duck, "Mettre la musique en pause pendant que Jarvis m'écoute"),
                  (self.brief, "Briefing du matin (météo, agenda, mails, rappels) au premier allumage entre 6 h et 11 h"),
                  (self.dpush, "Envoyer aussi les rappels et tâches répétées sur mon téléphone (Discord)")))
         srow = tk.Frame(f, bg=C); srow.pack(fill="x", pady=(8, 0))
-        tk.Label(srow, text="Sensibilité de « Hey Jarvis »", fg=WHITE, bg=C, font=("Segoe UI", 10)).pack(side="left")
+        tk.Label(srow, text="Sensibilité du mot de réveil", fg=WHITE, bg=C, font=("Segoe UI", 10)).pack(side="left")
         tk.Label(srow, text="plus", fg=GREY, bg=C, font=("Segoe UI", 8)).pack(side="right")
         self.sens = tk.Scale(srow, from_=1, to=10, orient="horizontal", bg=CYAN, fg=WHITE, troughcolor=FIELD,
                              activebackground=WHITE, highlightthickness=0, length=180, showvalue=False,
@@ -559,7 +571,7 @@ class Wizard:
                  (self.findex, "Apprendre les noms de mes fichiers pour les retrouver à la voix (jamais leur contenu, reste sur ce PC)"),
                  (self.logu, "Journal détaillé : enregistrer mes phrases (pour le débogage)")))
         tk.Label(f, justify="left", wraplength=WRAP, fg=GREY, bg=C, font=("Segoe UI", 9), anchor="w", text=(
-            "• « Hey Jarvis » est détecté sur ce PC : rien n'est envoyé tant que Jarvis ne s'est pas réveillé.\n"
+            "• Le mot de réveil est détecté sur ce PC : rien n'est envoyé tant que Jarvis ne s'est pas réveillé.\n"
             "• Après le réveil, la phrase (audio) est envoyée à Groq pour être transcrite et comprise.\n"
             "• « Regarde mon écran » envoie une capture à Groq, seulement quand vous le demandez.\n"
             "• Votre clé est chiffrée par Windows (lisible seulement par votre compte sur ce PC).\n"
@@ -829,6 +841,19 @@ class Wizard:
             self.w.after(0, lambda: self.astatus.config(text=msg[:140], fg=GREEN if ok else RED))
         threading.Thread(target=run, daemon=True).start()
 
+    def test_wake(self):
+        name = self.wakew.get().strip()
+        self.wstatus.config(text=f"Préparation de « {name} »… (1re fois : téléchargement d'environ 40 Mo)", fg=GREY)
+
+        def run():
+            from . import wake
+            try:
+                ok, msg = wake.check(self.cfg, name)
+            except Exception as e:
+                ok, msg = False, f"Erreur : {e}"
+            self.w.after(0, lambda: self.wstatus.config(text=msg[:200], fg=GREEN if ok else RED))
+        threading.Thread(target=run, daemon=True).start()
+
     def test_cours(self):
         self.cstatus.config(text="Lecture du planning des cours…", fg=GREY)
         cfg = dict(self.cfg, cours_key=self.ckey.get().strip())
@@ -950,6 +975,7 @@ class Wizard:
                         other_places=self.oplaces.get("1.0", "end").strip(),
                         devoirs_url=self.hwurl.get().strip(), devoirs_time=self.hwtime.get().strip() or "17:30",
                         devoirs_push=self.hwpush.get(), cours_key=self.ckey.get().strip(),
+                        wake_word=self.wakew.get().strip() or "Hey Jarvis",
                         stt_engine=self.stts[max(0, self.stt.current())][0],
                         language=self.langs[max(0, self.lang.current())][0],
                         personality=self.persos[max(0, self.perso.current())][0],

@@ -2379,8 +2379,118 @@ def test_bascule_gemini():
     print("bascule Groq -> Gemini OK")
 
 
+def test_mot_de_reveil():
+    """Mot de réveil au choix : « Hey Jarvis » / Alexa (openWakeWord) ou un nom personnalisé (Vosk, faux moteur ici)."""
+    import io, json as _json, zipfile, tempfile
+    from pathlib import Path
+    from jarvis import wake as W, util as U, router as R
+    assert W.norm("Ok Maison !") == "ok maison" and W.core_word("Hey Jarvis") == "jarvis" and W.core_word("Ok maison") == "maison"
+    assert W.builtin("hey  JARVIS") == "hey_jarvis" and W.builtin("Alexa") == "alexa" and W.builtin("Ordinateur") is None
+    assert W.current({}) == "Hey Jarvis" and W.current({"wake_word": "  "}) == "Hey Jarvis"
+    # le nom choisi est compris en tête de phrase (voix, écrit, Discord), « Jarvis » marche toujours
+    try:
+        U.set_wake("Ordinateur")
+        for t, rest in (("Ordinateur, ouvre Word", "ouvre Word"), ("ordinateurs ouvre word", "ouvre word"),
+                        ("Hey Jarvis, lance PNL", "lance PNL"), ("ouvre Word", "ouvre Word")):
+            assert U.strip_wake_word(t) == rest, (t, U.strip_wake_word(t))
+        assert U.has_wake_word("Ordinateur, ouvre Word") and U.has_wake_word("Jarvis ouvre Word")
+        assert not U.has_wake_word("ouvre Word")
+        assert R.clean("Ordinateur, ouvre Word") == "ouvre word" and R.clean("ouvre mon ordinateur") == "ouvre mon ordinateur"
+        U.set_wake("Ok maison")
+        assert U.strip_wake_word("oké maison mets du Jul") == "mets du Jul" and R.clean("ok maison mets du jul") == "mets du jul"
+    finally:
+        U.set_wake("Hey Jarvis")
+    assert U.wake_regex() == "" and U.strip_wake_word("Ordinateur, ouvre Word") == "Ordinateur, ouvre Word"
+
+    # faux Vosk : reconnaît la phrase quand le son « contient » le mot
+    class FakeModel:
+        def __init__(self, path): self.path = path
+        def vosk_model_find_word(self, w): return -1 if w == "friday" else 7
+    class FakeRec:
+        said = []
+        def __init__(self, model, rate, grammar): self.grammar = _json.loads(grammar); self.buf = ""
+        def AcceptWaveform(self, b): self.buf = FakeRec.said.pop(0) if FakeRec.said else ""; return bool(self.buf)
+        def PartialResult(self): return _json.dumps({"partial": self.buf})
+        def Result(self): return _json.dumps({"text": self.buf})
+        def Reset(self): self.buf = ""
+    fake = types.ModuleType("vosk"); fake.Model, fake.KaldiRecognizer, fake.SetLogLevel = FakeModel, FakeRec, lambda n: None
+    old_mod, old_dl = sys.modules.get("vosk"), W.download
+    sys.modules["vosk"] = fake
+    W.download = lambda lang, progress=None: Path("modele")
+    try:
+        import numpy as np
+        d = W.Detector({"wake_word": "Ok maison", "language": "fr"})
+        assert d.kind == "vosk" and d.verify and d.name == "Ok maison"
+        assert d.vosk.rec.grammar == ["ok maison", "[unk]"]
+        z = np.zeros(1280, dtype=np.int16)
+        FakeRec.said = ["[unk] [unk]", "ok", "maison [unk]", "ok maison"]
+        scores = [d.feed(z) for _ in range(4)]
+        assert scores == [0.0, 0.0, 0.0, 1.0] and not d.command_said, scores  # « maison » seul ne réveille pas
+        FakeRec.said = ["ok maison [unk] [unk]"]
+        assert d.feed(z) == 1.0 and d.command_said and d.preroll_s == 6.0  # commande dite dans la foulée
+        assert W.builtin("Jarvis") == "hey_jarvis"
+        assert W.check({"language": "fr"}, "Ordinateur")[0]
+        ok, msg = W.check({"language": "en"}, "Friday")
+        assert not ok and "dictionnaire" in msg, msg
+        assert W.check({}, "Alexa")[0] and not W.check({}, "Oh")[0]
+        # mot impossible : Jarvis ne devient jamais sourd, il repasse sur « Hey Jarvis »
+        oww = types.ModuleType("openwakeword"); om = types.ModuleType("openwakeword.model"); ou = types.ModuleType("openwakeword.utils")
+        class OWW:
+            def __init__(self, wakeword_models, inference_framework): self.models = wakeword_models
+            def predict(self, x): return {"hey_jarvis": 0.1}
+            def reset(self): pass
+        om.Model = OWW; ou.download_models = lambda names: None; oww.utils = ou; oww.model = om
+        saved = {k: sys.modules.get(k) for k in ("openwakeword", "openwakeword.model", "openwakeword.utils")}
+        sys.modules.update({"openwakeword": oww, "openwakeword.model": om, "openwakeword.utils": ou})
+        try:
+            d = W.Detector({"wake_word": "Friday", "language": "en"})
+            assert d.kind == "oww" and d.name == "Hey Jarvis" and d.oww.models == ["hey_jarvis"] and "dictionnaire" in d.error
+            assert W.Detector({"wake_word": "Alexa"}).oww.models == ["alexa"]
+            assert W.Detector({"wake_word": "Alexa"}).preroll_s == 1.5 and not W.Detector({}).command_said
+            sys.modules["vosk"] = None  # PC ARM : pas de Vosk
+            assert W.Detector({"wake_word": "Ordinateur"}).name == "Hey Jarvis"
+            assert "ARM" in W.check({}, "Ordinateur")[1]
+        finally:
+            for k, v in saved.items():
+                if v is None: sys.modules.pop(k, None)
+                else: sys.modules[k] = v
+    finally:
+        W.download = old_dl
+        if old_mod is None: sys.modules.pop("vosk", None)
+        else: sys.modules["vosk"] = old_mod
+    # archive piégée (chemin qui sort du dossier) : refusée
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("../../evil.txt", "x")
+    class R2:
+        headers = {"content-length": str(len(buf.getvalue()))}
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def raise_for_status(self): pass
+        def iter_content(self, n): yield buf.getvalue()
+    import requests as _rq
+    old_get, old_models = _rq.get, W.MODELS
+    W.MODELS = Path(tempfile.mkdtemp())
+    _rq.get = lambda *a, **k: R2()
+    try:
+        try:
+            W.download("fr"); raise AssertionError("archive piégée acceptée")
+        except ValueError:
+            pass
+        assert not (W.MODELS.parent.parent / "evil.txt").exists()
+    finally:
+        _rq.get, W.MODELS = old_get, old_models
+    # réglage + bulle d'aide + rechargement à chaud dans voice.py
+    src = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "settings.py"), encoding="utf-8").read()
+    assert 'label("MOT DE RÉVEIL")' in src and "wake_word=self.wakew.get()" in src
+    vsrc = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "voice.py"), encoding="utf-8").read()
+    assert "self.wake.feed(" in vsrc and "self.oww" not in vsrc and "self.wake.preroll_s" in vsrc and "preroll_command" in vsrc and "wake.current(self.cfg)" in vsrc
+    assert config.DEFAULTS["wake_word"] == "Hey Jarvis"
+    print("mot de réveil OK")
+
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

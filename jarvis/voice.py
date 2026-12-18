@@ -1,4 +1,4 @@
-"""Oreilles et voix : mot d'activation (openWakeWord « hey jarvis », local),
+"""Oreilles et voix : mot d'activation (local : openWakeWord, ou Vosk pour un nom choisi — wake.py),
 enregistrement de la commande, transcription (Whisper via Groq), synthèse (edge-tts)."""
 import asyncio
 import ctypes
@@ -35,13 +35,16 @@ class Voice:
         self.rejected = False       # dernière phrase : voix d'une autre personne (reconnaissance de voix)
         self.noise = 150.0          # bruit de fond mesuré en continu (calibrage automatique)
         self.stop_speech = threading.Event()
-        from openwakeword.model import Model
-        import openwakeword.utils
-        try:
-            openwakeword.utils.download_models(["hey_jarvis"])
-        except Exception:
-            pass
-        self.oww = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+        self.load_wake()
+
+    def load_wake(self):
+        """Mot de réveil choisi dans les Réglages (rechargé quand il change)."""
+        from . import wake
+        from .util import set_wake
+        self.wake_cfg = wake.current(self.cfg)
+        self.wake = wake.Detector(self.cfg)
+        self.wake_name = self.wake.name
+        set_wake(self.wake.name)
 
     # ---------- écoute ----------
     def _open(self):
@@ -49,13 +52,19 @@ class Voice:
                               dtype="int16", blocksize=CHUNK)
 
     def wait_for_wake(self):
-        """Bloque jusqu'à « Hey Jarvis » (ou déclenchement manuel).
+        """Bloque jusqu'au mot de réveil (« Hey Jarvis » ou celui des Réglages) ou un déclenchement manuel.
         Garde le flux ouvert et les 1,5 dernières secondes : la commande dite d'une traite n'est pas perdue."""
         import collections
-        self.oww.reset()
+        from . import wake
+        if getattr(self, "wake_cfg", None) != wake.current(self.cfg):
+            try:
+                self.load_wake()  # changé dans les Réglages
+            except Exception:
+                log.exception("mot de réveil")
+        self.wake.reset()
         self.trigger.clear()
         self.stream = self._open(); self.stream.start()
-        ring = collections.deque(maxlen=int(1.5 * RATE / CHUNK))
+        ring = collections.deque(maxlen=int(self.wake.preroll_s * RATE / CHUNK))
         n, hot = 0, 0
         thr = self.cfg["wake_threshold"]
         while True:
@@ -66,7 +75,7 @@ class Voice:
                 return "manual"
             if self.paused or self.speaking.is_set():
                 continue
-            score = max(self.oww.predict(data[:, 0]).values())
+            score = self.wake.feed(data[:, 0])
             self.last_score = max(self.last_score * 0.9, score)
             n += 1
             lvl = float(np.sqrt(np.mean(data.astype(np.float32) ** 2)))
@@ -78,8 +87,9 @@ class Voice:
             if score >= thr or hot >= 2:
                 peak = max(score, self.last_score)
                 # réveil incertain : on garde le mot de réveil dans l'audio pour le vérifier à la transcription
-                self.needs_verify = peak < max(0.5, thr * 2)
+                self.needs_verify = self.wake.verify or peak < max(0.5, thr * 2)
                 self.preroll = list(ring) if self.needs_verify else []
+                self.preroll_command = self.wake.command_said  # phrase déjà dite : on n'attend que le silence
                 return "wake"
 
     def record_command(self, max_s=9.0, silence_s=1.1, start_timeout=5.0) -> bytes:
@@ -89,7 +99,10 @@ class Voice:
         if own:
             st = self._open(); st.start()
         frames = list(getattr(self, "preroll", []))
-        silent, started = 0.0, False
+        silent, started = 0.0, bool(getattr(self, "preroll_command", False) and frames)
+        if frames and not started and getattr(getattr(self, "wake", None), "kind", "") == "vosk":
+            start_timeout = min(start_timeout, 3.0)  # la phrase est déjà dans le son gardé : pas 5 s d'attente
+        self.preroll_command = False
         t0 = time.time()
         try:
             while time.time() - t0 < max_s:
@@ -129,6 +142,10 @@ class Voice:
                 return stt_local.transcribe_wav(wav, self.cfg.get("language", "fr"))
             raise
 
+    def _wake_hint(self) -> str:
+        name = getattr(self, "wake_name", "Hey Jarvis")
+        return "" if "jarvis" in name.lower() else f"{name}, "
+
     def _transcribe_groq(self, wav: bytes) -> str:
         def post(model):
             return requests.post("https://api.groq.com/openai/v1/audio/transcriptions", timeout=30,
@@ -136,7 +153,7 @@ class Voice:
                                  files={"file": ("cmd.wav", wav, "audio/wav")},
                                  data={"model": model, "language": self.cfg["language"], "temperature": "0",
                                        # vocabulaire attendu : aide Whisper sur les noms d'applis et d'artistes
-                                       "prompt": "Jarvis, lance, mets, joue, ouvre, ferme, YouTube, YouTube Music, "
+                                       "prompt": f"{self._wake_hint()}Jarvis, lance, mets, joue, ouvre, ferme, YouTube, YouTube Music, "
                                                  "Spotify, Deezer, Discord, Chrome, PNL, Ninho, Jul, SCH, Stromae, "
                                                  "Aya Nakamura, Dua Lipa, The Weeknd, musique suivante, volume."})
         r = post(self.cfg["stt_model"])

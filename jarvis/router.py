@@ -5,6 +5,7 @@ import re
 import unicodedata
 
 from . import actions, config
+from .util import wake_regex
 
 
 def _norm(t: str) -> str:
@@ -28,14 +29,20 @@ ALIASES = [(r"\bcloud ?code\b", "claude code"), (r"\b(cloud|clode|clod|klode) (i
 FILLER = r"^(une |un |la |le |les |des |du |de la |de l'|l'|de )?(musique|chanson|son|sons|titre|morceau|clip|video|album|playlist)s? (de |d'|du |des )?"
 
 
+def _unwake(t: str) -> str:
+    t = re.sub(WAKE, "", t).strip()
+    custom = wake_regex()  # mot de réveil choisi dans les Réglages (« Ordinateur, ouvre Word »)
+    return re.sub(custom, "", t).strip() if custom else t
+
+
 def clean(text: str) -> str:
     t = _norm(text)
-    t = re.sub(WAKE, "", t).strip()
+    t = _unwake(t)
     for a, b in ALIASES:
         t = re.sub(a, b, t)
     for p in POLITE:
         t = re.sub(p, "", t).strip()
-    t = re.sub(WAKE, "", t).strip()
+    t = _unwake(t)
     w = t.split(" ", 1)
     if w and w[0] in INFINITIVES:
         t = INFINITIVES[w[0]] + (" " + w[1] if len(w) > 1 else "")

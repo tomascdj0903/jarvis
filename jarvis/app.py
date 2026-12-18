@@ -369,6 +369,12 @@ class Jarvis:
     def loop(self):
         from .voice import Voice
         try:
+            from . import wake
+            from .util import set_wake
+            set_wake(wake.current(self.cfg))  # « Ordinateur, ouvre Word » compris aussi à l'écrit et sur Discord
+        except Exception:
+            log.exception("mot de réveil")
+        try:
             self.voice = Voice(self.cfg, self.on_state)
         except Exception as e:
             log.exception("voice init")
@@ -421,7 +427,8 @@ class Jarvis:
         threading.Thread(target=self.hotkey_thread, daemon=True).start()
         hk = self.cfg.get("hotkey", "ctrl+alt+j").upper()
         self.say(f"Systèmes en ligne. À votre service, {self.cfg['user_name']}.")
-        self.hud.notify(f"Dites « Hey Jarvis », appuyez sur {hk} ou cliquez sur l'orbe. Cliquez sur cette bulle pour écrire.", 10)
+        ww = getattr(self.voice, "wake_name", "Hey Jarvis") if getattr(self, "voice", None) else "Hey Jarvis"
+        self.hud.notify(f"Dites « {ww} », appuyez sur {hk} ou cliquez sur l'orbe. Cliquez sur cette bulle pour écrire.", 10)
         self._voice_tip()
         fails, announced, follow_up = 0, False, False
         self._maybe_briefing()
@@ -602,7 +609,7 @@ class Jarvis:
             self.root.after(0, self.root.destroy)
 
         menu = pystray.Menu(
-            pystray.MenuItem("J.A.R.V.I.S. — dites « Hey Jarvis »", None, enabled=False),
+            pystray.MenuItem(lambda it: f"J.A.R.V.I.S. — dites « {(self.cfg.get('wake_word') or 'Hey Jarvis')} »", None, enabled=False),
             pystray.MenuItem("Écouter maintenant", lambda i, it: self.listen_now(), default=True),
             pystray.MenuItem("Afficher l'orbe de veille", toggle_orb, checked=lambda i: self.hud.show_idle),
             pystray.MenuItem("Micro en pause", pause,
@@ -732,13 +739,21 @@ def selftest() -> int:
         import numpy as np
         return f"score silence={max(m.predict(np.zeros(1280, dtype=np.int16)).values()):.3f}"
     step("openwakeword hey_jarvis", oww)
+    def vosk_test():  # mot de réveil au choix : moteur présent dans l'exe x64 (pas de version ARM64)
+        from . import wake
+        if __import__("platform").machine().upper() == "ARM64":
+            return "non disponible sur ARM64 (Hey Jarvis seulement)"
+        import vosk
+        vosk.SetLogLevel(-1)
+        return f"Vosk prêt ; « Ordinateur » -> {wake.core_word('Ok ordinateur')}"
+    step("mot de réveil personnalisé (Vosk)", vosk_test)
     step("chiffrement de la clé (DPAPI)", lambda: config._unprotect(config._protect("test")) == "test" or 1/0)
     step("architecture", lambda: ("ARM64 natif" if __import__("platform").machine().upper() == "ARM64" else
                                   __import__("platform").machine()) + (" sur PC ARM64" if __import__("jarvis.updater", fromlist=["x"]).native_arm64() else ""))
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()
@@ -846,7 +861,7 @@ def main():
         except Exception:
             pass
         messagebox.showinfo("J.A.R.V.I.S.", "Jarvis tourne déjà en arrière-plan.\n"
-                            "Dites « Hey Jarvis », Ctrl+Alt+J, ou clic droit sur l'icône près de l'horloge.")
+                            "Dites le mot de réveil, Ctrl+Alt+J, ou clic droit sur l'icône près de l'horloge.")
         return
     Jarvis().run()
 

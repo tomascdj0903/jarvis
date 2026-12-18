@@ -56,9 +56,13 @@ jobs:
           pip install -r requirements.txt
           pip uninstall -y onnxruntime
           pip install onnxruntime-directml
-          python -c "import openwakeword.utils as u; u.download_models(['hey_jarvis'])"
+          python -c "import openwakeword.utils as u; u.download_models(['hey_jarvis','alexa','hey_mycroft'])"
       - name: Test réel de la transcription locale (x64)
         run: python tests/stt_check.py
+      - name: Test réel du mot de réveil personnalisé (Vosk)
+        run: python tests/wake_check.py
+        env:
+          PYTHONIOENCODING: utf-8
       - name: Test réel du clic précis dans une appli Chrome (comme YouTube Music)
         run: python tests/ui_check.py
       - name: Test réel des outils PC (état, démarrage, presse-papiers, nettoyage, déplacement)
@@ -85,7 +89,7 @@ jobs:
           $oww = (python -c "import openwakeword,os;print(os.path.dirname(openwakeword.__file__))").Trim()
           pyinstaller --noconfirm --clean --windowed --name Jarvis `
             --icon assets\jarvis.ico --add-data "assets;assets" --add-data "$oww;openwakeword" `
-            --collect-all onnxruntime --collect-all winrt --collect-all edge_tts --collect-all sounddevice --collect-all uiautomation --collect-submodules comtypes `
+            --collect-all onnxruntime --collect-all winrt --collect-all edge_tts --collect-all sounddevice --collect-all uiautomation --collect-all vosk --collect-submodules comtypes `
             --hidden-import pystray._win32 --collect-submodules jarvis run_jarvis.py
       - name: Auto-test du .exe (tout est-il bien embarqué ?)
         shell: pwsh
@@ -149,7 +153,7 @@ jobs:
           pip install -r requirements.txt
           pip uninstall -y onnxruntime
           pip install onnxruntime-qnn
-          python -c "import openwakeword.utils as u; u.download_models(['hey_jarvis'])"
+          python -c "import openwakeword.utils as u; u.download_models(['hey_jarvis','alexa','hey_mycroft'])"
       - name: Test réel de la transcription locale (ARM64)
         run: python tests/stt_check.py
       - name: Construire Jarvis.exe (ARM64)

@@ -49,6 +49,7 @@ DEFAULTS = {
     "install_id": "",   # poli | complice | cash
     "user_name": "Monsieur",
     "wake_threshold": 0.35,
+    "wake_word": "Hey Jarvis",
     "show_idle_orb": True,
     "input_device": None,
     "music_service": "youtube",

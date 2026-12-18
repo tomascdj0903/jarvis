@@ -51,7 +51,7 @@ def show(root):
     w.geometry("560x640")
 
     tk.Label(w, text="CE QUE JE SAIS FAIRE", fg=CYAN, bg=BG, font=("Segoe UI Black", 15)).pack(anchor="w", padx=18, pady=(14, 0))
-    tk.Label(w, text="Dites « Hey Jarvis » puis une de ces phrases, ou écrivez-la (clic sur l'orbe).",
+    tk.Label(w, text="Dites le mot de réveil (« Hey Jarvis ») puis une de ces phrases, ou écrivez-la (clic sur l'orbe).",
              fg=GREY, bg=BG, font=("Segoe UI", 9)).pack(anchor="w", padx=18, pady=(0, 8))
     box = tk.Text(w, bg=CARD, fg=WHITE, relief="flat", font=("Segoe UI", 10), wrap="word", padx=14, pady=10,
                   highlightthickness=0, cursor="arrow")
