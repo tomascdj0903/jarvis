@@ -987,6 +987,108 @@ def test_journal_recherche_micro():
     print("journal : recherche internet et micro OK")
 
 
+def test_rotation_ia():
+    """Demande de Tomas (18/12) : chez Groq aussi, un modèle à court passe la main au suivant (chacun a son quota),
+    et Ollama (IA locale) passe en premier quand il tourne sur le PC ; trop lent ou planté = l'IA en ligne prend
+    le relais, sans le refaire attendre la minute suivante."""
+    import json as _j, requests as rq
+    from jarvis import brain
+    calls = []
+
+    class R:
+        def __init__(self, code, body):
+            self.status_code, self.ok, self.body, self.headers = code, code == 200, body, {}
+            self.text = _j.dumps(body)
+        def json(self):
+            return self.body
+    tags = {"models": [{"name": "qwen2.5:3b"}]}
+    state = {"ollama": "absent"}
+
+    def get(url, **k):
+        if "11434" in url:
+            if state["ollama"] == "absent":
+                raise rq.ConnectionError("rien sur 11434")
+            return R(200, tags)
+        return R(200, {"data": [{"id": m} for m in brain.PREFERRED]})
+
+    def post(url, json=None, **k):
+        calls.append((url.split("/")[2], (json or {}).get("model")))
+        if "11434" in url:
+            if state["ollama"] == "lent":
+                raise rq.Timeout("trop lent")
+            return R(200, {"choices": [{"message": {"content": "Réponse locale."}}]})
+        if json["model"] == "openai/gpt-oss-120b":
+            return R(429, {"error": {"message": "Rate limit reached on tokens per day (TPD)"}})
+        return R(200, {"choices": [{"message": {"content": f"Réponse de {json['model']}."}}]})
+    old = (brain.requests.post, brain.requests.get)
+    brain.requests.post, brain.requests.get = post, get
+    brain._COOL.clear()
+    try:
+        cfg = dict(config.DEFAULTS, groq_api_key="g", llm_model="openai/gpt-oss-120b")
+        b = brain.Brain(cfg, print, lambda q: True)
+        assert b.ask("bonjour") == "Réponse de llama-3.3-70b-versatile.", "Groq : modèle suivant quand l'un est à court"
+        assert b.cfg["llm_model"] == "openai/gpt-oss-120b", "le modèle choisi dans les réglages reste le même"
+        left = brain._COOL[("Groq", "openai/gpt-oss-120b")] - __import__("time").time()
+        assert 3000 < left <= 3600, "quota du jour : mis de côté une heure"
+        calls.clear()
+        assert b.ask("et maintenant ?") == "Réponse de llama-3.3-70b-versatile."
+        assert ("api.groq.com", "openai/gpt-oss-120b") not in calls, "modèle à court sauté directement"
+        state["ollama"] = "là"  # Ollama installé et lancé : il répond en premier
+        calls.clear()
+        assert b.ask("salut") == "Réponse locale." and calls[0][0].startswith("127.0.0.1"), calls
+        assert not any(h == "api.groq.com" for h, _ in calls), "Groq pas appelé"
+        b.cfg["ollama_first"] = False
+        assert b.ask("salut") == "Réponse de llama-3.3-70b-versatile.", "option décochée : Ollama en dernier secours"
+        b.cfg["ollama_first"] = True
+        state["ollama"] = "lent"
+        assert b.ask("salut") == "Réponse de llama-3.3-70b-versatile.", "Ollama trop lent : l'IA en ligne répond"
+        calls.clear()
+        b.ask("encore")
+        assert not any(h.startswith("127.0.0.1") for h, _ in calls), "Ollama en panne : pas réessayé la minute suivante"
+    finally:
+        brain.requests.post, brain.requests.get = old
+        brain._COOL.clear()
+    print("rotation des IA (Ollama, Groq, Gemini) OK")
+
+
+def test_tutoiement():
+    """Demande de Tomas (18/12) : choisir tutoiement / vouvoiement dans Réglages › Vous (IA + phrases toutes faites)."""
+    from jarvis.util import tutoyer, adapt_address
+    from jarvis import brain, reglages as RG
+    cases = {
+        "Vous avez 2 nouveaux mails.": "Tu as 2 nouveaux mails.",
+        "Je dois fermer Word. Vous confirmez ?": "Je dois fermer Word. Tu confirmes ?",
+        "Voulez-vous que je l'ouvre ?": "Veux-tu que je l'ouvre ?",
+        "Avez-vous une clé ?": "As-tu une clé ?",
+        "La musique ne démarre pas : appuyez sur lecture, ou dites « lecture ».":
+            "La musique ne démarre pas : appuie sur lecture, ou dis « lecture ».",
+        "C'est noté, l'adresse de votre école : Nice. Si ce n'est pas ça, corrigez dans Réglages.":
+            "C'est noté, l'adresse de ton école : Nice. Si ce n'est pas ça, corrige dans Réglages.",
+        "Je n'ai pas encore la liste de vos fichiers.": "Je n'ai pas encore la liste de tes fichiers.",
+        "Pour aller à l'école depuis chez vous, 43 min.": "Pour aller à l'école depuis chez toi, 43 min.",
+        "Je vous l'ouvre.": "Je te l'ouvre.", "Votre musique est en pause.": "Ta musique est en pause.",
+        "Votre micro est coupé.": "Ton micro est coupé.", "Que puis-je faire pour vous ?": "Que puis-je faire pour toi ?",
+        "Il fait 12 degrés à Nice, assez frais.": "Il fait 12 degrés à Nice, assez frais.",
+        "Vous pouvez dire « aide ».": "Tu peux dire « aide ».", "Réessayez dans une minute.": "Réessaie dans une minute.",
+    }
+    for a, b in cases.items():
+        assert tutoyer(a) == b, (a, tutoyer(a))
+    cfg = dict(config.DEFAULTS)
+    assert cfg["address"] == "auto" and adapt_address("Vous avez 2 mails.", cfg) == "Vous avez 2 mails."
+    assert adapt_address("Vous avez 2 mails.", dict(cfg, address="tu")) == "Tu as 2 mails."
+    assert adapt_address("You have mail.", dict(cfg, address="tu", language="en")) == "You have mail."
+    b = brain.Brain(dict(cfg, address="tu", groq_api_key="x"), print, lambda q: True)
+    assert "Tutoie TOUJOURS" in b._system()
+    b.cfg["address"] = "vous"
+    assert "Vouvoie TOUJOURS" in b._system()
+    assert "address" in RG.CHOICE_KEYS and [k for k, _ in RG.ADDRESS] == ["auto", "tu", "vous"]
+    html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "web", "reglages.html"), encoding="utf-8").read()
+    assert 'data-k="address" data-list="address"' in html
+    app_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    assert "text = adapt_address(text, self.cfg)" in app_src
+    print("tutoiement / vouvoiement OK")
+
+
 if __name__ == "__main__":
     pass
 
@@ -2584,14 +2686,14 @@ def test_bascule_gemini():
     G.requests.get = lambda *a, **k: R(200, {"models": [{"name": "models/gemini-flash-latest", "supportedGenerationMethods": ["generateContent"]}]})
     brain._COOL.clear(); G._chains.clear(); G._dead.clear()
     try:
-        b = brain.Brain(dict(config.DEFAULTS, groq_api_key="g", gemini_api_key="AIzaTEST"), print, lambda q: True)
+        b = brain.Brain(dict(config.DEFAULTS, groq_api_key="g", gemini_api_key="AIzaTEST", ollama_first=False), print, lambda q: True)
         got = []
         b._run_tool = lambda n, a: got.append((n, a)) or "Facture EDF de Léa."
         t0 = __import__("time").time()
         assert b.ask("lis mon dernier mail") == "Dernier mail : facture EDF."
         assert __import__("time").time() - t0 < 2, "attente inutile sur Groq alors qu'un secours existe"
         assert got == [("read_mail", {})], got  # « sender: null » retiré avant d'appeler l'outil
-        assert calls.count("api.groq.com") == 1, calls
+        assert 1 <= calls.count("api.groq.com") <= len(brain.PREFERRED), calls  # chaque modèle Groq essayé une fois
         calls.clear()
         assert b.ask("salut") == "Bonjour !"
         assert "api.groq.com" not in calls, calls  # Groq saturé : sauté pendant une minute
@@ -3475,5 +3577,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

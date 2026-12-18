@@ -138,3 +138,75 @@ def split_for_speech(text: str, short=140, first_min=25, size=220) -> list:
     if cur:
         chunks.append(cur)
     return chunks
+
+
+# ---------- tutoiement (réglage « address ») ----------
+# Les phrases toutes faites de Jarvis sont écrites au « vous » ; avec « Tutoiement », elles passent au « tu ».
+# L'IA, elle, reçoit la consigne directement (brain._system).
+_TU_VERBS = [  # (forme « vous », forme « tu »), essayées avant la règle générale « vous …ez » -> « tu …es »
+    ("avez-vous", "as-tu"), ("êtes-vous", "es-tu"), ("savez-vous", "sais-tu"), ("voyez-vous", "vois-tu"),
+    ("faites-vous", "fais-tu"), ("voulez-vous", "veux-tu"), ("pouvez-vous", "peux-tu"), ("souhaitez-vous", "souhaites-tu"),
+    ("vous avez", "tu as"), ("vous n'avez", "tu n'as"), ("vous êtes", "tu es"), ("vous n'êtes", "tu n'es"),
+    ("vous pouvez", "tu peux"), ("vous voulez", "tu veux"), ("vous devez", "tu dois"), ("vous allez", "tu vas"),
+    ("vous faites", "tu fais"), ("vous dites", "tu dis"), ("vous venez", "tu viens"), ("vous voyez", "tu vois"),
+    ("vous savez", "tu sais"), ("vous prenez", "tu prends"), ("vous mettez", "tu mets"), ("vous recevez", "tu reçois"),
+    ("vous ne pouvez", "tu ne peux"), ("vous ne voulez", "tu ne veux"),
+]
+_TU_IMPERATIVE = {
+    "dites": "dis", "redites": "redis", "cliquez": "clique", "appuyez": "appuie", "vérifiez": "vérifie",
+    "réessayez": "réessaie", "essayez": "essaie", "cochez": "coche", "décochez": "décoche", "ouvrez": "ouvre",
+    "corrigez": "corrige", "attendez": "attends", "installez": "installe", "choisissez": "choisis",
+    "patientez": "patiente", "relancez": "relance", "ajoutez": "ajoute", "branchez": "branche", "indiquez": "indique",
+    "précisez": "précise", "répétez": "répète", "allez": "va", "parlez": "parle", "regardez": "regarde",
+    "collez": "colle", "copiez": "copie", "tapez": "tape", "écrivez": "écris", "donnez": "donne", "lancez": "lance",
+    "activez": "active", "autorisez": "autorise", "renseignez": "renseigne", "remplissez": "remplis",
+    "fermez": "ferme", "excusez": "excuse", "rapprochez": "rapproche", "reformulez": "reformule",
+}
+_MASC_E = {"message", "téléphone", "compte", "programme", "problème", "système", "groupe", "service", "site", "mode",
+           "code", "nombre", "titre", "modèle", "rendez-vous", "fichier", "dossier", "journal", "ordinateur", "micro",
+           "casque", "écran", "navigateur", "réglage", "cache", "disque", "bureau", "agenda", "trajet", "volume",
+           "historique", "calendrier", "anniversaire", "domicile", "logiciel", "jeu", "lien", "mot", "nom", "prénom"}
+
+
+def _cap(src, dst):
+    return dst[:1].upper() + dst[1:] if src[:1].isupper() else dst
+
+
+def _ton(word):
+    w = word.lower()
+    if w[:1] in "aeéèêiîoôuûh":
+        return "ton"
+    fem = w not in _MASC_E and (w.endswith(("e", "ion", "té")) or w in {"voix", "clé"})
+    return "ta" if fem else "ton"
+
+
+def tutoyer(text: str) -> str:
+    """« Vous avez 2 mails, dites « lis-les » pour votre résumé » -> « Tu as 2 mails, dis « lis-les » pour ton résumé »."""
+    import re
+    if not text or "vous" not in text.lower() and "votre" not in text.lower() and "vos " not in text.lower() \
+            and not any(re.search(rf"\b{v}\b", text, re.I) for v in _TU_IMPERATIVE):
+        return text
+    t = text
+    for a, b in _TU_VERBS:
+        t = re.sub(rf"\b{re.escape(a)}\b", lambda m, b=b: _cap(m.group(0), b), t, flags=re.I)
+    t = re.sub(r"\b(vous)\s+confirmez\b", lambda m: _cap(m.group(1), "tu confirmes"), t, flags=re.I)
+    t = re.sub(r"\b(chez|pour|avec|à|de|sans|comme|après|avant|sur) vous\b", r"\1 toi", t, flags=re.I)
+    t = re.sub(r"\b(je|il|elle|on|ça|cela) vous\b", r"\1 te", t, flags=re.I)
+    t = re.sub(r"\bvous\s+(\w+?)ez\b", lambda m: _cap(m.group(0), f"tu {m.group(1)}es"), t, flags=re.I)
+    t = re.sub(r"\b(\w+)ez-vous\b", lambda m: _cap(m.group(0), f"{m.group(1)}es-tu"), t, flags=re.I)
+    for a, b in _TU_IMPERATIVE.items():
+        t = re.sub(rf"\b{a}\b", lambda m, b=b: _cap(m.group(0), b), t, flags=re.I)
+    t = re.sub(r"\bvotre\s+([\wéèêàâîôûç'-]+)", lambda m: _cap(m.group(0), f"{_ton(m.group(1))} {m.group(1)}"), t, flags=re.I)
+    t = re.sub(r"\bvos\b", lambda m: _cap(m.group(0), "tes"), t, flags=re.I)
+    t = re.sub(r"\bvous\b", lambda m: _cap(m.group(0), "tu"), t, flags=re.I)
+    return t
+
+
+def adapt_address(text: str, cfg) -> str:
+    """Applique le réglage « Tutoiement » aux phrases toutes faites (français seulement)."""
+    if (cfg or {}).get("address") == "tu" and (cfg or {}).get("language", "fr") == "fr":
+        try:
+            return tutoyer(text)
+        except Exception:
+            return text
+    return text

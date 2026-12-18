@@ -5,6 +5,7 @@ import json
 
 import logging
 import re
+import time
 from pathlib import Path
 
 import requests
@@ -320,7 +321,10 @@ class Brain:
     def _system(self):
         return (
             "Tu es J.A.R.V.I.S., l'assistant personnel de l'utilisateur sur son PC Windows, dans le style du Jarvis d'Iron Man. "
-            + self.PERSO.get(self.cfg.get("personality", "cash"), self.PERSO["cash"]) +
+            + self.PERSO.get(self.cfg.get("personality", "cash"), self.PERSO["cash"])
+            + {"tu": " Tutoie TOUJOURS l'utilisateur (« tu », « ton », « tes »), jamais de vouvoiement.",
+               "vous": " Vouvoie TOUJOURS l'utilisateur (« vous », « votre »), jamais de tutoiement."}.get(
+                self.cfg.get("address", "auto"), "") +
             f" Tu t'adresses à lui en l'appelant « {self.cfg['user_name']} » (pas à chaque phrase). "
             "Ne termine JAMAIS par une question de remplissage (« Que puis-je faire d'autre ? », « Autre chose ? ») : "
             "pose une question seulement si tu as vraiment besoin d'une précision. "
@@ -371,10 +375,19 @@ class Brain:
         return requests.post(API_URL, timeout=30, headers=self._headers(), json=body)
 
     def _call(self, messages, tools=True):
-        """Groq d'abord ; si quota épuisé, panne ou réseau coupé : Gemini puis OpenRouter (si clés fournies).
-        Groq saturé (429) : on le saute pendant une minute et on va DIRECTEMENT au secours (pas 7 s d'attente)."""
+        """Ollama (IA locale) d'abord s'il tourne sur ce PC (option « ollama_first », choix de Tomas 18/12), puis Groq
+        (chaque modèle Groq a son propre quota : on passe au suivant quand l'un est à court), puis Gemini (tous ses
+        modèles, Flash-Lite compris) et OpenRouter. Groq tout entier saturé : sauté une minute."""
         import time
         errors = []
+        if self.cfg.get("ollama_first", True):
+            try:
+                return self._call_ollama(messages, tools, timeout=45)
+            except NoOllama:
+                pass  # pas d'Ollama sur ce PC : cas normal, rien à dire
+            except Exception as e:
+                errors.append(f"Ollama: {str(e)[:120]}")
+                log.warning("IA locale Ollama indisponible : %s", str(e)[:200])
         others = any((self.cfg.get(p["key"]) or "").strip() for p in PROVIDERS[1:])
         for prov in PROVIDERS:
             key = (self.cfg.get(prov["key"]) or "").strip()
@@ -399,12 +412,13 @@ class Brain:
                 if "401" in str(e) and prov["name"] == "Groq" and len(errors) == 1 and not any(
                         self.cfg.get(p["key"]) for p in PROVIDERS[1:]):
                     raise
-        try:  # dernier secours, sans internet : une IA locale Ollama, si elle est installée sur ce PC
-            return self._call_ollama(messages, tools)
-        except NoOllama:
-            pass
-        except Exception as e:
-            errors.append(f"Ollama: {e}")
+        if not self.cfg.get("ollama_first", True):
+            try:  # dernier secours, sans internet : une IA locale Ollama, si elle est installée sur ce PC
+                return self._call_ollama(messages, tools)
+            except NoOllama:
+                pass
+            except Exception as e:
+                errors.append(f"Ollama: {e}")
         raise GroqError(" | ".join(errors) or "aucune clé d'IA configurée")
 
     def _ollama_model(self, base):
@@ -424,17 +438,24 @@ class Brain:
                     return n
         return names[0]
 
-    def _call_ollama(self, messages, tools=True):
+    def _call_ollama(self, messages, tools=True, timeout=90):
         base = (self.cfg.get("ollama_url") or "http://127.0.0.1:11434").rstrip("/")
+        if _COOL.get("Ollama", 0) > time.time():
+            raise NoOllama()  # en panne il y a moins d'une minute : on ne le refait pas attendre à chaque phrase
         model = self._ollama_model(base)
         body = {"model": model, "messages": messages, "temperature": 0.4, "max_tokens": 250, "stream": False}
         if tools:
             body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
-        r = requests.post(base + "/v1/chat/completions", json=body, timeout=90)
-        if r.status_code == 400 and tools and "tool" in r.text.lower():
-            body.pop("tools"); body.pop("tool_choice")  # modèle local sans appel d'outils : réponse parlée seule
-            r = requests.post(base + "/v1/chat/completions", json=body, timeout=90)
+        try:
+            r = requests.post(base + "/v1/chat/completions", json=body, timeout=timeout)
+            if r.status_code == 400 and tools and "tool" in r.text.lower():
+                body.pop("tools"); body.pop("tool_choice")  # modèle local sans appel d'outils : réponse parlée seule
+                r = requests.post(base + "/v1/chat/completions", json=body, timeout=timeout)
+        except requests.RequestException as e:
+            _COOL["Ollama"] = time.time() + 60  # trop lent ou planté : l'IA en ligne prend le relais une minute
+            raise GroqError(f"Ollama : {e.__class__.__name__}")
         if r.status_code >= 400:
+            _COOL["Ollama"] = time.time() + 60
             raise GroqError(f"{r.status_code} {r.text[:120]}")
         log.info("IA locale Ollama utilisée (%s)", model)
         return r.json()["choices"][0]["message"]
@@ -457,7 +478,47 @@ class Brain:
                 break
         raise GroqError(last or "échec")
 
+    def _groq_models(self):
+        """Modèles Groq de ce compte à essayer à tour de rôle : celui des réglages d'abord, puis PREFERRED."""
+        if not hasattr(self, "_groq_ids"):
+            try:
+                r = requests.get(MODELS_URL, headers=self._headers(), timeout=10)
+                self._groq_ids = {m["id"] for m in r.json().get("data", []) if m.get("active", True)} if r.ok else set()
+            except Exception:
+                self._groq_ids = set()
+        first = self.cfg.get("llm_model")
+        rest = [m for m in PREFERRED if m != first and (not self._groq_ids or m in self._groq_ids)]
+        return [first] + rest
+
     def _call_groq(self, messages, tools=True, quick=False):
+        """Un modèle Groq à court de quota (429) est mis de côté (1 min, ou 1 h pour le quota du jour) et le suivant
+        prend le relais : chez Groq chaque modèle a SON quota gratuit."""
+        import time
+        main = self.cfg["llm_model"]
+        last, current = None, main
+        try:
+            order = self._groq_models()
+            ready = [m for m in order if _COOL.get(("Groq", m), 0) <= time.time()]
+            for model in ready or order[:1]:  # tous en pause : on réessaie quand même le principal (jamais d'échec sans essai)
+                self.cfg["llm_model"] = current = model  # le temps de cet appel seulement (remis dans finally)
+                try:
+                    msg = self._call_groq_one(messages, tools, quick=True)
+                    if model != main:
+                        log.info("Groq : %s à court, réponse de %s", main, model)
+                    return msg
+                except GroqError as e:
+                    last = e
+                    if not str(e).startswith("429"):
+                        raise
+                    day = any(w in str(e).lower() for w in ("per day", "tpd", "rpd", "daily"))
+                    _COOL[("Groq", model)] = time.time() + (3600 if day else 60)
+                    log.warning("Groq %s à court (%s) : modèle suivant", model, "quota du jour" if day else "1 min")
+        finally:
+            if self.cfg["llm_model"] == current:  # (un modèle retiré remplacé par pick_model reste remplacé)
+                self.cfg["llm_model"] = main
+        raise last or GroqError("429 : tous les modèles Groq sont à court")
+
+    def _call_groq_one(self, messages, tools=True, quick=False):
         import time
         r = self._post(messages, tools)
         for wait in (2, 5):  # quota momentané : on patiente un peu au lieu d'échouer (sauf si un secours existe)
@@ -474,7 +535,7 @@ class Brain:
             from . import config
             new = self.pick_model()
             self.cfg["llm_model"] = new
-            config.save(self.cfg)
+            config.save(dict(config.load(), llm_model=new))
             r = self._post(messages, tools)
         if r.status_code >= 400:
             try:

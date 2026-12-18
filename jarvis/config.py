@@ -46,7 +46,9 @@ DEFAULTS = {
     "language": "fr",
     "personality": "cash",
     "send_reports": True,    # erreurs récurrentes anonymes -> aident à corriger Jarvis
-    "send_journal_auto": True,  # à chaque erreur, le journal masqué part aussi (au plus 1 par quart d'heure)
+    "send_journal_auto": True,
+    "ollama_first": True,
+    "address": "auto",  # « tu » / « vous » / « auto » (selon le caractère de Jarvis)  # IA locale Ollama en premier quand elle tourne sur ce PC (sinon : Groq, Gemini…)  # à chaque erreur, le journal masqué part aussi (au plus 1 par quart d'heure)
     "install_id": "",   # poli | complice | cash
     "user_name": "Monsieur",
     "wake_threshold": 0.35,

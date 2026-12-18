@@ -551,6 +551,8 @@ class Jarvis:
         self.hud.set("error", 0, f"Erreur : {str(msg)[:100]}")
 
     def say(self, text):
+        from .util import adapt_address
+        text = adapt_address(text, self.cfg)  # réglage « Tutoiement » : les phrases toutes faites passent au « tu »
         if getattr(self._ctx, "quiet", False):  # commande venue du téléphone : la réponse part dans Discord
             log.info("JARVIS (téléphone): %s", _privacy(text, self.cfg))
             self._ctx.said.append(text)

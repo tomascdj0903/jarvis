@@ -117,6 +117,8 @@ header { flex-wrap: wrap; }
           <h2>Vous</h2><p class="sous">Comment Jarvis vous parle.</p>
           <label class="lb" data-label="COMMENT DOIS-JE VOUS APPELER ?" for="f-nom"></label>
           <input class="champ" id="f-nom" data-k="user_name" placeholder="Votre prénom, Monsieur, Boss…">
+          <label class="lb" data-label="TUTOIEMENT OU VOUVOIEMENT" for="f-tu"></label>
+          <select id="f-tu" data-k="address" data-list="address"></select>
           <label class="lb" data-label="VOTRE VILLE (MÉTÉO) — VIDE = POSITION AUTOMATIQUE" for="f-ville"></label>
           <input class="champ" id="f-ville" data-k="home_city" placeholder="Ex. : Nice">
         </div>
@@ -197,6 +199,7 @@ header { flex-wrap: wrap; }
           <p class="st" id="st-gemini"></p>
           <span class="sous">OpenRouter</span>
           <div class="ligne"><div class="mdp"><input class="champ" type="password" data-k="openrouter_api_key" aria-label="Clé OpenRouter" spellcheck="false"></div><button class="btn o" data-open="openrouter">Obtenir</button></div>
+          <div class="inter"><span>IA locale Ollama en premier quand elle tourne sur ce PC (gratuite, sans quota ; sinon Groq puis Gemini)</span><button class="tg" data-k="ollama_first" aria-label="Ollama en premier"></button></div>
         </div>
       </section>
 

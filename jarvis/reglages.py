@@ -14,6 +14,8 @@ from . import config, webui
 log = logging.getLogger("jarvis")
 
 LANGS = [("fr", "Français"), ("pt", "Português"), ("en", "English")]
+ADDRESS = [("auto", "Automatique — selon le caractère"), ("tu", "Tutoiement — Jarvis te dit « tu »"),
+           ("vous", "Vouvoiement — Jarvis vous dit « vous »")]
 PERSOS = [("poli", "Poli — majordome classique, vouvoiement"),
           ("complice", "Complice — humour, taquin, tutoie si vous tutoyez"),
           ("cash", "Cash — du répondant, parle cru, vannes et gros mots s'il le faut")]
@@ -35,6 +37,8 @@ AIDE = {
     "COMMENT DOIS-JE": "Le nom que Jarvis utilise pour vous parler : votre prénom, « Monsieur », « Boss »…",
     "VOTRE VILLE": "Pour la météo. Laissez vide : Jarvis devine la ville d'après la connexion internet.",
     "LANGUE": "La langue dans laquelle Jarvis vous répond.",
+    "TUTOIEMENT": "« Tu » ou « vous » : pour les réponses de l'IA comme pour les phrases toutes faites. "
+                  "Automatique = selon le caractère (« Poli » vouvoie, les autres suivent votre façon de parler).",
     "CARACTÈRE": "Le ton de Jarvis. « Cash » vanne et peut parler cru ; « Poli » vouvoie comme un majordome.",
     "MOT DE RÉVEIL": "Le mot qui réveille Jarvis. « Hey Jarvis » est le plus fiable. Vous pouvez taper un autre nom "
                      "(« Ordinateur », « Vendredi »…) puis « Tester » : petit modèle hors ligne téléchargé une fois. "
@@ -148,12 +152,12 @@ def checks(cfg):
 TEXT_KEYS = ["groq_api_key", "gemini_api_key", "openrouter_api_key", "user_name", "home_city", "home_address",
              "work_address", "school_address", "other_places", "mail_address", "mail_password", "agenda_url",
              "pronote_url", "discord_token", "devoirs_url", "devoirs_time", "cours_key", "wake_word"]
-CHOICE_KEYS = {"language": LANGS, "personality": PERSOS, "voice": VOICES, "music_service": SERVICES, "stt_engine": STTS}
+CHOICE_KEYS = {"language": LANGS, "address": ADDRESS, "personality": PERSOS, "voice": VOICES, "music_service": SERVICES, "stt_engine": STTS}
 BOOL_KEYS = {"_autostart": True, "show_idle_orb": True, "conversation_mode": True, "duck_music": True,
              "morning_briefing": True, "discord_push": True, "devoirs_push": True, "log_utterances": False,
-             "pause_when_locked": True, "send_reports": True, "send_journal_auto": True, "track_usage": True, "index_files": True,
+             "pause_when_locked": True, "send_reports": True, "send_journal_auto": True, "ollama_first": True, "track_usage": True, "index_files": True,
              "calm_ui": False}
-DEFAULTS = {"language": "fr", "personality": "cash", "voice": "fr-FR-HenriNeural", "music_service": "youtube",
+DEFAULTS = {"language": "fr", "address": "auto", "personality": "cash", "voice": "fr-FR-HenriNeural", "music_service": "youtube",
             "stt_engine": "auto"}
 
 
