@@ -288,6 +288,67 @@ finally:
     del R.route.confirm
 print("ÉCRIRE À JARVIS OK")
 
+# 7. premier lancement guidé : 5 étapes, une mauvaise clé bloque (vrai appel Groq refusé), captures de chaque étape
+from jarvis import guide as G  # noqa: E402
+saved_cfg = dict(config.load())
+gcfg = dict(saved_cfg, groq_api_key="", user_name="", wake_word="Hey Jarvis")
+res = []
+gd = G.Guide(root, gcfg, on_done=res.append)
+
+
+def gshot(name):
+    gd.w.lift(); pump(0.6)
+    x, y = gd.w.winfo_rootx(), gd.w.winfo_rooty()
+    ImageGrab.grab(bbox=(x, y, x + gd.w.winfo_width(), y + gd.w.winfo_height())).save(os.path.join(OUT, name))
+    print("capture :", name)
+
+
+try:
+    gshot("guide_1_bienvenue.png")
+    gd.v_name.set("Nico")
+    gd.next(); pump(0.3)
+    assert gd.step == 1, gd.step
+    gd.v_key.set("gsk_cle_fausse_pour_le_test")
+    gd.next()
+    for _ in range(40):  # vraie vérification chez Groq : refusée
+        pump(0.5)
+        if "refusée" in gd.key_st.cget("text") or "internet" in gd.key_st.cget("text"):
+            break
+    print("clé fausse :", gd.key_st.cget("text"))
+    gshot("guide_2_cle.png")
+    assert gd.step == 1 and "refusée" in gd.key_st.cget("text"), "une mauvaise clé ne doit pas laisser passer"
+    real_check = G.check_key
+    G.check_key = lambda k: (True, "✓ Clé valide.", True)  # (pas de vraie clé sur GitHub)
+    gd.next()
+    for _ in range(20):
+        pump(0.3)
+        if gd.step == 2:
+            break
+    G.check_key = real_check
+    assert gd.step == 2, "clé valide : étape suivante"
+    pump(1.0)
+    gshot("guide_3_micro.png")
+    print("micro :", gd.mic_st.cget("text"))
+    gd.skip(); pump(0.3)
+    assert gd.step == 3
+    gshot("guide_4_reveil.png")
+    gd.v_wake.set("Ordinateur")
+    gd.skip(); pump(0.3)
+    gshot("guide_5_voix.png")
+    gd.skip(); pump(0.3)
+    assert gd.step == 5 and gd.next_b.cget("text") == "Terminer"
+    gshot("guide_6_pret.png")
+    gd.back(); pump(0.2); assert gd.step == 4
+    gd.next(); pump(0.2); assert gd.step == 5
+    gd.next(); pump(0.3)
+    assert res == [True], res
+    print("valeurs :", {k: (v if k != "groq_api_key" else "…") for k, v in gd.values().items()})
+    assert gcfg["user_name"] == "Nico" and gcfg["wake_word"] == "Ordinateur" and gcfg["groq_api_key"] == "gsk_cle_fausse_pour_le_test"
+    assert config.load()["user_name"] == "Nico"
+    print("PREMIER LANCEMENT GUIDÉ OK")
+finally:
+    config.save(saved_cfg)  # remet la config du test d'avant
+
 done = threading.Event()
 splash(root, done)
 pump(1.0)

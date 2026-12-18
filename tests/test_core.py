@@ -2552,8 +2552,51 @@ def test_envoyer_journal():
     print("envoyer mon journal OK")
 
 
+def test_premier_lancement_guide():
+    """Premier lancement : guide en 5 étapes (la clé est vérifiée, une mauvaise clé bloque) ; fenêtre testée sur Windows."""
+    import importlib
+    saved = {k: sys.modules.get(k) for k in ("tkinter", "tkinter.ttk", "jarvis.guide", "jarvis.settings")}
+    tkm = types.ModuleType("tkinter"); tkm.ttk = types.ModuleType("tkinter.ttk")
+    for n in ("Toplevel", "Frame", "Label", "Button", "Entry", "Canvas", "StringVar", "BooleanVar", "Tk", "Text", "Scale",
+              "Checkbutton", "IntVar"):
+        setattr(tkm, n, type(n, (), {}))
+    tkm.ttk.Combobox = tkm.ttk.Scrollbar = tkm.ttk.Style = type("X", (), {})
+    sys.modules["tkinter"], sys.modules["tkinter.ttk"] = tkm, tkm.ttk
+    try:
+        sys.modules.pop("jarvis.guide", None); sys.modules.pop("jarvis.settings", None)
+        G = importlib.import_module("jarvis.guide")
+
+        class R:
+            def __init__(self, ok, code): self.ok, self.status_code = ok, code
+        calls = []
+        real = G.requests.get
+        G.requests.get = lambda url, timeout=0, headers=None: calls.append(headers) or (R(True, 200) if headers["Authorization"] == "Bearer gsk_bonne" else R(False, 401))
+        try:
+            assert G.check_key("  gsk_bonne ") == (True, "✓ Clé valide.", True) and calls[-1]["Authorization"] == "Bearer gsk_bonne"
+            ok, msg, reach = G.check_key("gsk_fausse")
+            assert not ok and reach and "refusée (401)" in msg
+            assert G.check_key("")[0] is False and len(calls) == 2  # rien envoyé sans clé
+            G.requests.get = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("x"))
+            ok, msg, reach = G.check_key("gsk_x")
+            assert not ok and not reach and "internet" in msg  # hors ligne : on pourra continuer
+        finally:
+            G.requests.get = real
+        assert G.STEPS == ["Bienvenue", "Clé gratuite", "Micro", "Mot de réveil", "Voix"]
+        assert all(v.startswith(("fr-FR", "en-GB")) for v, _ in G.VOICES)
+    finally:
+        for k, v in saved.items():
+            if v is None: sys.modules.pop(k, None)
+            else: sys.modules[k] = v
+    asrc = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    assert "from .guide import Guide" in asrc and '"guide")]' in asrc
+    gsrc = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "guide.py"), encoding="utf-8").read()
+    for k in ("user_name", "groq_api_key", "input_device", "wake_word", "voice"):
+        assert f'"{k}"' in gsrc, k
+    print("premier lancement guidé OK")
+
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
