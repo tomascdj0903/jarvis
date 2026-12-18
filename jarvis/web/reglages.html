@@ -38,6 +38,7 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .titre { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .lb { font-size: 11px; font-weight: 700; letter-spacing: 1.1px; color: var(--cyan); margin-top: 6px; display: flex; align-items: center; }
 .ligne { display: flex; gap: 8px; align-items: center; }
+.ligne.outils { flex-wrap: wrap; margin-top: 10px; }
 .ligne > .champ, .ligne > select, .ligne > .mdp { flex: 1; min-width: 0; }
 .mdp { position: relative; }
 .mdp .champ { padding-right: 44px; }
@@ -318,6 +319,20 @@ header { flex-wrap: wrap; }
           <div class="titre"><h2>Vérification du PC</h2><button class="btn" id="reverif">Vérifier à nouveau</button></div>
           <p class="sous">Ce qui manque est signalé en or, avec un bouton pour le régler.</p>
           <div class="diag" id="diag"><p class="st busy">Vérification en cours…</p></div>
+        </div>
+        <div class="carte verre large">
+          <div class="titre"><h2>Outils</h2></div>
+          <p class="sous">Ce qui était avant dans le menu de l'icône, près de l'horloge.</p>
+          <div class="ligne outils">
+            <button class="btn" data-outil="update">Rechercher une mise à jour</button>
+            <button class="btn" data-outil="rescan">Réindexer les applications</button>
+            <button class="btn" data-outil="macros">Mes macros vocales</button>
+            <button class="btn" data-outil="journal">Ouvrir le journal</button>
+          </div>
+          <div class="ligne outils">
+            <button class="btn g" data-outil="rollback">Revenir à la version précédente</button>
+            <button class="btn g" data-outil="uninstall">Désinstaller Jarvis…</button>
+          </div>
         </div>
       </section>
     </div>

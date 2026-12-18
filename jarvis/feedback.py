@@ -174,6 +174,32 @@ def _clean_line(line: str) -> str:
     return f"{head} {t}".strip()
 
 
+def recent_problems(hours=24) -> str:
+    """« Regarde ton journal d'erreurs » : ce qui n'a pas marché ces dernières heures, dit simplement (rien d'envoyé)."""
+    from .config import LOG_FILE
+    try:
+        lines = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()[-4000:]
+    except OSError:
+        lines = []
+    since = (datetime.datetime.now() - datetime.timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M")
+    bad = [x for x in lines if x[:16] >= since and re.search(r" (ERROR|WARNING) |introuvable|échec", x)]
+    if not bad:
+        return "Mon journal ne montre aucune erreur ces dernières 24 heures."
+    def short(x):
+        msg = re.sub(r"^\S+ \S+ (?:ERROR|WARNING|INFO) ", "", _clean_line(x).partition(" ")[2] or x)
+        return msg.strip()[:110]
+    last = []
+    for x in reversed(bad):
+        m = short(x)
+        if m and m not in last:
+            last.append(m)
+        if len(last) == 3:
+            break
+    n = len(bad)
+    return (f"Mon journal contient {n} erreur{'s' if n > 1 else ''} ces dernières 24 heures. "
+            f"Les plus récentes : " + " ; ".join(last) + ".")
+
+
 def journal_text(limit=11000) -> str:
     """Les dernières lignes utiles de jarvis.log (+ update.log), masquées, les plus récentes gardées."""
     from .config import LOG_FILE

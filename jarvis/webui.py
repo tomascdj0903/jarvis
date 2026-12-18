@@ -160,17 +160,18 @@ def _edge():
     return None
 
 
-def _cmd(page_url, title, w, h):
+def _cmd(page_url, title, w, h, maximized=False):
+    extra = ["max"] if maximized else []
     if getattr(sys, "frozen", False):
-        return [sys.executable, "--fenetre", page_url, title, str(w), str(h)]
-    return [sys.executable, "-m", "jarvis", "--fenetre", page_url, title, str(w), str(h)]
+        return [sys.executable, "--fenetre", page_url, title, str(w), str(h)] + extra
+    return [sys.executable, "-m", "jarvis", "--fenetre", page_url, title, str(w), str(h)] + extra
 
 
 class Window:
     """Une fenêtre ouverte. .closed est posé quand elle se ferme ; .failed si aucune fenêtre web n'a pu s'ouvrir."""
 
-    def __init__(self, page_url, title, w, h, on_close=None, on_fail=None):
-        self.url, self.title, self.size = page_url, title, (w, h)
+    def __init__(self, page_url, title, w, h, on_close=None, on_fail=None, maximized=False):
+        self.url, self.title, self.size, self.maximized = page_url, title, (w, h), maximized
         self.on_close, self.on_fail = on_close, on_fail
         self.proc, self.kind = None, None
         self.closed, self.failed = threading.Event(), threading.Event()
@@ -181,7 +182,8 @@ class Window:
         flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
         try:  # 1) vraie fenêtre WebView2 (pywebview) ; code 3 = WebView2 absent
             t0 = time.time()
-            self.kind, self.proc = "webview", subprocess.Popen(_cmd(self.url, self.title, *self.size), creationflags=flags)
+            self.kind, self.proc = "webview", subprocess.Popen(_cmd(self.url, self.title, *self.size, self.maximized),
+                                                         creationflags=flags)
             code = self.proc.wait()
             if code != 3 or self._closing:
                 log.info("fenêtre « %s » fermée (%.0f s)", self.title, time.time() - t0)
@@ -197,7 +199,8 @@ class Window:
                 self.kind = "edge"
                 self.proc = subprocess.Popen([edge, f"--app={self.url}", f"--window-size={w},{h}",
                                               f"--user-data-dir={config.APP_DIR / 'fenetres'}", "--no-first-run",
-                                              "--no-default-browser-check", "--disable-features=Translate"],
+                                              "--no-default-browser-check", "--disable-features=Translate"]
+                                             + (["--start-maximized"] if self.maximized else []),
                                              creationflags=flags)
                 self.proc.wait()
                 return self._end()
@@ -255,8 +258,8 @@ class Window:
         return False
 
 
-def open_window(page, title, w=1180, h=780, on_close=None, on_fail=None, **args):
-    return Window(url(page, **args), title, w, h, on_close, on_fail)
+def open_window(page, title, w=1180, h=780, on_close=None, on_fail=None, maximized=False, **args):
+    return Window(url(page, **args), title, w, h, on_close, on_fail, maximized)
 
 
 # ---------- côté sous-processus : `Jarvis.exe --fenetre <url> <titre> <l> <h>` ----------
@@ -273,7 +276,7 @@ def _dark_title(hwnd):
         pass
 
 
-def fenetre(page_url, title, w, h):
+def fenetre(page_url, title, w, h, mode=""):
     """Ouvre la page dans une fenêtre WebView2. Code de sortie 3 = WebView2 absent (l'appelant essaie Edge)."""
     try:
         import webview
@@ -284,7 +287,7 @@ def fenetre(page_url, title, w, h):
         return 3
     w, h = int(w), int(h)
     win = webview.create_window(title, page_url, width=w, height=h, min_size=(min(900, w), min(620, h)),
-                                background_color="#03060C", text_select=True)
+                                background_color="#03060C", text_select=True, maximized=mode == "max")
 
     def shown():
         try:

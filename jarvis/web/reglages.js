@@ -217,6 +217,10 @@ $$(".tg").forEach(t => t.addEventListener("click", e => {
 }));
 $$(".inter").forEach(r => r.addEventListener("click", () => { const t = $(".tg", r); if (t) t.click(); }));
 $$("[data-act]").forEach(b => b.addEventListener("click", () => action(b)));
+$$("[data-outil]").forEach(b => b.addEventListener("click", async () => {
+  const r = await api("reglages/outil", { what: b.dataset.outil });
+  if (r.msg) toast(r.msg, !!r.error);
+}));
 $$("[data-open]").forEach(b => b.addEventListener("click", e => { e.preventDefault(); api("reglages/open", { what: b.dataset.open }); }));
 $$(".mdp").forEach(m => {
   const i = $("input", m), o = document.createElement("button");

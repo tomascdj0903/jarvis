@@ -2576,7 +2576,7 @@ def test_envoyer_journal():
         RT.route.confirm = lambda q: True
         for ph in ("Jarvis, envoie ton journal", "il y a un bug avec toi", "signaler un bug"):
             assert RT.route(ph).startswith("Journal envoyé"), ph
-        assert len(sent) == n + 3 and sent[-1]["phrase"] == "signalé à la voix"
+        assert len(sent) == n + 3 and sent[-1]["phrase"] == "signaler un bug"
         assert RT.route("envoie un message à Léa") != "Journal envoyé, merci ! Il sera lu pour corriger Jarvis."
     finally:
         F.APP_DIR, config.LOG_FILE, F.requests.post = old
@@ -2882,6 +2882,153 @@ def test_bienvenue_verre():
     print("« ce que je sais faire » en verre OK")
 
 
+def test_journal_musique_ecole():
+    """Journal du 18/12 (Tomas) : « mets ça dans le journal des erreurs » lançait une musique YouTube, « écris dans le
+    journal d'erreurs » tapait le texte, l'adresse de l'école enregistrée n'était pas trouvée, « combien de dossiers
+    dans mon ordinateur » et « du mont Everest ? » (phrase coupée par une pause) n'étaient pas compris."""
+    import tempfile, sqlite3
+    from pathlib import Path
+    from jarvis import feedback as F, router as RT, trajet as TJ, fichiers as FI
+    played, typed = [], []
+    actions = RT.actions
+    old_play, old_type = actions.play_music, actions.type_text
+    actions.play_music = lambda *a, **k: played.append(a) or "MUSIQUE"
+    actions.type_text = lambda *a, **k: typed.append(a) or "TAPÉ"
+    tmp = Path(tempfile.mkdtemp())
+    old_log = config.LOG_FILE
+    config.LOG_FILE = tmp / "jarvis.log"
+    import datetime as _dt
+    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    config.LOG_FILE.write_text(f"{now},000 INFO USER: ouvre Word\n{now},000 ERROR outil open_app : Word introuvable\n",
+                               encoding="utf-8")
+    sent = []
+    old_send = F.send_journal
+    F.send_journal = lambda cfg, msg="": sent.append(msg) or (True, "Journal envoyé, merci !")
+    try:
+        RT.route.confirm = lambda q: True
+        for ph in ("mets ça dans le journal des erreurs", "écris dans le journal d'erreurs que la musique se lance toute seule",
+                   "note ça dans le journal d'erreurs", "ajoute ça au journal d'erreurs", "envoie le rapport d'erreur",
+                   "signale une erreur", "fais un rapport de bug"):
+            assert RT.route(ph).startswith("Journal envoyé"), ph
+        assert not played and not typed, (played, typed)
+        assert sent[1] == "la musique se lance toute seule", sent
+        for ph in ("regarde ton journal d'erreurs", "lis le journal", "qu'est-ce qu'il y a dans ton journal d'erreurs"):
+            r = RT.route(ph)
+            assert "1 erreur" in r and "Word introuvable" in r, (ph, r)
+        assert RT.route("mets ça sur le bureau") != "MUSIQUE" and not played
+        assert RT.route("mets du Jul") == "MUSIQUE"  # la vraie musique marche toujours
+        assert RT.route("écris bonjour à tous") == "TAPÉ"  # la dictée aussi
+    finally:
+        actions.play_music, actions.type_text, F.send_journal = old_play, old_type, old_send
+        config.LOG_FILE = old_log
+        RT.route.confirm = None
+    # l'école enregistrée
+    cfg = {"school_address": "Lycée Masséna, 2 avenue Félix Faure, 06000 Nice", "home_address": ""}
+    assert TJ.where("c'est ou mon ecole", cfg) == "Votre école : Lycée Masséna, 2 avenue Félix Faure, 06000 Nice."
+    assert TJ.where("quelle est l'adresse de mon lycee", cfg).startswith("Votre école")
+    assert "Je ne connais pas encore l'adresse de votre école" in TJ.where("c'est ou mon ecole", {})
+    v = TJ.variants(cfg["school_address"])
+    assert v[0] == cfg["school_address"] and "2 avenue Félix Faure, 06000 Nice" in v and "Lycée Masséna, 06000 Nice" in v
+    tried = []
+    old_n, old_p, old_t = TJ._nominatim, TJ._photon, TJ._transitous_geo
+    TJ._nominatim = TJ._photon = TJ._transitous_geo = lambda q, near: tried.append(q) or (
+        (43.7, 7.26, "2 avenue Félix Faure, Nice") if q == "2 avenue Félix Faure, 06000 Nice" else None)
+    old_cache = TJ.CACHE
+    TJ.CACHE = tmp / "lieux.json"
+    try:
+        assert TJ.geocode(cfg["school_address"])[0] == 43.7  # trouvée avec l'adresse sans le nom du lycée
+    finally:
+        TJ._nominatim, TJ._photon, TJ._transitous_geo, TJ.CACHE = old_n, old_p, old_t, old_cache
+    for ph, dest in (("quel bus pour aller a l ecole", "l ecole"), ("j'ai combien de temps de trajet pour aller a l ecole", "l ecole"),
+                     ("a quelle distance est mon ecole", "mon ecole")):
+        assert TJ.parse(ph) and TJ.parse(ph)[0] == dest, (ph, TJ.parse(ph))
+    opened = []
+    import webbrowser
+    old_wb = webbrowser.open
+    webbrowser.open = opened.append
+    try:
+        assert "Je ne connais pas encore" in TJ.show_map({}, "mon ecole") and not opened
+    finally:
+        webbrowser.open = old_wb
+    # combien de dossiers
+    old_db = FI.DB
+    FI.DB = tmp / "f.db"
+    try:
+        assert "pas encore la liste" in FI.count_answer("combien de dossiers")
+        con = sqlite3.connect(str(FI.DB))
+        con.execute("CREATE TABLE f (path TEXT, name TEXT, key TEXT, dir INTEGER, mtime REAL, ext TEXT)")
+        con.executemany("INSERT INTO f VALUES (?,?,?,?,?,?)", [("a", "a", "a", 1, 0, ""), ("b", "b", "b", 0, 0, ".txt"),
+                                                               ("c", "c", "c", 0, 0, ".txt")])
+        con.commit(); con.close()
+        r = RT.route("J'aimerais que tu me dises combien j'ai de dossiers en tout dans mon ordinateur.")
+        assert r.startswith("Vous avez 1 dossiers"), r
+        assert RT.route("combien j'ai de fichiers sur mon pc").startswith("Vous avez 2 fichiers")
+    finally:
+        FI.DB = old_db
+    # phrase coupée par une pause
+    assert RT.stitch("Quelle est la hauteur", "La hauteur de quoi ?", 6, "du mont Everest ?") == "Quelle est la hauteur du mont Everest ?"
+    assert RT.stitch("lance Spotify", "Spotify ouvert.", 6, "de la musique") == "de la musique"  # tout allait bien
+    assert RT.stitch("Quelle est la hauteur", "La hauteur de quoi ?", 60, "du mont Everest ?") == "du mont Everest ?"
+    assert RT.stitch("Quelle est la hauteur", "De quoi ?", 5, "demain il fait beau") == "demain il fait beau"
+    # recherche internet (« qui a gagné la Coupe du monde ? » -> « Je n'ai pas pu trouver la réponse en ligne »)
+    from jarvis import weather as WE, gemini as GE
+    calls = []
+
+    class R:
+        def __init__(self, code, data):
+            self.status_code, self._d, self.ok, self.text = code, data, code == 200, str(data)
+
+        def json(self):
+            return self._d
+
+    def post(url, json=None, headers=None, timeout=0):
+        calls.append((url, json))
+        if "groq" in url and json["model"].startswith("groq/"):
+            return R(429, {"error": "rate"})
+        if "generateContent" in url:
+            return R(200, {"candidates": [{"content": {"parts": [{"text": "réflexion", "thought": True}]}}]})
+        if "groq" in url:  # résumé des extraits Wikipédia
+            assert "Espagne" in json["messages"][1]["content"]
+            return R(200, {"choices": [{"message": {"content": "L'Espagne a gagné la finale contre l'Argentine."}}]})
+        raise AssertionError(url)
+
+    def get(url, params=None, headers=None, timeout=0):
+        if params.get("list") == "search":
+            return R(200, {"query": {"search": [{"title": "Coupe du monde de football 2026"}]}})
+        return R(200, {"query": {"pages": {"1": {"title": "Coupe du monde de football 2026",
+                                                  "extract": "L'Espagne remporte la finale face à l'Argentine."}}}})
+    old = (WE.requests.post, WE.requests.get, GE.keys, GE.models)
+    WE.requests.post, WE.requests.get = post, get
+    GE.keys = lambda k: ["AIzaTEST"]
+    GE.models = lambda k: ["gemini-2.5-flash"]
+    try:
+        r = WE.ask_web("qui a gagné la coupe du monde 2026", {"groq_api_key": "gsk_x", "gemini_api_key": "AIzaTEST"})
+        assert r == "L'Espagne a gagné la finale contre l'Argentine.", r
+        gem = [j for u, j in calls if "generateContent" in u][0]["generationConfig"]
+        assert gem["maxOutputTokens"] >= 1024 and gem["thinkingConfig"]["thinkingBudget"] == 0, gem
+        assert "Nous sommes le" in calls[0][1]["messages"][0]["content"]  # la date du jour est donnée
+        r = WE.ask_web("hauteur du mont Everest", {})  # sans aucune clé : le début de l'article
+        assert r.startswith("L'Espagne remporte"), r
+    finally:
+        WE.requests.post, WE.requests.get, GE.keys, GE.models = old
+    # menu de l'icône raccourci, outils dans Réglages › PC, Réglages en plein écran (demande de Tomas, 18/12)
+    root = os.path.join(os.path.dirname(__file__), "..", "jarvis")
+    asrc = open(os.path.join(root, "app.py"), encoding="utf-8").read()
+    menu = asrc[asrc.index("menu = pystray.Menu("):asrc.index('icon = pystray.Icon("jarvis"')]
+    assert menu.count("pystray.MenuItem(") == 7 and "Désinstaller" not in menu and "Journal" not in menu, menu
+    html = open(os.path.join(root, "web", "reglages.html"), encoding="utf-8").read()
+    for k in ("update", "rescan", "macros", "journal", "rollback", "uninstall"):
+        assert f'data-outil="{k}"' in html and f'"{k}":' in asrc, k
+    from jarvis import reglages as RG, webui as WU
+    ran = []
+    RG.TOOLS["journal"] = lambda: ran.append(1)
+    assert RG._r_outil({"what": "journal"}) == {"msg": "Journal ouvert."} and ran
+    assert RG._r_outil({"what": "nimporte"})["error"]
+    assert WU._cmd("u", "t", 1, 2, True)[-1] == "max" and WU._cmd("u", "t", 1, 2)[-1] == "2"
+    assert "maximized=True" in open(os.path.join(root, "reglages.py"), encoding="utf-8").read()
+    print("journal d'erreurs, musique, école, dossiers, phrase coupée OK")
+
+
 def test_orbe_verre():
     """Orbe et écran de démarrage en verre (2.2.38) : images RGBA à vraie transparence, zones de clic des bulles et
     du bouton « Écrire », assez rapide pour 30 images/s, et toujours l'ancien dessin en secours."""
@@ -3061,5 +3208,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

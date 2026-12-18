@@ -1,8 +1,10 @@
 """Point d'entrée : écran de démarrage, icône de la barre système, boucle « Hey Jarvis »."""
 import logging
 import os
+import re
 import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, simpledialog
@@ -192,6 +194,13 @@ class Jarvis:
                     self.hud.set("idle")
 
     def _process(self, text, typed):
+        if not typed:  # « … la hauteur » puis « du mont Everest ? » : une pause a coupé la phrase en deux
+            prev, prev_reply, at = getattr(self, "_last_voice", ("", "", 0.0))
+            from .router import stitch
+            joined = stitch(prev, prev_reply, time.time() - at, text)
+            if joined != text:
+                log.info("phrase recollée à la précédente : « %s »", joined)
+                text = joined
         self.hud.set("thinking", 0, text)
         from . import feedback
         feedback.check_complaint(self.cfg, text, *getattr(self, "_last_exchange", ("", "")))
@@ -223,6 +232,8 @@ class Jarvis:
         self.say(reply)
         feedback.check_reply(self.cfg, text, reply)
         self._last_exchange = (text, reply)
+        if not typed:
+            self._last_voice = (text, reply or "", time.time())
         return follow_up
 
     def _remember_action(self, text, reply, typed):
@@ -754,25 +765,25 @@ class Jarvis:
             icon.stop()
             self.root.after(0, self.root.destroy)
 
+        # menu court (demande de Tomas) : le reste est dans Réglages › PC › Outils
+        from . import reglages
+        reglages.TOOLS.update({
+            "update": lambda: threading.Thread(target=self.check_update, args=(True,), daemon=True).start(),
+            "rescan": lambda: rescan(None, None),
+            "macros": lambda: (__import__("jarvis.macros", fromlist=["load"]).load(),
+                               os.startfile(str(config.APP_DIR / "macros.json"))),
+            "journal": lambda: logs(None, None),
+            "rollback": lambda: self.root.after(0, self._rollback),
+            "uninstall": lambda: self.root.after(0, self._uninstall),
+        })
         menu = pystray.Menu(
             pystray.MenuItem(lambda it: f"J.A.R.V.I.S. — dites « {getattr(getattr(self, 'voice', None), 'wake_name', None) or self.cfg.get('wake_word') or 'Hey Jarvis'} »", None, enabled=False),
             pystray.MenuItem("Écouter maintenant", lambda i, it: self.listen_now(), default=True),
-            pystray.MenuItem("Afficher l'orbe de veille", toggle_orb, checked=lambda i: self.hud.show_idle),
-            pystray.MenuItem("Micro en pause", pause,
-                             checked=lambda i: getattr(getattr(self, "voice", None), "paused", False)),
-            pystray.MenuItem("Lancer au démarrage", autostart, checked=lambda i: STARTUP_LNK.exists()),
-            pystray.MenuItem("Réindexer les applications", rescan),
-            pystray.MenuItem("Rechercher une mise à jour",
-                             lambda i, it: threading.Thread(target=self.check_update, args=(True,), daemon=True).start()),
             pystray.MenuItem("Écrire à Jarvis…", lambda i, it: self.root.after(0, self.type_now)),
             pystray.MenuItem("Ce que je sais faire…", lambda i, it: self.root.after(0, self.show_help)),
             pystray.MenuItem("Réglages…", settings),
-            pystray.MenuItem("Signaler un problème…", lambda i, it: self.root.after(0, self.report_problem)),
-            pystray.MenuItem("Revenir à la version précédente", lambda i, it: self.root.after(0, self._rollback)),
-            pystray.MenuItem("Désinstaller Jarvis…", lambda i, it: self.root.after(0, self._uninstall)),
-            pystray.MenuItem("Mes macros vocales…", lambda i, it: (__import__("jarvis.macros", fromlist=["load"]).load(),
-                                                                os.startfile(str(config.APP_DIR / "macros.json")))),
-            pystray.MenuItem("Journal", logs),
+            pystray.MenuItem("Micro en pause", pause,
+                             checked=lambda i: getattr(getattr(self, "voice", None), "paused", False)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quitter", quit_),
         )
@@ -1035,7 +1046,7 @@ def main():
         return
     if len(sys.argv) >= 6 and sys.argv[1] == "--fenetre":  # fenêtre en verre (Réglages, mise à jour), processus à part
         from .webui import fenetre
-        sys.exit(fenetre(*sys.argv[2:6]))
+        sys.exit(fenetre(*sys.argv[2:7]))  # 7e argument facultatif : « max » = plein écran
     if len(sys.argv) >= 2 and sys.argv[1] == "--selftest":
         sys.exit(selftest())
     if len(sys.argv) >= 5 and sys.argv[1] == "--apply-update":

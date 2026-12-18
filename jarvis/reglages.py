@@ -551,6 +551,26 @@ def _r_open(body):
     return {"ok": True}
 
 
+# outils de l'onglet PC (avant dans le menu de l'icône) : fonctions fournies par app.py
+TOOLS = {}  # nom -> fonction()
+TOOL_MSG = {"update": "Recherche d'une mise à jour…", "rescan": "Réindexation des applications lancée.",
+            "macros": "Fichier des macros ouvert.", "journal": "Journal ouvert.", "rollback": "", "uninstall": ""}
+
+
+@webui.route("reglages/outil")
+def _r_outil(body):
+    what = str(body.get("what", ""))
+    fn = TOOLS.get(what)
+    if not fn:
+        return {"error": True, "msg": "Indisponible ici."}
+    try:
+        fn()
+    except Exception as e:
+        log.exception("outil %s", what)
+        return {"error": True, "msg": f"Impossible : {e}"}
+    return {"msg": TOOL_MSG.get(what, "")}
+
+
 @webui.route("reglages/discord")
 def _r_discord(body):
     cfg = ctx.cfg or {}
@@ -608,5 +628,5 @@ def open_window(cfg, first_run=False, on_done=None, on_fail=None, onglet=None):
         if on_fail:
             on_fail()
     ctx.window = webui.open_window("reglages", "J.A.R.V.I.S. — " + ("Bienvenue" if first_run else "Réglages"),
-                                   1200, 800, on_close=closed, on_fail=failed, **({"onglet": onglet} if onglet else {}))
+                                   1200, 800, on_close=closed, on_fail=failed, maximized=True, **({"onglet": onglet} if onglet else {}))
     return ctx.window

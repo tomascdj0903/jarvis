@@ -132,6 +132,29 @@ def _journal(m):
     return feedback.send_journal(config.load(), "signalé à la voix")[1]
 
 
+# journal d'erreurs : « écris dans le journal d'erreurs que… », « regarde ton journal », « signale un bug »
+JOURNAL_ANY = re.compile(
+    r"\b(journal|logs?|rapport)( d'| des | de | d )?(erreurs?|bugs?|beugs?|problemes?)\b|"
+    r"\b(signale|signaler|rapporte|remonte)( moi)? (un |une |le |la |ce |cette |l'|les |des )?(probleme|bug|beug|souci|erreur)s?\b|"
+    r"^(il y a|j'ai|t'as|tu as) (un |une |encore un |encore une )?(bug|beug|probleme|erreur) avec (toi|jarvis)$|"
+    r"^(envoie|envoi|transmets|partage)( moi)? (ton |mon |le )?(journal|log|logs|rapport)$|"
+    r"^(regarde|lis|ouvre|montre|consulte|verifie)( moi)? (ton |mon |le |les |tes )?(journal|log|logs)$")
+JOURNAL_LOOK = re.compile(r"^(regarde|lis|lire|ouvre|montre|consulte|verifie|check|qu'est ce qu'il y a|quoi de neuf|"
+                          r"tu as quoi|t'as quoi|il y a quoi|y a quoi|est ce qu'il y a)\b(?!.*\b(envoie|ecris|note|mets|ajoute)\b)")
+
+
+def _journal_cmd(text: str, t: str):
+    from . import feedback
+    if JOURNAL_LOOK.search(t):
+        return feedback.recent_problems() + " Dites « envoie mon journal » pour qu'il soit lu et corrigé."
+    m = re.search(r"(?:\bque\b|\bqu'|:)\s*(.+)$", text)
+    msg = (m.group(1) if m else text).strip()
+    ask = getattr(route, "confirm", None) or (lambda q: False)
+    if not ask("J'envoie les dernières lignes de mon journal, sans tes secrets, pour signaler le problème ?"):
+        return "D'accord, je n'envoie rien."
+    return feedback.send_journal(config.load(), msg)[1]
+
+
 def _cours(action, m):
     """Cours particuliers (Planning partagé) : seulement si la clé est mise, sinon l'IA s'en occupe."""
     cfg = config.load()
@@ -305,6 +328,9 @@ RULES = [
      lambda m: __import__("jarvis.agenda", fromlist=["x"]).bounds(
          config.load(), m.group("d") or "aujourd'hui",
          "start" if m.group("w") in ("commence", "debute") else "end")),
+    # « combien j'ai de dossiers dans mon ordinateur ? » : compté dans l'index des fichiers (0 token)
+    (r"\bcombien\b.*\b(dossiers?|fichiers?)\b(?!.*\b(telecharg|ouvert|onglet|mail))",
+     lambda m: _mod("fichiers").count_answer(m.string)),
     # signaler un problème : journal masqué envoyé (avec confirmation)
     (r"^(envoie|envoi|transmets|partage)( moi)? (ton |mon |le )?(journal|log|logs|rapport)( d'erreurs?)?$|"
      r"^(signale|signaler) (un |le |ce )?(probleme|bug|souci)$|^(il y a|j'ai) (un |encore un )?(bug|probleme) avec (toi|jarvis)$",
@@ -457,6 +483,10 @@ def _music(m):
     svc = m.group("svc")
     if svc:  # « lance PNL sur YouTube Music » : forcément de la musique
         return actions.play_music(_q(raw), SERVICES[svc])
+    if re.match(r"(ca|cela|ceci|le tout|tout ca)\b", raw) or re.search(
+            r"\b(dans|sur|a|au) (le |la |les |l'|mon |ma |mes )?(journal|liste|note|notes|agenda|calendrier|memoire|"
+            r"presse papiers?|rappels?|fichier|dossier|document|bureau|corbeille)\b", raw):
+        return None  # « mets ça dans le journal des erreurs » n'est pas une musique : l'IA décide
     if raw in SERVICES or raw in ("le site " + k for k in SERVICES):
         return _open(raw) if m.group("verb") == "mets" else None  # « mets YouTube » / « lance YouTube Music » = le service
     if m.group("verb") == "mets" and raw in getattr(actions, "WEB_APPS", {}) and raw not in SERVICES:
@@ -496,7 +526,23 @@ def _open(name):
 DICT = re.compile(r"^\W*(?:(?:hey|hé|he|ok|dis|et)\W+)?(?:jarvis\W+)?(?:écris|écrit|ecris|tape|dicte)(?:[- ]moi)?\s*[:,]?\s+(.+)$", re.I)
 
 
+FRAGMENT = re.compile(r"^\s*(?:(?:du|des|de)\s|d['’]\w)", re.I)
+
+
+def stitch(prev: str, prev_reply: str, age: float, text: str) -> str:
+    """Recolle un bout de phrase (« du mont Everest ? ») à la phrase d'avant si Jarvis n'avait pas compris ou avait
+    demandé une précision, il y a moins de 25 s. Sinon la phrase reste telle quelle."""
+    if not prev or age > 25 or not FRAGMENT.match(text or "") or len(text.split()) > 8:
+        return text
+    r = (prev_reply or "").strip().lower()
+    unclear = r.endswith("?") or any(k in r for k in ("pas compris", "je n'ai rien pu", "pas pu trouver", "de quoi",
+                                                       "précis", "pouvez-vous répéter", "je n'ai pas saisi"))
+    return f"{prev.rstrip(' ?.!…')} {text.strip()}" if unclear else text
+
+
 def route(text: str):
+    if JOURNAL_ANY.search(clean(text)):  # avant la dictée et la musique (« écris / mets ça dans le journal d'erreurs »)
+        return _journal_cmd(text, clean(text))
     d = DICT.match(text.strip())
     if d:  # dictée : le texte est tapé tel que dit (accents, majuscules, ponctuation)
         return actions.type_text(d.group(1).strip())

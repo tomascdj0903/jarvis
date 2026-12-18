@@ -2,6 +2,7 @@
 Localisation : ville dans la phrase > ville des Réglages > localisation Windows > adresse IP."""
 import datetime
 import json
+import re
 import subprocess
 
 import requests
@@ -113,7 +114,9 @@ def ask_web(question: str, cfg) -> str:
     """Réponse à jour (actualité, sorties, prix…) : Groq avec recherche web intégrée, sinon Gemini + Google Search."""
     import logging
     log = logging.getLogger("jarvis")
-    sysmsg = ("Réponds en français, en 1 à 3 phrases courtes, sans liens ni markdown : le texte sera lu à voix haute. "
+    import datetime as _dt
+    sysmsg = (f"Nous sommes le {_dt.date.today():%d/%m/%Y} : cherche l'information la plus récente. "
+              "Réponds en français, en 1 à 3 phrases courtes, sans liens ni markdown : le texte sera lu à voix haute. "
               "Si on te demande un titre seul, donne uniquement le titre.")
     key = (cfg.get("groq_api_key") or "").strip()
     for model in ("groq/compound-mini", "groq/compound"):
@@ -134,13 +137,16 @@ def ask_web(question: str, cfg) -> str:
     # Gemini avec l'outil Google Search (API native, clés AIza… et AQ.…)
     from . import gemini
     for k in gemini.keys(cfg.get("gemini_api_key")):
-        for model in [m for m in gemini.models(k) if "lite" not in m][:3] + ["gemini-2.5-flash"]:
+        for model in dict.fromkeys([m for m in gemini.models(k) if "lite" not in m][:3] + ["gemini-2.5-flash"]):
             try:
                 r = requests.post(f"{gemini.BASE}/models/{model}:generateContent", headers=gemini._h(k), timeout=40,
                                   json={"systemInstruction": {"parts": [{"text": sysmsg}]},
                                         "contents": [{"role": "user", "parts": [{"text": question}]}],
                                         "tools": [{"google_search": {}}],
-                                        "generationConfig": {"maxOutputTokens": 300, "temperature": 0.2}})
+                                        # la « réflexion » des Gemini 2.5+ compte dans maxOutputTokens : avec 300,
+                                        # elle prenait toute la place et la réponse revenait VIDE
+                                        "generationConfig": {"maxOutputTokens": 2048, "temperature": 0.2,
+                                                             "thinkingConfig": {"thinkingBudget": 128 if "pro" in model else 0}}})
                 if r.ok:
                     parts = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts") or []
                     txt = " ".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
@@ -149,4 +155,59 @@ def ask_web(question: str, cfg) -> str:
                 log.warning("recherche web Gemini %s : %s %s", model, r.status_code, r.text[:150])
             except Exception as e:
                 log.warning("recherche web Gemini %s : %s", model, e)
+    # dernier secours : Wikipédia (gratuit, sans clé), résumé par l'IA si possible
+    ans = wiki_answer(question, cfg, sysmsg)
+    if ans:
+        log.info("recherche web : réponse tirée de Wikipédia")
+        return ans
     return "Je n'ai pas pu trouver la réponse en ligne."
+
+
+def wiki_context(question: str, n=2, limit=3500) -> str:
+    """Débuts des articles Wikipédia (français) les plus proches de la question."""
+    api = "https://fr.wikipedia.org/w/api.php"
+    h = {"User-Agent": "Jarvis-assistant (+https://github.com/tomascdj0903/jarvis)"}
+    r = requests.get(api, params={"action": "query", "list": "search", "srsearch": question, "srlimit": n,
+                                  "format": "json"}, headers=h, timeout=10)
+    titles = [x["title"] for x in r.json().get("query", {}).get("search", [])]
+    if not titles:
+        return ""
+    r = requests.get(api, params={"action": "query", "prop": "extracts", "exintro": 1, "explaintext": 1,
+                                  "titles": "|".join(titles), "format": "json"}, headers=h, timeout=10)
+    pages = r.json().get("query", {}).get("pages", {}).values()
+    text = "\n\n".join(f"{p.get('title')} : {p.get('extract', '').strip()}" for p in pages if p.get("extract"))
+    return text[:limit]
+
+
+def wiki_answer(question: str, cfg, sysmsg: str) -> str:
+    import logging
+    log = logging.getLogger("jarvis")
+    try:
+        ctx = wiki_context(question)
+    except Exception as e:
+        log.warning("recherche Wikipédia : %s", e)
+        return ""
+    if not ctx:
+        return ""
+    prompt = (f"Question : {question}\n\nExtraits de Wikipédia :\n{ctx}\n\n"
+              "Réponds à la question avec ces extraits seulement. S'ils ne contiennent pas la réponse, réponds exactement : RIEN")
+    key = (cfg.get("groq_api_key") or "").strip()
+    for model in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile") if key else ():
+        try:
+            r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=30,
+                              headers={"Authorization": f"Bearer {key}"},
+                              json={"model": model, "max_tokens": 600, "messages": [
+                                  {"role": "system", "content": sysmsg}, {"role": "user", "content": prompt}]})
+            if r.ok:
+                txt = (r.json()["choices"][0]["message"].get("content") or "").strip()
+                if txt and "RIEN" not in txt[:10]:
+                    return txt
+                if txt:
+                    return ""
+            log.warning("résumé Wikipédia Groq %s : %s", model, r.status_code)
+        except Exception as e:
+            log.warning("résumé Wikipédia Groq %s : %s", model, e)
+    if not key and not (cfg.get("gemini_api_key") or "").strip():
+        first = re.split(r"(?<=[.!?])\s", ctx.split(" : ", 1)[-1], maxsplit=2)
+        return " ".join(first[:2]).strip()  # sans IA : le début de l'article le plus proche
+    return ""

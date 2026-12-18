@@ -217,6 +217,34 @@ def scan(cfg=None, roots=None, pause=0.002) -> int:
     return n
 
 
+def count():
+    """(fichiers, dossiers) connus par l'index (dossiers système et cachés exclus) ; None si pas encore d'index."""
+    if not DB.exists():
+        return None
+    import sqlite3
+    con = sqlite3.connect(str(DB))
+    try:
+        return tuple(con.execute("SELECT COALESCE(SUM(dir = 0), 0), COALESCE(SUM(dir = 1), 0) FROM f").fetchone())
+    finally:
+        con.close()
+
+
+def count_answer(t: str) -> str:
+    c = count()
+    if c is None:
+        return ("Je n'ai pas encore la liste de vos fichiers : cochez « Retrouver mes fichiers » dans les Réglages, "
+                "puis laissez-moi quelques minutes.")
+    files, dirs = c
+    n = lambda x: f"{x:,}".replace(",", " ")
+    if re.search(r"\bdossiers?\b", t) and not re.search(r"\bfichiers?\b", t):
+        head = f"Vous avez {n(dirs)} dossiers"
+    elif re.search(r"\bfichiers?\b", t) and not re.search(r"\bdossiers?\b", t):
+        head = f"Vous avez {n(files)} fichiers"
+    else:
+        head = f"Vous avez {n(dirs)} dossiers et {n(files)} fichiers"
+    return head + " (sans compter les dossiers de Windows et des programmes)."
+
+
 def ready() -> bool:
     return DB.exists()
 

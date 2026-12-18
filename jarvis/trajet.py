@@ -8,6 +8,7 @@ Services gratuits, sans clé :
 Les adresses restent chiffrées sur le PC ; elles ne partent qu'à ces services de cartes, au moment du calcul."""
 import datetime as dt
 import json
+import logging
 import re
 import unicodedata
 import urllib.parse
@@ -17,6 +18,7 @@ import requests
 from . import __version__, config
 from .config import APP_DIR
 
+log = logging.getLogger("jarvis")
 UA = {"User-Agent": f"Jarvis-assistant/{__version__} (+https://github.com/tomascdj0903/jarvis)",
       "Accept-Language": "fr"}
 CACHE = APP_DIR / "lieux_cache.json"
@@ -165,6 +167,24 @@ def _transitous_geo(q, near):
     return float(d[0]["lat"]), float(d[0]["lon"]), ", ".join([d[0].get("name", q)] + areas[:1])
 
 
+def variants(q: str) -> list:
+    """« Lycée Masséna, 2 av. Félix Faure 06000 Nice » -> [tel quel, sans le nom, sans le code postal, la ville…]."""
+    out = [q]
+    parts = [p.strip() for p in re.split(r"[,\n]+", q) if p.strip()]
+    if len(parts) > 1:
+        out.append(", ".join(parts[1:]))       # sans le nom de l'établissement
+        out.append(f"{parts[0]}, {parts[-1]}")  # nom + ville
+    nozip = re.sub(r"\b\d{5}\b", " ", q)
+    nozip = re.sub(r"\s+", " ", re.sub(r"\bav\.?\b", "avenue", re.sub(r"\bbd\.?\b", "boulevard", nozip, flags=re.I), flags=re.I)).strip(" ,")
+    out.append(nozip)
+    seen, res = set(), []
+    for v in out:
+        if v and norm(v) not in seen:
+            seen.add(norm(v))
+            res.append(v)
+    return res
+
+
 def geocode(q: str, near=None):
     """Adresse ou lieu -> (lat, lon, nom lisible) ; None si introuvable. Mémorisé (une adresse ne bouge pas)."""
     q = (q or "").strip()
@@ -174,12 +194,18 @@ def geocode(q: str, near=None):
     c = _cache()
     if key in c:
         return tuple(c[key])
-    for fn in (_nominatim, _photon, _transitous_geo):
-        try:
-            hit = fn(q, near)
-        except Exception:
-            hit = None
+    hit = None
+    for v in variants(q):
+        for fn in (_nominatim, _photon, _transitous_geo):
+            try:
+                hit = fn(v, near)
+            except Exception:
+                hit = None
+            if hit:
+                break
         if hit:
+            if v != q:
+                log.info("lieu trouvé avec « %s » au lieu de « %s »", v, q)
             c[key] = list(hit)
             try:
                 CACHE.write_text(json.dumps(dict(list(c.items())[-300:]), ensure_ascii=False), encoding="utf-8")
@@ -406,6 +432,10 @@ def map_url(cfg, destination, origin=None, mode=None) -> str:
 
 def show_map(cfg, destination, origin=None, mode=None) -> str:
     import webbrowser
+    for name in (destination, origin):
+        r = resolve(name, cfg) if name else None
+        if r and r[0] in KINDS and not r[2]:
+            return _need(r[0])  # « mon école » pas remplie : ne pas chercher « mon école » sur la carte
     webbrowser.open(map_url(cfg, destination, origin, mode))
     return "Itinéraire ouvert dans le navigateur."
 
@@ -463,16 +493,18 @@ def looks_like_setting(text: str) -> bool:
 
 # ---------- comprendre une demande de trajet (texte nettoyé par le routeur) ----------
 QUERY = (r"^(?:(?:en )?combien de temps|cb de temps|il (?:me )?faut combien de temps|je mets combien de temps|"
-         r"ca (?:me )?prend combien de temps|(?:quel est le |c'est quoi le |c est quoi le )?temps de trajet|"
+         r"ca (?:me )?prend combien de temps|j'ai combien de temps(?: de trajet)?|j ai combien de temps(?: de trajet)?|"
+         r"(?:quel|quelle|quels) (?:bus|tram|tramway|metro|train|ligne|transport)s? (?:je (?:dois )?prends?|prendre|il faut prendre|faut il prendre|pour|je dois prendre)|"
+         r"(?:a )?quelle distance|c'est loin|c est loin|(?:quel est le |c'est quoi le |c est quoi le )?temps de trajet|"
          r"comment (?:je fais pour |faire pour |je peux |on fait pour )?(?:aller|me rendre|rentrer|je vais|je me rends|on va|y aller)|"
          r"par ou (?:je passe |passer )?pour aller|(?:montre|ouvre|affiche|donne)(?: moi)? (?:le trajet|l'itineraire|l itineraire|la route|le chemin)|"
          r"itineraire|trajet|je pars (?:quand|a quelle heure) pour)\b(?P<rest>.*)$")
-_TRAVEL = re.compile(r"\b(aller|rendre|rends|je vais|on va|rentrer|retourner|venir|trajet|itineraire|chemin|route|a pied|a velo|en velo|"
+_TRAVEL = re.compile(r"\b(distance|loin|aller|rendre|rends|je vais|on va|rentrer|retourner|venir|trajet|itineraire|chemin|route|a pied|a velo|en velo|"
                      r"en (?:bus|tram|tramway|metro|train|rer|voiture|transports?|commun|taxi|scooter|moto)|jusqu|chez moi|depuis)\b")
 _MODE = [("walk", r"\b(a pied|en marchant|a pattes)\b"), ("bike", r"\b(a velo|en velo|a bicyclette|en trottinette)\b"),
          ("car", r"\b(en voiture|en caisse|en taxi|en uber|en scooter|en moto)\b"),
          ("transit", r"\b(en transports?(?: en commun)?|en commun|en bus|en tram(?:way)?|en metro|en train|en rer)\b")]
-_FILL = re.compile(r"^(?:(?:il (?:me )?faut|faut il|est ce que|je mets|ca prend|ca me prend|de trajet|d ici|d'ici|pour|"
+_FILL = re.compile(r"^(?:(?:est|c'est|c est|se trouve|il (?:me )?faut|faut il|est ce que|je mets|ca prend|ca me prend|de trajet|d ici|d'ici|pour|"
                    r"aller|me rendre|y aller|rentrer|retourner|venir|je vais|on va|je me rends|partir|me faut|il)\s+)+")
 
 
@@ -509,7 +541,29 @@ def parse(t: str):
     return dest, origin, mode, show
 
 
+WHERE = re.compile(r"^(?:c'est ou|c est ou|ou est|ou se trouve|ou c'est|ou c est|(?:quelle est |c'est quoi |c est quoi |donne moi |rappelle moi )?l'?\s?adresse (?:de|du|d'|d))\s*(?P<p>.+?)\s*$")
+
+
+def where(t: str, cfg):
+    """« c'est où mon école ? » -> l'adresse enregistrée (rien sur internet)."""
+    m = WHERE.match(t)
+    if not m:
+        return None
+    r = resolve(m.group("p"), cfg)
+    if not r:
+        return None
+    kind, label, addr = r
+    if not addr:
+        return _need(kind)
+    name = {"maison": "Votre adresse", "travail": "Votre travail", "ecole": "Votre école"}.get(kind, label.capitalize())
+    return f"{name} : {addr}."
+
+
 def from_text(t: str, cfg=None):
+    if WHERE.match(t):
+        w = where(t, cfg or config.load())
+        if w:
+            return w
     p = parse(t)
     if not p:
         return None

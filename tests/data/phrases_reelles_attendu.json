@@ -162,5 +162,11 @@
  "Mets Netflix.": "IA",
  "Lance la vidéo de Squeezie.": "CLIC",
  "Le deuxième.": "IA",
- "Ouvre le premier.": "IA"
+ "Ouvre le premier.": "IA",
+ "mets ça dans le journal des erreurs": "D'accord, je n'envoie rien.",
+ "écris dans le journal d'erreurs que la musique se lance toute seule": "D'accord, je n'envoie rien.",
+ "regarde ton journal d'erreurs": "Mon journal ne montre aucune erreur ces dernières ## heures. Dites « e",
+ "c'est où mon école": "Je ne connais pas encore l'adresse de votre école. Dites par exemple «",
+ "quel bus pour aller à l'école": "Je ne connais pas encore l'adresse de votre école. Dites par exemple «",
+ "J'aimerais que tu me dises combien j'ai de dossiers en tout dans mon ordinateur.": "Je n'ai pas encore la liste de vos fichiers : cochez « Retrouver mes f"
 }
