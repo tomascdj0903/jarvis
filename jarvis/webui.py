@@ -209,12 +209,12 @@ class Window:
             self.on_fail()
 
     def _end(self):
-        self.closed.set()
-        if self.on_close:
+        if self.on_close:  # Jarvis prévenu AVANT de dire « fermée » (sinon on peut lire l'état entre les deux)
             try:
                 self.on_close()
             except Exception:
                 log.exception("fermeture de fenêtre")
+        self.closed.set()
 
     def alive(self):
         return not self.closed.is_set()
