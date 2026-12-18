@@ -262,6 +262,20 @@ class Jarvis:
                 self.listen_now()
 
     # ----- configuration -----
+    def report_problem(self):
+        """Menu « Signaler un problème… » : un message facultatif, puis le journal masqué est envoyé."""
+        from tkinter import simpledialog
+        msg = simpledialog.askstring("Signaler un problème", "Qu'est-ce qui ne va pas ? (facultatif)\n"
+                                     "Le journal de Jarvis sera envoyé, sans vos clés, mots de passe ni mails.",
+                                     parent=self.root)
+        if msg is None:
+            return
+
+        def run():
+            ok, txt = _feedback.send_journal(self.cfg, msg)
+            self.hud.notify(txt, 6)
+        threading.Thread(target=run, daemon=True).start()
+
     def open_settings(self, first_run=False, then=None):
         from .settings import Wizard
 
@@ -621,6 +635,7 @@ class Jarvis:
             pystray.MenuItem("Écrire à Jarvis…", lambda i, it: self.root.after(0, self.type_now)),
             pystray.MenuItem("Ce que je sais faire…", lambda i, it: self.root.after(0, self.show_help)),
             pystray.MenuItem("Réglages…", settings),
+            pystray.MenuItem("Signaler un problème…", lambda i, it: self.root.after(0, self.report_problem)),
             pystray.MenuItem("Revenir à la version précédente", lambda i, it: self.root.after(0, self._rollback)),
             pystray.MenuItem("Désinstaller Jarvis…", lambda i, it: self.root.after(0, self._uninstall)),
             pystray.MenuItem("Mes macros vocales…", lambda i, it: (__import__("jarvis.macros", fromlist=["load"]).load(),

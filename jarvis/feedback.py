@@ -154,3 +154,52 @@ def check_reply(cfg, phrase, reply):
         record(cfg, "incompris", phrase, reply)
     elif FAIL.search(reply):
         record(cfg, "echec_outil", phrase, reply)
+
+
+# ------------------------------------------------------------------ « Envoyer mon journal » (bouton, menu ou voix)
+KEEP = re.compile(r"USER|JARVIS|outil|clic|réveil|voix|IA :|réponse directe|WARNING|ERROR|Traceback|Error|"
+                  r"mise à jour|version|scan_apps|introuvable|échec|CONFIRM", re.I)
+
+
+def _clean_line(line: str) -> str:
+    """Une ligne du journal sans rien de personnel : l'heure est gardée, le reste masqué comme les rapports."""
+    from .privacy import redact
+    head, _, msg = line.partition(" ")
+    t = redact(msg[:400])
+    t = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>", t)
+    t = re.sub(r"https?://\S+", "<lien>", t)
+    t = re.sub(r"[A-Za-z]:\\Users\\[^\\\s]+", r"C:\\Users\\<moi>", t)
+    t = re.sub(r"(?:\+33 ?|\b0)[1-9](?:[ .-]?\d{2}){4}\b", "<téléphone>", t)
+    t = re.sub(r"(?<![\d:,.])\d{5,}(?![\d:]|,\d)", "<nombre>", t)  # numéros, codes (pas les heures ni les versions)
+    return f"{head} {t}".strip()
+
+
+def journal_text(limit=11000) -> str:
+    """Les dernières lignes utiles de jarvis.log (+ update.log), masquées, les plus récentes gardées."""
+    from .config import LOG_FILE
+    parts = []
+    for path, n in ((APP_DIR / "update.log", 15), (LOG_FILE, 160)):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        keep = [_clean_line(x) for x in lines[-3000:] if KEEP.search(x)][-n:]
+        if keep:
+            parts.append(f"== {path.name} ==\n" + "\n".join(keep))
+    text = "\n".join(parts) or "(journal vide)"
+    return text[-limit:]
+
+
+def send_journal(cfg, message="") -> tuple[bool, str]:
+    """Envoie le journal masqué tout de suite (demandé par l'utilisateur, donc même si l'envoi automatique est coupé)."""
+    body = {"install_id": _install_id(cfg), "version": __version__, "kind": "journal",
+            "signature": "journal:" + datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "phrase": mask(message)[:300] or "(pas de message)", "detail": journal_text(), "occurrences": 1}
+    try:
+        r = requests.post(URL, json=body, timeout=15,
+                          headers={"apikey": KEY, "Authorization": f"Bearer {KEY}", "Prefer": "return=minimal"})
+    except Exception as e:
+        return False, f"Envoi impossible ({e.__class__.__name__}) : vérifiez internet."
+    if r.status_code in (200, 201, 204):
+        return True, "Journal envoyé, merci ! Il sera lu pour corriger Jarvis."
+    return False, f"Envoi refusé ({r.status_code})."

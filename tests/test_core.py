@@ -2489,8 +2489,66 @@ def test_mot_de_reveil():
     print("mot de réveil OK")
 
 
+def test_envoyer_journal():
+    """« Envoyer mon journal » : lignes utiles seulement, secrets masqués, envoi direct ; voix avec confirmation."""
+    import tempfile
+    from pathlib import Path
+    from jarvis import feedback as F, router as RT
+    tmp = Path(tempfile.mkdtemp())
+    old = (F.APP_DIR, config.LOG_FILE, F.requests.post)
+    F.APP_DIR, config.LOG_FILE = tmp, tmp / "jarvis.log"
+    lines = [f"2026-12-18 10:{i % 60:02d}:00,000 INFO USER: ouvre Word {i}" for i in range(300)]
+    lines += ["2026-12-18 10:59:00,000 INFO Imported something boring",
+              "2026-12-18 11:00:00,000 WARNING clé gsk_abcdefghijklmnopqrstuvwxyz0123456789 refusée",
+              "2026-12-18 11:00:01,000 INFO JARVIS: Ton mail tomas@exemple.fr, appelle le 06 12 34 56 78, code 482913",
+              "2026-12-18 11:00:02,000 ERROR outil open_app : C:\\Users\\Tomas\\Bureau introuvable"]
+    config.LOG_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (tmp / "update.log").write_text("2026-12-18 09:00:00 mise à jour 2.2.33 OK\n", encoding="utf-8")
+    sent = []
+
+    class Resp:
+        status_code = 201
+    F.requests.post = lambda url, json=None, timeout=0, headers=None: sent.append(json) or Resp()
+    try:
+        t = F.journal_text()
+        assert len(t) <= 11000 and "boring" not in t and "== update.log ==" in t and "mise à jour 2.2.33" in t
+        for secret in ("gsk_abcdefghijklmnop", "tomas@exemple.fr", "06 12 34 56 78", "482913", "\\Tomas\\"):
+            assert secret not in t, secret
+        assert "ouvre Word 299" in t and "ouvre Word 100" not in t  # les plus récentes gardées
+        assert "11:00:02,000 ERROR" in t  # l'heure est gardée
+        ok, msg = F.send_journal({"install_id": "x"}, "il ne lance pas Word, mon mail tomas@exemple.fr")
+        assert ok and msg.startswith("Journal envoyé"), msg
+        b = sent[-1]
+        assert b["kind"] == "journal" and len(b["detail"]) <= 12000 and b["phrase"].endswith("<email>"), b["phrase"]
+        assert len(b["signature"]) <= 120 and len(b["phrase"]) <= 300
+        # même avec l'envoi automatique coupé : c'est une demande explicite
+        ok, _ = F.send_journal({"install_id": "x", "send_reports": False}); assert ok and len(sent) == 2
+        Resp.status_code = 400
+        assert F.send_journal({"install_id": "x"}) == (False, "Envoi refusé (400).")
+        Resp.status_code = 201
+        # à la voix : confirmation d'abord
+        asked = []
+        RT.route.confirm = lambda q: asked.append(q) or False
+        assert RT.route("envoie mon journal") == "D'accord, je n'envoie rien." and len(sent) == 3
+        n = len(sent)
+        assert RT.route("signale un problème") == "D'accord, je n'envoie rien." and len(sent) == n and "journal" in asked[-1]
+        RT.route.confirm = lambda q: True
+        for ph in ("Jarvis, envoie ton journal", "il y a un bug avec toi", "signaler un bug"):
+            assert RT.route(ph).startswith("Journal envoyé"), ph
+        assert len(sent) == n + 3 and sent[-1]["phrase"] == "signalé à la voix"
+        assert RT.route("envoie un message à Léa") != "Journal envoyé, merci ! Il sera lu pour corriger Jarvis."
+    finally:
+        F.APP_DIR, config.LOG_FILE, F.requests.post = old
+        RT.route.confirm = None
+    src = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "settings.py"), encoding="utf-8").read()
+    assert 'label("SIGNALER UN PROBLÈME")' in src and "Envoyer mon journal" in src
+    asrc = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    assert "Signaler un problème…" in asrc and "_feedback.send_journal" in asrc
+    print("envoyer mon journal OK")
+
+
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

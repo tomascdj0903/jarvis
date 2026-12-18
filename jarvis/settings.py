@@ -89,6 +89,9 @@ AIDE = {
     "MOT DE RÉVEIL": "Le mot qui réveille Jarvis. « Hey Jarvis » est le plus fiable. Vous pouvez taper un autre nom "
                      "(« Ordinateur », « Vendredi »…) puis « Tester » : petit modèle hors ligne téléchargé une fois. "
                      "« Jarvis » au début d'une phrase marche toujours.",
+    "SIGNALER UN PROBLÈME": "Envoie les dernières lignes du journal de Jarvis (ce qu'il a entendu, fait, et les "
+                            "erreurs), avec votre message. Clés, mots de passe, mails et numéros sont masqués avant "
+                            "l'envoi. Vous pouvez aussi dire « Jarvis, signale un problème ».",
     "RECONNAÎTRE MA VOIX": "Jarvis apprend votre voix en 20 secondes et ignore ensuite la télé, les vidéos et les "
                            "autres personnes. L'empreinte reste sur ce PC, jamais envoyée.",
     "TRANSCRIPTION": "Comment Jarvis transforme votre voix en texte. « Auto » est le meilleur choix : en ligne quand "
@@ -583,6 +586,14 @@ class Wizard:
         self._btn(prow, "Effacer le journal", self.clear_log, GREY).pack(side="left")
         self._btn(prow, "Ouvrir le dossier Jarvis", lambda: __import__("os").startfile(str(config.APP_DIR)), GREY
                   ).pack(side="left", padx=6)
+        label("SIGNALER UN PROBLÈME")
+        jrow = tk.Frame(f, bg=C); jrow.pack(fill="x")
+        self.jmsg = field(jrow, "")
+        self.jmsg.pack(side="left", fill="x", expand=True, ipady=6)
+        self._btn(jrow, "Envoyer mon journal", self.send_journal, GOLD).pack(side="left", padx=(6, 0))
+        self.jstatus = status()
+        self.jstatus.config(text="Écrivez ce qui ne va pas (facultatif), puis « Envoyer mon journal ». "
+                                 "Les erreurs qui reviennent restent aussi envoyées toutes seules (case ci-dessus).")
 
         # ---- 9. vérification ----
         section("Vérification du PC", "Ce qui manque est signalé en or, avec un bouton pour le régler.")
@@ -839,6 +850,17 @@ class Wizard:
             from . import agenda
             ok, msg = agenda.check(cfg, only="agenda_url")
             self.w.after(0, lambda: self.astatus.config(text=msg[:140], fg=GREEN if ok else RED))
+        threading.Thread(target=run, daemon=True).start()
+
+    def send_journal(self):
+        msg = self.jmsg.get().strip()
+        self.jstatus.config(text="Envoi du journal…", fg=GREY)
+
+        def run():
+            from . import feedback
+            ok, txt = feedback.send_journal(self.cfg, msg)
+            self.w.after(0, lambda: (self.jstatus.config(text=txt, fg=GREEN if ok else RED),
+                                     ok and self.jmsg.delete(0, "end")))
         threading.Thread(target=run, daemon=True).start()
 
     def test_wake(self):

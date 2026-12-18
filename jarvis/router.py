@@ -117,6 +117,15 @@ def _mod(name):
 
 
 
+def _journal(m):
+    """« Envoie mon journal » / « signale un problème » : journal masqué envoyé après confirmation."""
+    from . import feedback
+    ask = getattr(route, "confirm", None) or (lambda q: False)
+    if not ask("J'envoie les dernières lignes de mon journal, sans tes secrets, pour signaler le problème ?"):
+        return "D'accord, je n'envoie rien."
+    return feedback.send_journal(config.load(), "signalé à la voix")[1]
+
+
 def _cours(action, m):
     """Cours particuliers (Planning partagé) : seulement si la clé est mise, sinon l'IA s'en occupe."""
     cfg = config.load()
@@ -290,6 +299,10 @@ RULES = [
      lambda m: __import__("jarvis.agenda", fromlist=["x"]).bounds(
          config.load(), m.group("d") or "aujourd'hui",
          "start" if m.group("w") in ("commence", "debute") else "end")),
+    # signaler un problème : journal masqué envoyé (avec confirmation)
+    (r"^(envoie|envoi|transmets|partage)( moi)? (ton |mon |le )?(journal|log|logs|rapport)( d'erreurs?)?$|"
+     r"^(signale|signaler) (un |le |ce )?(probleme|bug|souci)$|^(il y a|j'ai) (un |encore un )?(bug|probleme) avec (toi|jarvis)$",
+     _journal),
     # cours particuliers (Planning partagé) : « marque mon cours pour samedi 12h »
     (r"^(marque|reserve|cale|mets|met|prends|prend|note|bloque|place|deplace|decale)( moi)? (mon |un |le |ma )?(prochain )?"
      r"(cours|seance)( particulier)?( avec \w+)?( pour| a| au| le| ce| a| vers)?\b.*$", lambda m: _cours("book", m)),
