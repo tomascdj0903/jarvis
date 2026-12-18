@@ -82,7 +82,7 @@ textarea { resize: vertical; min-height: 74px; }
 @keyframes tourne { to { transform: rotate(360deg); } }
 
 /* orbe liquide (veille / écoute / parle), --lv = niveau du micro 0..1 */
-.orbe { position: relative; width: 220px; height: 220px; --lv: 0; }
+.orbe { position: relative; width: 220px; height: 220px; flex: none; aspect-ratio: 1; --lv: 0; }  /* flex: none = jamais écrasée (orbe aplatie, 18/12) */
 .orbe .halo { position: absolute; inset: 0; border-radius: 50%;
   background: radial-gradient(circle, rgba(41, 216, 255, .5), transparent 66%);
   transform: scale(calc(1 + var(--lv) * .35)); opacity: calc(.55 + var(--lv) * .45);

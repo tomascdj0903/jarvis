@@ -68,6 +68,25 @@ def _later(body):
     return {"ok": True}
 
 
+def wait_alive(ev, step=0.05):
+    """Attend l'événement en laissant vivre Tk (orbe, écran de démarrage). Avant, l'attente bloquait tout : au bout de
+    5 s Windows remplaçait l'orbe par une copie figée « ne répond pas », avec un grand carré noir (vu le 18/12)."""
+    try:
+        import tkinter
+    except ImportError:
+        ev.wait()
+        return
+    while not ev.wait(step):
+        root = getattr(tkinter, "_default_root", None)
+        if root is None:
+            continue
+        try:
+            root.update()
+        except Exception:  # Tk fermé : on attend simplement
+            ev.wait()
+            return
+
+
 def propose(tag, notes, current, url, install):
     """Montre la fenêtre et attend la décision. True = mise à jour lancée (Jarvis doit quitter), False = plus tard,
     None = pas de fenêtre web (garder l'ancienne boîte)."""
@@ -80,7 +99,7 @@ def propose(tag, notes, current, url, install):
             e.fini.set()
     w = e.window = webui.open_window("maj", "J.A.R.V.I.S. — mise à jour", 560, 640, on_close=closed,
                                      on_fail=e.fini.set)
-    e.fini.wait()
+    wait_alive(e.fini)
     if w.failed.is_set() and e.phase == "ask":
         _etat = None
         return None

@@ -1171,6 +1171,12 @@ def main():
         messagebox.showinfo("J.A.R.V.I.S.", "Une mise à jour est en cours d'installation.\n"
                             "Jarvis redémarrera tout seul dans quelques secondes.")
         return
+    if os.name == "nt":  # jamais de copie figée « ne répond pas » de l'orbe (carré noir autour, 18/12)
+        try:
+            import ctypes
+            ctypes.windll.user32.DisableProcessWindowsGhosting()
+        except Exception:
+            pass
     if not single_instance():
         r = tk.Tk(); r.withdraw()
         try:

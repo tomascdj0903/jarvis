@@ -197,7 +197,17 @@ class Window:
                 from . import config
                 w, h = self.size
                 self.kind = "edge"
-                self.proc = subprocess.Popen([edge, f"--app={self.url}", f"--window-size={w},{h}",
+                pos = []
+                try:  # au milieu de l'écran (zone utile, en pixels « mis à l'échelle » comme --window-size)
+                    import ctypes
+                    from ctypes import wintypes
+                    wa = wintypes.RECT()
+                    ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(wa), 0)  # SPI_GETWORKAREA
+                    x, y, w, h = centered((0, 0, w, h), (wa.left, wa.top, wa.right, wa.bottom))
+                    pos = [f"--window-position={x},{y}"]
+                except Exception:
+                    pass
+                self.proc = subprocess.Popen([edge, f"--app={self.url}", f"--window-size={w},{h}", *pos,
                                               f"--user-data-dir={config.APP_DIR / 'fenetres'}", "--no-first-run",
                                               "--no-default-browser-check", "--disable-features=Translate"]
                                              + (["--start-maximized"] if self.maximized else []),
@@ -276,6 +286,38 @@ def _dark_title(hwnd):
         pass
 
 
+def center_window(hwnd):
+    """Met la fenêtre au milieu de la zone utile de SON écran (sans la barre des tâches) et la raccourcit si elle est
+    plus haute que l'écran. pywebview la plaçait mal avec un affichage à 125/150 % (vu le 18/12 : en haut à gauche,
+    le bouton « Installer maintenant » caché sous la barre des tâches)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                    ("dwFlags", wintypes.DWORD)]
+    u = ctypes.windll.user32
+    r = wintypes.RECT()
+    if not u.GetWindowRect(hwnd, ctypes.byref(r)):
+        return None
+    mi = MONITORINFO()
+    mi.cbSize = ctypes.sizeof(MONITORINFO)
+    u.MonitorFromWindow.restype = ctypes.c_void_p
+    mon = u.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+    if not mon or not u.GetMonitorInfoW(ctypes.c_void_p(mon), ctypes.byref(mi)):
+        return None
+    pos = centered((r.left, r.top, r.right, r.bottom), (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom))
+    u.SetWindowPos(hwnd, None, *pos, 0x0004 | 0x0010)  # SWP_NOZORDER | SWP_NOACTIVATE
+    return pos
+
+
+def centered(win, work, margin=8):
+    """(g, h, d, b) de la fenêtre et de la zone utile -> (x, y, largeur, hauteur) centrés, jamais plus grands que l'écran."""
+    w = min(win[2] - win[0], work[2] - work[0] - 2 * margin)
+    h = min(win[3] - win[1], work[3] - work[1] - 2 * margin)
+    return (work[0] + (work[2] - work[0] - w) // 2, work[1] + (work[3] - work[1] - h) // 2, w, h)
+
+
 def fenetre(page_url, title, w, h, mode=""):
     """Ouvre la page dans une fenêtre WebView2. Code de sortie 3 = WebView2 absent (l'appelant essaie Edge)."""
     try:
@@ -291,7 +333,10 @@ def fenetre(page_url, title, w, h, mode=""):
 
     def shown():
         try:
-            _dark_title(int(win.native.Handle.ToInt64()))
+            hwnd = int(win.native.Handle.ToInt64())
+            _dark_title(hwnd)
+            if mode != "max":
+                center_window(hwnd)
         except Exception:
             pass
     win.events.shown += shown

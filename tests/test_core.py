@@ -882,6 +882,31 @@ def test_idees_freefall():
     print("idées de Freefall OK")
 
 
+def test_fenetre_maj_centree():
+    """Capture de Tomas (18/12, affichage à 150 %) : fenêtre de mise à jour en haut à gauche avec le bouton caché sous
+    la barre des tâches, orbe aplatie (écrasée par le manque de place), liens Markdown bruts dans les notes, et carré
+    noir autour de l'orbe pendant la mise à jour (Tk bloqué -> copie figée « ne répond pas » de Windows)."""
+    import threading
+    import re
+    from jarvis import webui, maj
+    assert webui.centered((0, 0, 840, 960), (0, 0, 1920, 1032)) == (540, 36, 840, 960)
+    x, y, w, h = webui.centered((300, 0, 840, 1200), (0, 0, 1920, 1032))
+    assert (y, h) == (8, 1016) and x == 690, "plus haute que l'écran : raccourcie et posée dans la zone utile"
+    assert webui.centered((0, 0, 400, 300), (1920, 0, 3840, 1040))[0] == 2680, "sur le 2e écran"
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis")
+    css = open(os.path.join(here, "web", "verre.css"), encoding="utf-8").read()
+    assert re.search(r"\.orbe \{[^}]*flex: none", css), "l'orbe ne doit jamais être écrasée"
+    page = open(os.path.join(here, "web", "maj.html"), encoding="utf-8").read()
+    assert "\\[([^\\]]*)\\]\\([^)]*\\)" in page, "liens Markdown réduits à leur texte"
+    assert "center_window(hwnd)" in open(os.path.join(here, "webui.py"), encoding="utf-8").read()
+    assert "DisableProcessWindowsGhosting" in open(os.path.join(here, "app.py"), encoding="utf-8").read()
+    ev = threading.Event()
+    threading.Timer(0.15, ev.set).start()
+    maj.wait_alive(ev)
+    assert ev.is_set() and "wait_alive(e.fini)" in open(os.path.join(here, "maj.py"), encoding="utf-8").read()
+    print("fenêtre de mise à jour centrée, orbe ronde OK")
+
+
 if __name__ == "__main__":
     pass
 
@@ -3368,5 +3393,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
