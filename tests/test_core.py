@@ -1810,7 +1810,8 @@ def test_reglages_aide():
     """Chaque réglage important a sa bulle « ? » ; Pronote a sa carte ; les fenêtres ne restent plus au-dessus."""
     import re as _re, ast
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "settings.py"), encoding="utf-8").read()
-    tree = ast.parse(src)  # sans tkinter (machine de test sans écran) : on lit la table des bulles dans le code
+    data = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "reglages.py"), encoding="utf-8").read()
+    tree = ast.parse(data)  # sans tkinter (machine de test sans écran) : on lit la table des bulles dans le code
     aide = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                 and getattr(n.targets[0], "id", "") == "AIDE")
 
@@ -1822,6 +1823,10 @@ def test_reglages_aide():
     assert "iCal" in tip("EMPLOI DU TEMPS PRONOTE : LIEN ICAL")
     assert all(len(v) < 330 for v in aide.values())  # une bulle se lit d'un coup d'œil
     assert "self.purl" in src and "pronote_url=self.purl.get()" in src and "def test_pronote" in src
+    html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "web", "reglages.html"), encoding="utf-8").read()
+    web = _re.findall(r'data-label="([^"]+)"', html)  # Réglages en verre : mêmes bulles
+    assert len(web) > 15 and not [t for t in web if not tip(t)], [t for t in web if not tip(t)]
+    assert set(titles) <= set(web) | {"MOT DE RÉVEIL"}, sorted(set(titles) - set(web))
     # toujours au-dessus = le bug « les Réglages restent au milieu quand je change d'appli »
     for f in ("settings.py", "capacites.py"):
         code = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", f), encoding="utf-8").read()
@@ -2613,7 +2618,7 @@ def test_premier_lancement_guide():
             if v is None: sys.modules.pop(k, None)
             else: sys.modules[k] = v
     asrc = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "app.py"), encoding="utf-8").read()
-    assert "from .guide import Guide" in asrc and '"guide", "musique", "dossiers")]' in asrc
+    assert "from .guide import Guide" in asrc and '"guide", "musique", "dossiers"' in asrc
     gsrc = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "guide.py"), encoding="utf-8").read()
     for k in ("user_name", "groq_api_key", "input_device", "wake_word", "voice"):
         assert f'"{k}"' in gsrc, k
@@ -2649,6 +2654,121 @@ def test_phrases_reelles():
     assert route("Minuteur 10 minutes.") is not None  # (add_reminder est simulé par un test plus haut)
 
 
+def test_fenetres_verre():
+    """Direction « Verre » (2.2.35) : pages web servies par Jarvis sur 127.0.0.1 avec jeton, Réglages et mise à jour
+    branchés sur la même logique que l'ancienne fenêtre, rien d'oublié par rapport à elle."""
+    import re as _re, time as _t, json as _j, urllib.request, urllib.error
+    from jarvis import webui, reglages as RG, maj as MJ
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    srv = webui.server()
+    base = f"http://127.0.0.1:{srv.server_port}"
+
+    def get(path, host=None):
+        rq = urllib.request.Request(base + path, headers={"Host": host} if host else {})
+        try:
+            r = op.open(rq, timeout=5)
+            return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def post(name, body=None, token=srv.token):
+        rq = urllib.request.Request(base + "/api/" + name, data=_j.dumps(body or {}).encode(), method="POST",
+                                    headers={"X-Jarvis": token, "Content-Type": "application/json"})
+        try:
+            r = op.open(rq, timeout=5)
+            return r.status, _j.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, None
+    # sécurité : jeton obligatoire, seulement 127.0.0.1, pas de sortie du dossier des pages
+    code, page = get(webui.url("reglages")[len(base):])
+    assert code == 200 and srv.token.encode() in page and b"{{TOKEN}}" not in page
+    assert get("/p/reglages")[0] == 403 and get("/p/reglages?t=faux")[0] == 403
+    assert get(webui.url("reglages")[len(base):], host="evil.example:80")[0] == 403  # « DNS rebinding »
+    assert get("/s/../webui.py")[0] == 404 and get("/s/%2e%2e/webui.py")[0] == 404 and get("/s/verre.css")[0] == 200
+    assert get("/s/icone.png")[0] == 200
+    assert post("reglages/level", token="faux")[0] == 403 and post("inconnu")[0] == 404
+    # tâches longues suivies par la page
+    jid = webui.job(lambda up: (up("étape"), (True, {"msg": "fini", "code": "123 456"}))[1])
+    for _ in range(50):
+        st = post("job", {"id": jid})[1]
+        if st["done"]:
+            break
+        _t.sleep(0.05)
+    assert st["ok"] and st["msg"] == "fini" and st["data"]["code"] == "123 456"
+    # valeurs de la page -> config, mêmes règles que l'ancienne fenêtre
+    cfg = dict(config.DEFAULTS, groq_api_key="gsk_x", wake_threshold=0.35)
+    st = RG.state(cfg)
+    v = st["values"]
+    assert v["sens"] == 7 and v["wake_word"] == "Hey Jarvis" and v["language"] == "fr" and st["aide"] is RG.AIDE
+    assert RG.apply_values(dict(cfg), dict(v, groq_api_key=" ")) and "Groq" in RG.apply_values({}, {})
+    v.update(sens=10, input_device="3", mail_password="abcd efgh ijkl mnop", personality="inconnu", user_name=" ",
+             cours_key=" pp_abc ", show_idle_orb=False, devoirs_time="", wake_word="")
+    assert RG.apply_values(cfg, v) is None
+    assert cfg["wake_threshold"] == 0.15 and cfg["input_device"] == 3 and cfg["mail_password"] == "abcdefghijklmnop"
+    assert cfg["personality"] == "cash" and cfg["user_name"] == "Monsieur" and cfg["cours_key"] == "pp_abc"
+    assert cfg["show_idle_orb"] is False and cfg["devoirs_time"] == "17:30" and cfg["wake_word"] == "Hey Jarvis"
+    RG.apply_values(cfg, dict(v, input_device=None)); assert cfg["input_device"] is None
+    assert all(RG.sens_from_threshold(RG.threshold_from_sens(k)) == k for k in range(1, 11))
+    # la page et l'API se répondent : chaque champ, bouton et lien de la page est connu
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis")
+    html = open(os.path.join(here, "web", "reglages.html"), encoding="utf-8").read()
+    keys = set(_re.findall(r'data-k="([^"]+)"', html))
+    known = set(RG.TEXT_KEYS) | set(RG.CHOICE_KEYS) | set(RG.BOOL_KEYS) | {"sens", "input_device"}
+    assert keys <= known and known - {"calm_ui"} <= keys | {"calm_ui"}, (keys ^ known)
+    assert set(_re.findall(r'data-act="([^"]+)"', html)) <= set(RG.ACTIONS)
+    assert set(_re.findall(r'data-open="([^"]+)"', html)) <= set(RG.LINKS) | {"folder"}
+    old = open(os.path.join(here, "settings.py"), encoding="utf-8").read()
+    saved = set(_re.findall(r"(\w+)=", old[old.index("self.cfg.update(groq_api_key"):old.index("config.save(self.cfg)")]))
+    saved -= {"k", "e"}  # les clés de secours et les lieux passent par des boucles
+    assert saved <= known | {"wake_threshold"}, sorted(saved - known)  # rien d'oublié par rapport à l'ancienne fenêtre
+    for k in ("gemini_api_key", "openrouter_api_key", "home_address", "work_address", "school_address"):
+        assert k in keys
+    # Enregistrer : config écrite, fenêtre fermée, Jarvis prévenu une seule fois
+    got, wrote = [], []
+    real_save = config.save
+    config.save = lambda c: wrote.append(dict(c))
+    try:
+        class W:
+            def close(self): got.append("close")
+            def alive(self): return True
+        RG.ctx.cfg, RG.ctx.window, RG.ctx.finished, RG.ctx.on_done = cfg, W(), False, got.append
+        RG.ctx.cfg["index_files"] = True
+        import jarvis.fichiers as FI
+        old_start = FI.start; FI.start = lambda c: None
+        assert post("reglages/save", {"values": dict(v, groq_api_key="")})[1]["ok"] is False and not wrote
+        assert post("reglages/save", {"values": dict(v, user_name="Léa")})[1]["ok"] is True
+        _t.sleep(0.9)
+        post("reglages/cancel")
+        FI.start = old_start
+        assert wrote and wrote[-1]["user_name"] == "Léa" and got == ["close", True], got
+    finally:
+        config.save = real_save
+    # mise à jour : proposition -> téléchargement -> vérification -> redémarrage
+    seen = []
+
+    def fake_install(url, prog):
+        for p in (0, .5, 1):
+            prog(p); seen.append(MJ._etat.phase); _t.sleep(0.05)
+        return True
+    MJ._etat = MJ._Etat("v9.9.9", "notes", "2.2.35", "u", fake_install)
+    assert post("maj/state")[1]["phase"] == "ask" and post("maj/go")[1]["ok"]
+    assert MJ._etat.fini.wait(5) and MJ._etat.ok and MJ._etat.phase == "restart" and "check" in seen
+    MJ._etat = MJ._Etat("v9.9.9", "", "2.2.35", "u", lambda u, p: 1 / 0)
+    post("maj/go"); _t.sleep(0.3)
+    assert MJ._etat.phase == "error" and "division" in post("maj/state")[1]["msg"]
+    post("maj/later"); assert MJ._etat.fini.is_set() and not MJ._etat.ok
+    MJ._etat = None
+    # l'exe doit embarquer les pages et pywebview ; « --fenetre » est traité avant tout le reste
+    for wf in ("check.yml", "release.yml"):
+        y = open(os.path.join(here, "..", ".github", "workflows", wf), encoding="utf-8").read()
+        assert y.count("jarvis/web") >= (2 if wf == "release.yml" else 1) and "--collect-all webview" in y, wf
+    app = open(os.path.join(here, "app.py"), encoding="utf-8").read()
+    assert app.index('"--fenetre"') < app.index("if not single_instance()") and "classic()" in app
+    req = open(os.path.join(here, "..", "requirements.txt"), encoding="utf-8").read()
+    assert "pywebview" in req
+    print("fenêtres en verre OK")
+
+
 def test_modules_dans_exe():
     """Chaque module de jarvis/ doit être importé par une vraie instruction import (PyInstaller ne voit pas
     importlib.import_module) : sinon il manque dans le .exe et l'auto-test bloque la mise à jour (vu en 2.2.34)."""
@@ -2670,5 +2790,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

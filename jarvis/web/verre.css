@@ -1,0 +1,130 @@
+/* Jarvis — style « Verre » (Glass 2.0) commun à toutes les fenêtres.
+   DA : nuit #03060C, cyan #29D8FF, or #FFB547, plasma #E8FBFF. */
+:root {
+  --nuit: #03060C; --cyan: #29D8FF; --or: #FFB547; --plasma: #E8FBFF;
+  --gris: #A9BBCC; --gris2: #7F93A6; --ok: #4ADE80; --err: #FF7A7A;
+  --verre: rgba(255, 255, 255, .045); --verre2: rgba(255, 255, 255, .07); --bord: rgba(255, 255, 255, .1);
+  --champ: rgba(3, 6, 12, .55); --r: 22px;
+  --ease: cubic-bezier(.2, .8, .2, 1); --rebond: cubic-bezier(.3, 1.5, .5, 1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--nuit); color: var(--plasma); overflow: hidden;
+  font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; user-select: none;
+}
+input, textarea, select, button { font: inherit; color: inherit; }
+input, textarea { user-select: text; }
+h1, h2, h3, p { margin: 0; }
+h1 { font: 600 28px/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -.4px; }
+h2 { font-size: 16px; font-weight: 600; }
+
+/* fond : deux lueurs qui dérivent lentement */
+.lueur { position: fixed; border-radius: 50%; pointer-events: none; filter: blur(120px); z-index: 0; }
+.lueur.c { width: 560px; height: 560px; left: -80px; top: -60px; background: var(--cyan); opacity: .2; animation: derive 18s ease-in-out infinite; }
+.lueur.o { width: 480px; height: 480px; right: -120px; bottom: -160px; background: var(--or); opacity: .12; animation: derive 24s ease-in-out infinite reverse; }
+@keyframes derive { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(70px, 40px); } }
+
+.verre {
+  background: var(--verre); border: 1px solid var(--bord); border-radius: var(--r);
+  backdrop-filter: blur(30px) saturate(140%); -webkit-backdrop-filter: blur(30px) saturate(140%);
+}
+
+/* boutons */
+.btn {
+  border: 0; cursor: pointer; border-radius: 12px; padding: 9px 16px; font-weight: 600; white-space: nowrap;
+  background: var(--verre2); color: var(--plasma); box-shadow: inset 0 0 0 1px var(--bord);
+  transition: background .2s, box-shadow .25s, transform .15s var(--ease), color .2s;
+}
+.btn:hover { background: rgba(255, 255, 255, .12); }
+.btn:active { transform: scale(.96); }
+.btn:focus-visible, .tg:focus-visible, .chip:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .onglet:focus-visible {
+  outline: 2px solid var(--cyan); outline-offset: 2px;
+}
+.btn.p { background: var(--cyan); color: var(--nuit); box-shadow: 0 8px 26px rgba(41, 216, 255, .35); }
+.btn.p:hover { background: #63E3FF; box-shadow: 0 10px 34px rgba(41, 216, 255, .5); }
+.btn.o { background: transparent; color: var(--or); box-shadow: inset 0 0 0 1px rgba(255, 181, 71, .4); }
+.btn.o:hover { background: rgba(255, 181, 71, .1); }
+.btn.g { background: transparent; color: var(--gris); box-shadow: none; }
+.btn.g:hover { color: var(--plasma); background: var(--verre2); }
+.btn.ok { background: var(--ok); color: var(--nuit); box-shadow: 0 8px 26px rgba(74, 222, 128, .35); }
+.btn[disabled] { opacity: .5; pointer-events: none; }
+
+/* champs */
+.champ, select, textarea {
+  width: 100%; background: var(--champ); border: 1px solid var(--bord); border-radius: 12px; padding: 10px 13px;
+  outline: none; transition: border-color .2s, box-shadow .2s;
+}
+.champ:focus, select:focus, textarea:focus { border-color: var(--cyan); box-shadow: 0 0 0 4px rgba(41, 216, 255, .15); }
+select { appearance: none; cursor: pointer; padding-right: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2329D8FF' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 14px center; }
+select option { background: #0B1420; color: var(--plasma); }
+textarea { resize: vertical; min-height: 74px; }
+::placeholder { color: var(--gris2); }
+
+/* interrupteur */
+.tg { position: relative; width: 50px; height: 28px; flex-shrink: 0; border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(255, 255, 255, .16); transition: background .3s; }
+.tg::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .35); transition: transform .35s var(--rebond); }
+.tg[aria-pressed="true"] { background: var(--cyan); }
+.tg[aria-pressed="true"]::after { transform: translateX(22px); }
+
+/* messages d'état sous un bouton */
+.st { min-height: 0; font-size: 13px; color: var(--gris); white-space: pre-line; }
+.st:empty { display: none; }
+.st.ok { color: var(--ok); } .st.err { color: var(--err); } .st.or { color: var(--or); }
+.st.busy::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 8px; vertical-align: -1px;
+  border: 2px solid rgba(41, 216, 255, .3); border-top-color: var(--cyan); border-radius: 50%; animation: tourne .8s linear infinite; }
+@keyframes tourne { to { transform: rotate(360deg); } }
+
+/* orbe liquide (veille / écoute / parle), --lv = niveau du micro 0..1 */
+.orbe { position: relative; width: 220px; height: 220px; --lv: 0; }
+.orbe .halo { position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle, rgba(41, 216, 255, .5), transparent 66%);
+  transform: scale(calc(1 + var(--lv) * .35)); opacity: calc(.55 + var(--lv) * .45);
+  animation: respire 5s ease-in-out infinite; transition: transform .12s, opacity .12s; }
+.orbe .goutte { position: absolute; inset: 40px;
+  background: radial-gradient(circle at 35% 30%, #F4FDFF 0%, #7FE9FF 22%, var(--cyan) 48%, #0A4B66 100%);
+  box-shadow: 0 30px 80px rgba(41, 216, 255, .35), inset -20px -30px 60px rgba(3, 6, 12, .45), inset 16px 16px 40px rgba(255, 255, 255, .35);
+  animation: liquide 9s ease-in-out infinite, tourne 30s linear infinite;
+  scale: calc(1 + var(--lv) * .16); transition: scale .1s; }
+.orbe.ecoute .goutte { animation-duration: 2.4s, 8s; }
+.orbe.ecoute .halo { animation-duration: 1.2s; }
+@keyframes liquide {
+  0%, 100% { border-radius: 48% 52% 55% 45% / 50% 45% 55% 50%; }
+  33% { border-radius: 58% 42% 46% 54% / 42% 58% 42% 58%; }
+  66% { border-radius: 44% 56% 60% 40% / 56% 44% 50% 50%; } }
+@keyframes respire { 0%, 100% { opacity: .55; } 50% { opacity: .85; } }
+
+/* bulle « ? » */
+.q { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: 6px; border-radius: 50%; border: 0;
+  background: rgba(255, 181, 71, .16); color: var(--or); font: 700 11px/1 "Segoe UI", system-ui; cursor: help; position: relative;
+  vertical-align: 1px; padding: 0; }
+.bulle { position: fixed; z-index: 50; max-width: 340px; padding: 12px 14px; border-radius: 14px; font-size: 13px; line-height: 1.5;
+  color: var(--plasma); background: rgba(16, 26, 40, .92); border: 1px solid rgba(255, 255, 255, .14);
+  backdrop-filter: blur(24px); box-shadow: 0 20px 50px rgba(0, 0, 0, .55); pointer-events: none;
+  opacity: 0; transform: translateY(6px) scale(.97); transition: opacity .18s, transform .22s var(--ease); white-space: normal; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.bulle.vue { opacity: 1; transform: none; }
+
+/* petit message en bas */
+.toast { position: fixed; right: 24px; bottom: 24px; z-index: 60; max-width: 420px; padding: 14px 18px; border-radius: 16px;
+  background: rgba(20, 30, 44, .9); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(30px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .5); transform: translateY(30px); opacity: 0; pointer-events: none;
+  transition: transform .45s var(--rebond), opacity .3s; }
+.toast.vue { transform: none; opacity: 1; }
+.toast.err { border-color: rgba(255, 122, 122, .5); }
+
+@keyframes entre { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes secoue { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+.secoue { animation: secoue .4s; }
+
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .12); border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(41, 216, 255, .5); background-clip: padding-box; border: 3px solid transparent; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+body.calme *, body.calme *::before, body.calme *::after { animation: none !important; transition: none !important; }

@@ -83,13 +83,17 @@ jobs:
         run: python tests/services_check.py
         env:
           PYTHONIOENCODING: utf-8
+      - name: "Test réel des fenêtres en verre (WebView2 : Réglages, mise à jour)"
+        run: python tests/verre_check.py "$env:TEMP\captures_verre"
+        env:
+          PYTHONIOENCODING: utf-8
       - name: Construire Jarvis.exe
         shell: pwsh
         run: |
           $oww = (python -c "import openwakeword,os;print(os.path.dirname(openwakeword.__file__))").Trim()
           pyinstaller --noconfirm --clean --windowed --name Jarvis `
-            --icon assets\jarvis.ico --add-data "assets;assets" --add-data "$oww;openwakeword" `
-            --collect-all onnxruntime --collect-all winrt --collect-all edge_tts --collect-all sounddevice --collect-all uiautomation --collect-all vosk --collect-submodules comtypes `
+            --icon assets\jarvis.ico --add-data "assets;assets" --add-data "jarvis/web;jarvis/web" --add-data "$oww;openwakeword" `
+            --collect-all onnxruntime --collect-all winrt --collect-all edge_tts --collect-all sounddevice --collect-all uiautomation --collect-all vosk --collect-all webview --collect-all pythonnet --collect-all clr_loader --collect-submodules comtypes `
             --hidden-import pystray._win32 --collect-submodules jarvis run_jarvis.py
       - name: Auto-test du .exe (tout est-il bien embarqué ?)
         shell: pwsh
@@ -161,7 +165,7 @@ jobs:
         run: |
           $oww = (python -c "import openwakeword,os;print(os.path.dirname(openwakeword.__file__))").Trim()
           pyinstaller --noconfirm --clean --windowed --name Jarvis `
-            --icon assets\jarvis.ico --add-data "assets;assets" --add-data "$oww;openwakeword" `
+            --icon assets\jarvis.ico --add-data "assets;assets" --add-data "jarvis/web;jarvis/web" --add-data "$oww;openwakeword" `
             --collect-all onnxruntime --collect-all winrt --collect-all edge_tts --collect-all sounddevice --collect-all uiautomation --collect-submodules comtypes `
             --hidden-import pystray._win32 --collect-submodules jarvis run_jarvis.py
       - name: Auto-test du .exe ARM64

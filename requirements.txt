@@ -22,3 +22,4 @@ icalendar
 recurring-ical-events
 tzdata
 vosk; platform_machine == "AMD64"
+pywebview; platform_machine == "AMD64"

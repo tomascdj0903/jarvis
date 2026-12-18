@@ -1,7 +1,6 @@
 """Assistant de configuration (premier lancement) et fenêtre Réglages.
 Vérifie aussi ce qui manque sur le PC et propose de le régler."""
 import logging
-import socket
 import threading
 import tkinter as tk
 import webbrowser
@@ -76,99 +75,7 @@ class Bulle:
             self.tip = None
 
 
-# bulle « ? » de chaque réglage (clé = début du titre du réglage)
-AIDE = {
-    "CLÉ GROQ": "C'est le cerveau de Jarvis (gratuit). « Obtenir » → connectez-vous avec Google → « Create API Key » "
-                "→ copiez la clé (gsk_…) ici, puis « Tester ». Chaque personne a SA clé : elle reste chiffrée sur ce PC.",
-    "CLÉS DE SECOURS": "Facultatif. Si Groq est saturé (trop de questions dans la minute), Jarvis passe tout seul sur "
-                       "Gemini (gratuit, compte Google). Recommandé : ça évite les « je n'arrive pas à réfléchir ».",
-    "COMMENT DOIS-JE": "Le nom que Jarvis utilise pour vous parler : votre prénom, « Monsieur », « Boss »…",
-    "VOTRE VILLE": "Pour la météo. Laissez vide : Jarvis devine la ville d'après la connexion internet.",
-    "LANGUE": "La langue dans laquelle Jarvis vous répond.",
-    "CARACTÈRE": "Le ton de Jarvis. « Cash » vanne et peut parler cru ; « Poli » vouvoie comme un majordome.",
-    "MOT DE RÉVEIL": "Le mot qui réveille Jarvis. « Hey Jarvis » est le plus fiable. Vous pouvez taper un autre nom "
-                     "(« Ordinateur », « Vendredi »…) puis « Tester » : petit modèle hors ligne téléchargé une fois. "
-                     "« Jarvis » au début d'une phrase marche toujours.",
-    "SIGNALER UN PROBLÈME": "Envoie les dernières lignes du journal de Jarvis (ce qu'il a entendu, fait, et les "
-                            "erreurs), avec votre message. Clés, mots de passe, mails et numéros sont masqués avant "
-                            "l'envoi. Vous pouvez aussi dire « Jarvis, signale un problème ».",
-    "RECONNAÎTRE MA VOIX": "Jarvis apprend votre voix en 20 secondes et ignore ensuite la télé, les vidéos et les "
-                           "autres personnes. L'empreinte reste sur ce PC, jamais envoyée.",
-    "TRANSCRIPTION": "Comment Jarvis transforme votre voix en texte. « Auto » est le meilleur choix : en ligne quand "
-                     "c'est possible, sur le PC sinon.",
-    "VOIX DE JARVIS": "La voix avec laquelle Jarvis parle. « Écouter » pour l'essayer.",
-    "OÙ LANCER": "Le site ou l'appli utilisé quand vous dites « mets du… » sans préciser où.",
-    "DOMICILE": "Votre adresse, pour « combien de temps pour aller au lycée ? ». Chiffrée sur ce PC.",
-    "TRAVAIL": "Adresse du travail, pour les temps de trajet. Facultatif.",
-    "ÉCOLE": "Adresse du collège, lycée ou de la fac : « comment je vais à l'école en bus ? ».",
-    "AUTRES LIEUX": "Un lieu par ligne, sous la forme « nom = adresse ». Ex. : « piscine = 3 rue du Port, Nice ».",
-    "ADRESSE MAIL": "La boîte que Jarvis lit quand vous demandez « j'ai des nouveaux mails ? ». Lecture seule : il "
-                    "n'envoie et n'efface jamais rien.",
-    "MOT DE PASSE D'APPLICATION": "PAS votre mot de passe habituel : un code spécial de 16 lettres. Gmail : « Créer » → "
-                                  "nom « Jarvis » → copiez le code. Il faut la validation en 2 étapes de Google.",
-    "AGENDA": "Google Agenda : « Ouvrir » → votre agenda à gauche → ⋮ → « Paramètres et partage » → tout en bas, "
-              "« Adresse secrète au format iCal » → copiez. Lecture seule.",
-    "EMPLOI DU TEMPS PRONOTE": "Le lien iCal de votre emploi du temps. Pronote (site ou appli) → « Emploi du temps » → "
-                               "icône iCal (calendrier) → « Copier le lien ». Si l'icône n'existe pas, votre "
-                               "établissement ne l'a pas activée : demandez-la à la vie scolaire.",
-    "CLÉ DU PLANNING DES COURS": "La clé personnelle donnée par votre professeur (elle commence par pp_). Elle sert "
-                                 "seulement à voir vos créneaux, réserver ou annuler VOTRE cours et lire vos notions "
-                                 "pour réviser. Chiffrée sur ce PC.",
-    "ADRESSE DE LA PAGE DES DEVOIRS": "Le lien de la page « Mes devoirs » de Planning partagé. Jarvis l'envoie chaque "
-                                      "jour sur Discord à l'heure choisie.",
-}
-
-
-def _aide(title):
-    t = title.upper()
-    return next((v for k, v in AIDE.items() if t.startswith(k)), None)
-
-
-def list_mics():
-    """[(index, nom)] des micros d'entrée, sans doublons d'API audio."""
-    import sounddevice as sd
-    out, seen = [], set()
-    try:
-        apis = sd.query_hostapis()
-        pref = next((i for i, a in enumerate(apis) if "MME" in a["name"]), None)
-        for i, d in enumerate(sd.query_devices()):
-            if d["max_input_channels"] > 0 and (pref is None or d["hostapi"] == pref):
-                name = d["name"].strip()
-                if name not in seen and "mappeur" not in name.lower() and "mapper" not in name.lower():
-                    seen.add(name)
-                    out.append((i, name))
-    except Exception:
-        pass
-    return out
-
-
-def checks(cfg):
-    """Diagnostic : [(ok, libellé, action_texte, action_fn)]."""
-    res = []
-    try:
-        socket.create_connection(("api.groq.com", 443), timeout=4).close()
-        res.append((True, "Connexion internet", None, None))
-    except OSError:
-        res.append((False, "Pas d'accès internet (l'IA et la voix en ont besoin)", None, None))
-    mics = list_mics()
-    res.append((bool(mics), f"Micros détectés : {len(mics)}" if mics else "Aucun micro détecté",
-                "Réglages micro Windows", lambda: webbrowser.open("ms-settings:privacy-microphone")))
-    from . import actions
-    if not actions._APPS:
-        actions.scan_apps()
-    has_spotify = any("spotify" in k for k in actions._APPS)
-    res.append((has_spotify, "Spotify installé" if has_spotify else "Spotify non installé (facultatif)",
-                None if has_spotify else "Installer Spotify",
-                None if has_spotify else (lambda: webbrowser.open("ms-windows-store://pdp/?productid=9NCBCSZSJRSB"))))
-    try:  # IA locale de secours (sans internet), facultative
-        tags = requests.get("http://127.0.0.1:11434/api/tags", timeout=1).json().get("models", [])
-        names = [m["name"] for m in tags if "embed" not in m.get("name", "")]
-        res.append((bool(names), f"IA locale Ollama prête ({names[0]}) : secours sans internet" if names
-                    else "Ollama installé mais sans modèle (ex. : ollama pull qwen2.5:3b)", None, None))
-    except Exception:
-        res.append((False, "IA locale Ollama non installée (facultatif : secours sans internet)", "Installer Ollama",
-                    lambda: webbrowser.open("https://ollama.com/download")))
-    return res
+from .reglages import AIDE, LANGS, PERSOS, SERVICES, STTS, VOICES, _aide, checks, list_mics  # noqa: E402,F401
 
 
 class Wizard:
@@ -329,14 +236,12 @@ class Wizard:
         label("VOTRE VILLE (MÉTÉO) — VIDE = POSITION AUTOMATIQUE")
         self.city = entry(cfg.get("home_city", ""))
         label("LANGUE")
-        self.langs = [("fr", "Français"), ("pt", "Português"), ("en", "English")]
+        self.langs = LANGS
         self.lang = combo([n for _, n in self.langs])
         self.lang.current(next((i for i, (c, _) in enumerate(self.langs) if c == cfg.get("language", "fr")), 0))
         self.lang.pack(fill="x", ipady=4)
         label("CARACTÈRE DE JARVIS")
-        self.persos = [("poli", "Poli — majordome classique, vouvoiement"),
-                       ("complice", "Complice — humour, taquin, tutoie si vous tutoyez"),
-                       ("cash", "Cash — du répondant, parle cru, vannes et gros mots s'il le faut")]
+        self.persos = PERSOS
         self.perso = combo([n for _, n in self.persos])
         self.perso.current(next((i for i, (c, _) in enumerate(self.persos) if c == cfg.get("personality", "cash")), 2))
         self.perso.pack(fill="x", ipady=4)
@@ -382,9 +287,7 @@ class Wizard:
         except Exception:
             pass
         label("TRANSCRIPTION DE LA VOIX")
-        self.stts = [("auto", "Auto : Groq, et locale si pas d'internet ou quota épuisé"),
-                     ("local", "Locale uniquement (rien n'est envoyé, puce IA ou processeur)"),
-                     ("groq", "Groq uniquement (en ligne)")]
+        self.stts = STTS
         self.stt = combo([n for _, n in self.stts])
         self.stt.current(next((i for i, (c, _) in enumerate(self.stts) if c == cfg.get("stt_engine", "auto")), 0))
         self.stt.pack(fill="x", ipady=4)
@@ -401,17 +304,14 @@ class Wizard:
         # ---- 5. voix de jarvis et musique ----
         section("Voix de Jarvis et musique")
         label("VOIX DE JARVIS")
-        self.voices = [("fr-FR-HenriNeural", "Henri (homme, défaut)"), ("fr-FR-RemyMultilingualNeural", "Rémy (homme)"),
-                       ("fr-FR-DeniseNeural", "Denise (femme)"), ("fr-FR-VivienneMultilingualNeural", "Vivienne (femme)"),
-                       ("en-GB-RyanNeural", "Ryan (anglais britannique, façon film)")]
+        self.voices = VOICES
         vrow = tk.Frame(f, bg=C); vrow.pack(fill="x")
         self.voice = combo([n for _, n in self.voices], vrow)
         self.voice.current(next((k for k, (v, _) in enumerate(self.voices) if v == cfg.get("voice")), 0))
         self.voice.pack(side="left", fill="x", expand=True, ipady=4)
         self._btn(vrow, "Écouter", self.test_voice).pack(side="left", padx=(6, 0))
         label("OÙ LANCER « METS DU DUA LIPA »")
-        self.services = [("youtube", "YouTube"), ("youtube_music", "YouTube Music"),
-                         ("spotify", "Spotify (appli)"), ("deezer", "Deezer")]
+        self.services = SERVICES
         self.music = combo([n for _, n in self.services])
         self.music.current(next((k for k, (v, _) in enumerate(self.services)
                                  if v == cfg.get("music_service", "youtube")), 0))

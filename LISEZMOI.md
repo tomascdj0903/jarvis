@@ -9,6 +9,12 @@ que tu veux (« Ordinateur », « Vendredi », « Ok maison »…) puis « Teste
 hors ligne (petit modèle d'environ 40 Mo téléchargé une fois, PC Intel/AMD) ; il doit ouvrir la phrase
 (« Ordinateur, ouvre Word »). « Jarvis » en début de phrase marche toujours.
 
+**Réglages en verre** (2.2.35) : la fenêtre Réglages est rangée en onglets (Général, Voix, IA, Services, Téléphone,
+Vie privée, PC), avec une orbe liquide qui réagit à ton micro. La fenêtre de mise à jour montre un anneau de progression.
+Ces fenêtres sont de petites pages servies par Jarvis lui-même, uniquement sur ton PC (127.0.0.1, protégées par un code
+secret), affichées avec Edge WebView2 déjà présent dans Windows. Sans WebView2 : fenêtre Edge ; en dernier recours,
+l'ancienne fenêtre. « Animations calmes » (Général → Options) réduit les mouvements.
+
 L'**orbe de veille** reste visible en bas à droite : elle respire doucement et grossit quand
 le micro capte du son. Si elle ne bouge pas quand tu parles, c'est le micro (voir plus bas).
 Les erreurs s'affichent dans une bulle à côté de l'orbe.
@@ -199,6 +205,8 @@ Chaque réglage a un petit « ? » : au survol, une bulle explique à quoi il se
 - `user_name` : comment il t'appelle
 - `voice` : voix (`fr-FR-HenriNeural`, `fr-FR-DeniseNeural`, `fr-FR-RemyMultilingualNeural`…)
 - `wake_word` : mot de réveil (« Hey Jarvis » par défaut)
+- `classic_settings` : `true` = garder les anciennes fenêtres Réglages et mise à jour (sans le style « verre »)
+- `calm_ui` : `true` = animations calmes dans les fenêtres
 - `wake_threshold` : sensibilité de « Hey Jarvis » (0.25 = très sensible, 0.35 par défaut, 0.6 = moins de faux réveils)
 - `allowed_folders` : dossiers où Jarvis peut chercher/ouvrir des fichiers
 - `llm_model` : modèle Groq

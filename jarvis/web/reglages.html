@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="jeton" content="{{TOKEN}}">
+<title>J.A.R.V.I.S. — Réglages</title>
+<link rel="icon" href="/s/icone.png">
+<link rel="stylesheet" href="/s/verre.css">
+<style>
+.app { position: relative; z-index: 1; height: 100vh; display: flex; gap: 22px; padding: 22px; }
+aside { width: 300px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; padding: 26px 24px 22px; gap: 14px; animation: entre .6s var(--ease) both; }
+.marque { align-self: stretch; display: flex; align-items: center; gap: 10px; }
+.marque b { font-size: 17px; letter-spacing: .2px; }
+.pastille { font-size: 12px; color: var(--gris); padding: 3px 10px; border-radius: 999px; background: var(--verre2); }
+.etat { text-align: center; color: var(--gris); font-size: 13px; min-height: 38px; }
+.etat strong { display: block; color: var(--plasma); font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+.niveau { display: flex; gap: 3px; height: 26px; align-items: center; align-self: stretch; justify-content: center; }
+.niveau i { width: 5px; height: 100%; border-radius: 3px; background: var(--plasma); opacity: .9; transform: scaleY(.12); transition: transform .09s; }
+.pied { margin-top: auto; align-self: stretch; display: flex; flex-direction: column; gap: 8px; }
+.pied .btn.p { padding: 13px; font-size: 15px; border-radius: 14px; }
+main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; animation: entre .6s .08s var(--ease) both; }
+.onglets { display: flex; gap: 3px; padding: 5px; border-radius: 999px; background: var(--verre2); border: 1px solid var(--bord); backdrop-filter: blur(24px); position: relative; }
+.onglet { position: relative; z-index: 1; border: 0; background: none; cursor: pointer; padding: 8px 15px; border-radius: 999px; color: var(--gris); font-weight: 500; transition: color .25s; }
+.onglet:hover { color: var(--plasma); }
+.onglet[aria-selected="true"] { color: var(--nuit); }
+.curseur { position: absolute; top: 5px; bottom: 5px; border-radius: 999px; background: var(--plasma); transition: left .45s var(--rebond), width .45s var(--rebond); box-shadow: 0 6px 20px rgba(232, 251, 255, .2); }
+.defile { flex: 1; overflow-y: auto; padding: 2px 8px 30px 2px; scroll-behavior: smooth; }
+.page { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-content: start; }
+.page.vue { display: grid; }
+.page.vue > .carte { animation: entre .5s var(--ease) both; }
+.page.vue > .carte:nth-child(2) { animation-delay: .05s; } .page.vue > .carte:nth-child(3) { animation-delay: .1s; }
+.page.vue > .carte:nth-child(4) { animation-delay: .15s; } .page.vue > .carte:nth-child(n+5) { animation-delay: .2s; }
+.carte { padding: 20px 22px; display: flex; flex-direction: column; gap: 10px; transition: border-color .3s; }
+.carte:hover { border-color: rgba(255, 255, 255, .16); }
+.carte.large { grid-column: span 2; }
+.carte .sous { color: var(--gris); font-size: 13px; margin-top: -4px; }
+.titre { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.lb { font-size: 11px; font-weight: 700; letter-spacing: 1.1px; color: var(--cyan); margin-top: 6px; display: flex; align-items: center; }
+.ligne { display: flex; gap: 8px; align-items: center; }
+.ligne > .champ, .ligne > select, .ligne > .mdp { flex: 1; min-width: 0; }
+.mdp { position: relative; }
+.mdp .champ { padding-right: 44px; }
+.oeil { position: absolute; right: 6px; top: 50%; translate: 0 -50%; border: 0; background: none; cursor: pointer; color: var(--gris); padding: 6px; border-radius: 8px; display: grid; }
+.oeil:hover { color: var(--plasma); }
+.puces { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { border: 0; cursor: pointer; padding: 9px 16px; border-radius: 13px; background: var(--verre2); box-shadow: inset 0 0 0 1px var(--bord); font-weight: 500; transition: all .25s var(--ease); }
+.chip:hover { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+.chip.on { background: var(--cyan); color: var(--nuit); box-shadow: 0 8px 22px rgba(41, 216, 255, .35); }
+.inter { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 0; border-bottom: 1px solid rgba(255, 255, 255, .07); cursor: pointer; }
+.inter:last-child { border-bottom: 0; }
+.inter span { font-size: 14px; }
+.etapes { margin: 0; padding-left: 20px; color: var(--gris); font-size: 13px; display: grid; gap: 4px; }
+.liste { margin: 0; padding-left: 18px; color: var(--gris); font-size: 13px; display: grid; gap: 5px; }
+input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--cyan) var(--p, 50%), rgba(255, 255, 255, .12) var(--p, 50%)); outline: none; cursor: pointer; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .45), 0 0 0 6px rgba(41, 216, 255, .18); transition: transform .2s var(--rebond); }
+input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.12); }
+.bornes { display: flex; justify-content: space-between; color: var(--gris2); font-size: 12px; }
+.code { font: 700 38px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: 8px; color: var(--or); text-shadow: 0 0 30px rgba(255, 181, 71, .45); animation: entre .5s var(--rebond) both; }
+.code:empty { display: none; }
+.diag { display: grid; gap: 8px; }
+.diag .el { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: rgba(255, 255, 255, .035); animation: entre .45s var(--ease) both; }
+.diag .ic { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 13px; flex-shrink: 0; }
+.diag .ic.ok { background: rgba(74, 222, 128, .16); color: var(--ok); } .diag .ic.non { background: rgba(255, 181, 71, .16); color: var(--or); }
+.diag .el span { flex: 1; }
+.credit { color: var(--gris2); font-size: 12px; }
+.credit a { color: var(--gris); }
+header { flex-wrap: wrap; }
+@media (max-width: 1120px) {
+  aside { width: 240px; padding: 22px 18px 18px; }
+  .orbe { width: 170px; height: 170px; } .orbe .goutte { inset: 30px; }
+  .onglet { padding: 8px 11px; }
+}
+@media (max-width: 980px) { .page { grid-template-columns: minmax(0, 1fr); } .carte.large { grid-column: auto; } }
+</style>
+</head>
+<body>
+<div class="lueur c"></div><div class="lueur o"></div>
+<div class="app">
+  <aside class="verre" aria-label="Jarvis">
+    <div class="marque">
+      <img src="/s/icone.png" width="28" height="28" alt="">
+      <b>Jarvis</b>
+      <span class="pastille" id="version">…</span>
+    </div>
+    <div class="orbe" id="orbe" aria-hidden="true"><div class="halo"></div><div class="goutte"></div></div>
+    <p class="etat" id="etat"><strong id="etat1">Je t'écoute régler.</strong><span id="etat2">Parle : l'orbe réagit à ton micro.</span></p>
+    <div class="niveau" id="niveau" aria-hidden="true"></div>
+    <div class="pied">
+      <p class="st" id="st-save" role="status"></p>
+      <button class="btn p" id="enregistrer">Enregistrer</button>
+      <button class="btn g" id="annuler">Annuler</button>
+    </div>
+  </aside>
+
+  <main>
+    <header>
+      <h1 id="titre">Réglages</h1>
+      <nav class="onglets" role="tablist" id="onglets">
+        <span class="curseur" id="curseur"></span>
+        <button class="onglet" role="tab" data-p="general">Général</button>
+        <button class="onglet" role="tab" data-p="voix">Voix</button>
+        <button class="onglet" role="tab" data-p="ia">IA</button>
+        <button class="onglet" role="tab" data-p="services">Services</button>
+        <button class="onglet" role="tab" data-p="telephone">Téléphone</button>
+        <button class="onglet" role="tab" data-p="prive">Vie privée</button>
+        <button class="onglet" role="tab" data-p="pc">PC</button>
+      </nav>
+    </header>
+
+    <div class="defile" id="defile">
+      <!-- ============ GÉNÉRAL ============ -->
+      <section class="page" id="p-general" role="tabpanel">
+        <div class="carte verre">
+          <h2>Vous</h2><p class="sous">Comment Jarvis vous parle.</p>
+          <label class="lb" data-label="COMMENT DOIS-JE VOUS APPELER ?" for="f-nom"></label>
+          <input class="champ" id="f-nom" data-k="user_name" placeholder="Votre prénom, Monsieur, Boss…">
+          <label class="lb" data-label="VOTRE VILLE (MÉTÉO) — VIDE = POSITION AUTOMATIQUE" for="f-ville"></label>
+          <input class="champ" id="f-ville" data-k="home_city" placeholder="Ex. : Nice">
+        </div>
+        <div class="carte verre">
+          <h2>Caractère</h2><p class="sous">Le ton et la langue de Jarvis.</p>
+          <label class="lb" data-label="LANGUE" for="f-langue"></label>
+          <select id="f-langue" data-k="language" data-list="language"></select>
+          <label class="lb" data-label="CARACTÈRE DE JARVIS" for="f-perso"></label>
+          <select id="f-perso" data-k="personality" data-list="personality"></select>
+        </div>
+        <div class="carte verre large">
+          <h2>Options</h2>
+          <div>
+            <div class="inter"><span>Lancer Jarvis au démarrage de Windows (en arrière-plan)</span><button class="tg" data-k="_autostart" aria-label="Lancer au démarrage"></button></div>
+            <div class="inter"><span>Afficher l'orbe de veille en bas à droite</span><button class="tg" data-k="show_idle_orb" aria-label="Orbe de veille"></button></div>
+            <div class="inter"><span>Mode conversation : après une réponse, écouter la suite sans redire le mot de réveil</span><button class="tg" data-k="conversation_mode" aria-label="Mode conversation"></button></div>
+            <div class="inter"><span>Mettre la musique en pause pendant que Jarvis m'écoute</span><button class="tg" data-k="duck_music" aria-label="Pause musique"></button></div>
+            <div class="inter"><span>Briefing du matin (météo, agenda, mails, rappels) au premier allumage entre 6 h et 11 h</span><button class="tg" data-k="morning_briefing" aria-label="Briefing du matin"></button></div>
+            <div class="inter"><span>Animations calmes (moins de mouvement dans les fenêtres)</span><button class="tg" data-k="calm_ui" aria-label="Animations calmes"></button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ VOIX ============ -->
+      <section class="page" id="p-voix" role="tabpanel">
+        <div class="carte verre large">
+          <div class="titre"><h2>Mot de réveil</h2><span class="sous">Reconnu sur ce PC, sans internet</span></div>
+          <label class="lb" data-label="MOT DE RÉVEIL" for="f-reveil"></label>
+          <div class="puces" id="puces"></div>
+          <div class="ligne"><input class="champ" id="f-reveil" data-k="wake_word" placeholder="Ou tapez un autre nom : Vendredi, Ordinateur…"><button class="btn" data-act="test_wake" data-st="reveil">Tester</button></div>
+          <p class="st" id="st-reveil">Choisissez un nom ou tapez celui de votre choix. « Jarvis » marche toujours en plus.</p>
+          <div class="titre" style="margin-top:6px"><span>Sensibilité du mot de réveil</span><span class="sous" id="sens-txt"></span></div>
+          <input type="range" min="1" max="10" step="1" data-k="sens" id="f-sens" aria-label="Sensibilité du mot de réveil">
+          <div class="bornes"><span>Moins de faux réveils</span><span>Entend de plus loin</span></div>
+        </div>
+        <div class="carte verre">
+          <h2>Micro</h2><p class="sous">Parlez : la barre et l'orbe doivent bouger.</p>
+          <select id="f-micro" data-k="input_device" aria-label="Micro"></select>
+          <div class="ligne"><button class="btn" data-act="test_mic" data-st="micro">Tester ce micro</button></div>
+          <p class="st" id="st-micro">Enregistre 3 s puis vous fait réécouter votre voix.</p>
+        </div>
+        <div class="carte verre">
+          <h2>Voix de Jarvis</h2>
+          <label class="lb" data-label="VOIX DE JARVIS" for="f-voix"></label>
+          <div class="ligne"><select id="f-voix" data-k="voice" data-list="voice"></select><button class="btn" data-act="test_voice" data-st="voix">Écouter</button></div>
+          <p class="st" id="st-voix"></p>
+          <label class="lb" data-label="OÙ LANCER « METS DU DUA LIPA »" for="f-musique"></label>
+          <select id="f-musique" data-k="music_service" data-list="music_service"></select>
+        </div>
+        <div class="carte verre">
+          <h2>Votre voix</h2><p class="sous">Jarvis peut n'obéir qu'à vous.</p>
+          <label class="lb" data-label="RECONNAÎTRE MA VOIX — TÉLÉ, VIDÉOS ET INVITÉS IGNORÉS"></label>
+          <div class="ligne"><button class="btn" data-act="learn_voice" data-st="vid">Apprendre ma voix</button><button class="btn g" data-act="forget_voice" data-st="vid">Oublier ma voix</button></div>
+          <p class="st" id="st-vid"></p>
+        </div>
+        <div class="carte verre">
+          <h2>Transcription</h2><p class="sous">Comprendre sans internet, si besoin.</p>
+          <label class="lb" data-label="TRANSCRIPTION DE LA VOIX" for="f-stt"></label>
+          <select id="f-stt" data-k="stt_engine" data-list="stt_engine"></select>
+          <div class="ligne"><button class="btn" data-act="setup_stt" data-st="stt">Installer / tester la transcription locale</button></div>
+          <p class="st" id="st-stt"></p>
+        </div>
+      </section>
+
+      <!-- ============ IA ============ -->
+      <section class="page" id="p-ia" role="tabpanel">
+        <div class="carte verre large">
+          <div class="titre"><h2>Intelligence artificielle</h2><span class="sous">Les clés restent chiffrées sur ce PC.</span></div>
+          <label class="lb" data-label="CLÉ GROQ (GRATUITE, OBLIGATOIRE)" for="f-groq"></label>
+          <div class="ligne"><div class="mdp"><input class="champ" type="password" id="f-groq" data-k="groq_api_key" placeholder="gsk_…" spellcheck="false"></div><button class="btn o" data-open="groq">Obtenir</button><button class="btn" data-act="test_key" data-st="groq">Tester</button></div>
+          <p class="st" id="st-groq"></p>
+        </div>
+        <div class="carte verre large">
+          <h2>Clés de secours</h2>
+          <label class="lb" data-label="CLÉS DE SECOURS (FACULTATIF) — SI GROQ EST SATURÉ" for="f-gemini"></label>
+          <span class="sous">Gemini</span>
+          <div class="ligne"><div class="mdp"><input class="champ" type="password" id="f-gemini" data-k="gemini_api_key" placeholder="AIza… ou AQ.… (plusieurs : séparées par une virgule)" spellcheck="false"></div><button class="btn o" data-open="gemini">Obtenir</button><button class="btn" data-act="test_gemini" data-st="gemini">Tester</button></div>
+          <p class="st" id="st-gemini"></p>
+          <span class="sous">OpenRouter</span>
+          <div class="ligne"><div class="mdp"><input class="champ" type="password" data-k="openrouter_api_key" aria-label="Clé OpenRouter" spellcheck="false"></div><button class="btn o" data-open="openrouter">Obtenir</button></div>
+        </div>
+      </section>
+
+      <!-- ============ SERVICES ============ -->
+      <section class="page" id="p-services" role="tabpanel">
+        <div class="carte verre large">
+          <h2>Mes lieux</h2>
+          <p class="sous">« Combien de temps pour aller au travail ? », « comment je vais à l'école en bus ? », « montre-moi le trajet ». Vous pouvez aussi dire « j'habite au 12 rue… ».</p>
+          <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+            <div><label class="lb" data-label="DOMICILE" for="f-dom"></label><input class="champ" id="f-dom" data-k="home_address"></div>
+            <div><label class="lb" data-label="TRAVAIL" for="f-trav"></label><input class="champ" id="f-trav" data-k="work_address"></div>
+            <div><label class="lb" data-label="ÉCOLE / ÉTUDES" for="f-ecole"></label><input class="champ" id="f-ecole" data-k="school_address"></div>
+          </div>
+          <label class="lb" data-label="AUTRES LIEUX — UN PAR LIGNE : NOM = ADRESSE" for="f-autres"></label>
+          <textarea id="f-autres" data-k="other_places" placeholder="salle de sport = 12 avenue de la Paix, Nice"></textarea>
+          <p class="sous">Adresses chiffrées sur ce PC, envoyées seulement aux cartes OpenStreetMap et Transitous au moment du calcul.</p>
+          <div class="ligne"><button class="btn" data-act="test_places" data-st="lieux">Vérifier les adresses</button><button class="btn g" data-open="transitous">Sources des horaires</button></div>
+          <p class="st" id="st-lieux"></p>
+          <p class="credit">Cartes © contributeurs <a href="#" data-open="osm">OpenStreetMap</a> · horaires Transitous.</p>
+        </div>
+        <div class="carte verre large">
+          <h2>Mails et agenda</h2>
+          <p class="sous">« J'ai des nouveaux mails ? », « lis le dernier mail de Léa », « qu'est-ce que j'ai demain ? ». Lecture seule : Jarvis n'envoie, n'efface et ne modifie rien.</p>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+            <div><label class="lb" data-label="ADRESSE MAIL" for="f-mail"></label><input class="champ" id="f-mail" data-k="mail_address" spellcheck="false"></div>
+            <div><label class="lb" data-label="MOT DE PASSE D'APPLICATION" for="f-mdp"></label>
+              <div class="ligne"><div class="mdp"><input class="champ" type="password" id="f-mdp" data-k="mail_password" spellcheck="false"></div><button class="btn o" data-open="apppasswords">Créer</button><button class="btn" data-act="test_mail" data-st="mail">Tester</button></div></div>
+          </div>
+          <p class="sous">Gmail : « Créer » → donnez un nom (Jarvis) → copiez les 16 lettres ici. Il faut la validation en 2 étapes de Google. Outlook, iCloud, Yahoo, Orange, Free… marchent aussi.</p>
+          <p class="st" id="st-mail"></p>
+          <label class="lb" data-label="AGENDA : ADRESSE SECRÈTE AU FORMAT ICAL" for="f-agenda"></label>
+          <div class="ligne"><div class="mdp"><input class="champ" type="password" id="f-agenda" data-k="agenda_url" spellcheck="false"></div><button class="btn o" data-open="calendar">Ouvrir</button><button class="btn" data-act="test_agenda" data-st="agenda">Tester</button></div>
+          <p class="st" id="st-agenda"></p>
+        </div>
+        <div class="carte verre">
+          <h2>Emploi du temps (Pronote)</h2>
+          <p class="sous">« Qu'est-ce que j'ai demain ? », « à quelle heure je commence lundi ? ». Lecture seule.</p>
+          <ol class="etapes">
+            <li>Ouvrez Pronote sur le site (plutôt que l'appli) avec votre compte élève.</li>
+            <li>« Emploi du temps » → bouton d'export iCal (petit calendrier).</li>
+            <li>« Copier le lien », collez-le ici, puis « Tester ».</li>
+          </ol>
+          <label class="lb" data-label="EMPLOI DU TEMPS PRONOTE : LIEN ICAL" for="f-pronote"></label>
+          <div class="ligne"><div class="mdp"><input class="champ" type="password" id="f-pronote" data-k="pronote_url" spellcheck="false"></div><button class="btn" data-act="test_pronote" data-st="pronote">Tester</button></div>
+          <p class="st" id="st-pronote"></p>
+        </div>
+        <div class="carte verre">
+          <h2>Cours et révisions</h2>
+          <p class="sous">« Marque mon cours pour samedi 12 h », « annule mon cours », « interroge-moi sur la pression ». Jarvis demande toujours avant de réserver ou d'annuler.</p>
+          <label class="lb" data-label="CLÉ DU PLANNING DES COURS" for="f-cours"></label>
+          <div class="ligne"><div class="mdp"><input class="champ" type="password" id="f-cours" data-k="cours_key" placeholder="pp_…" spellcheck="false"></div><button class="btn" data-act="test_cours" data-st="cours">Tester</button></div>
+          <p class="st" id="st-cours"></p>
+        </div>
+        <div class="carte verre large">
+          <h2>Devoirs sur Discord</h2>
+          <p class="sous">Chaque jour, Jarvis envoie sur le Discord relié la liste des devoirs à faire (en retard d'abord). Aussi : « quels sont mes devoirs ? ».</p>
+          <label class="lb" data-label="ADRESSE DE LA PAGE DES DEVOIRS" for="f-devoirs"></label>
+          <input class="champ" id="f-devoirs" data-k="devoirs_url" spellcheck="false">
+          <div class="ligne"><span>Heure d'envoi</span><input class="champ" style="flex:0 0 90px" data-k="devoirs_time" aria-label="Heure d'envoi des devoirs"><button class="btn" data-act="test_devoirs" data-st="devoirs">Envoyer maintenant</button></div>
+          <div class="inter"><span>Envoyer les devoirs tous les jours (PC éteint à l'heure dite : dès l'allumage, jusqu'à 21 h)</span><button class="tg" data-k="devoirs_push" aria-label="Envoyer les devoirs tous les jours"></button></div>
+          <p class="st" id="st-devoirs"></p>
+        </div>
+      </section>
+
+      <!-- ============ TÉLÉPHONE ============ -->
+      <section class="page" id="p-telephone" role="tabpanel">
+        <div class="carte verre large">
+          <h2>Téléphone (Discord)</h2>
+          <p class="sous">Commandez Jarvis depuis votre téléphone, de n'importe où, en message privé à votre propre bot Discord (texte ou vocal).</p>
+          <ol class="etapes">
+            <li>« Créer mon bot » → New Application → onglet Bot → Reset Token → copiez la clé ici, puis « Tester ».</li>
+            <li>« Inviter le bot » sur un de vos serveurs (ou créez-en un : + dans Discord, « Créer le mien »).</li>
+            <li>« Relier mon téléphone » : dans Discord, cliquez sur le bot → Message → envoyez le code affiché.</li>
+          </ol>
+          <div class="ligne"><div class="mdp"><input class="champ" type="password" data-k="discord_token" aria-label="Clé du bot Discord" spellcheck="false"></div><button class="btn o" data-open="discord">Créer mon bot</button><button class="btn" data-act="test_discord" data-st="discord">Tester</button></div>
+          <div class="ligne"><button class="btn" data-act="invite_discord" data-st="discord">Inviter le bot</button><button class="btn p" data-act="pair_discord" data-st="discord">Relier mon téléphone</button><button class="btn g" data-act="unlink_discord" data-st="discord">Délier</button></div>
+          <div class="code" id="code"></div>
+          <p class="st" id="st-discord"></p>
+          <div class="inter"><span>Envoyer aussi les rappels et tâches répétées sur mon téléphone (Discord)</span><button class="tg" data-k="discord_push" aria-label="Rappels sur le téléphone"></button></div>
+        </div>
+      </section>
+
+      <!-- ============ VIE PRIVÉE ============ -->
+      <section class="page" id="p-prive" role="tabpanel">
+        <div class="carte verre large">
+          <h2>Vie privée</h2>
+          <div>
+            <div class="inter"><span>Ne pas écouter quand la session Windows est verrouillée</span><button class="tg" data-k="pause_when_locked" aria-label="Pause si verrouillé"></button></div>
+            <div class="inter"><span>Envoyer les erreurs qui reviennent (anonymes) pour aider à corriger Jarvis</span><button class="tg" data-k="send_reports" aria-label="Envoyer les erreurs"></button></div>
+            <div class="inter"><span>Compter le temps passé sur mes applis (noms d'applis seulement, reste sur ce PC)</span><button class="tg" data-k="track_usage" aria-label="Temps d'écran"></button></div>
+            <div class="inter"><span>Apprendre les noms de mes fichiers pour les retrouver à la voix (jamais leur contenu, reste sur ce PC)</span><button class="tg" data-k="index_files" aria-label="Index des fichiers"></button></div>
+            <div class="inter"><span>Journal détaillé : enregistrer mes phrases (pour le débogage)</span><button class="tg" data-k="log_utterances" aria-label="Journal détaillé"></button></div>
+          </div>
+        </div>
+        <div class="carte verre">
+          <h2>Ce qui part, ce qui reste</h2>
+          <ul class="liste">
+            <li>Le mot de réveil est détecté sur ce PC : rien n'est envoyé tant que Jarvis ne s'est pas réveillé.</li>
+            <li>Après le réveil, la phrase (audio) est envoyée à Groq pour être transcrite et comprise.</li>
+            <li>« Regarde mon écran » envoie une capture à Groq, seulement quand vous le demandez.</li>
+            <li>Vos clés sont chiffrées par Windows (lisibles seulement par votre compte sur ce PC).</li>
+            <li>Votre empreinte vocale reste sur ce PC, elle n'est jamais envoyée.</li>
+            <li>Clés, mots de passe, codes SMS et numéros de carte sont masqués avant d'aller à l'IA.</li>
+            <li>Le journal est limité à 3 Mo et ne contient pas vos phrases, sauf si vous cochez la case.</li>
+          </ul>
+          <div class="ligne"><button class="btn g" data-act="clear_log" data-st="journal">Effacer le journal</button><button class="btn g" data-open="folder">Ouvrir le dossier Jarvis</button></div>
+        </div>
+        <div class="carte verre">
+          <h2>Un souci ?</h2>
+          <label class="lb" data-label="SIGNALER UN PROBLÈME" for="f-souci"></label>
+          <textarea id="f-souci" placeholder="Écrivez ce qui ne va pas (facultatif)"></textarea>
+          <div class="ligne"><button class="btn o" data-act="send_journal" data-st="journal">Envoyer mon journal</button></div>
+          <p class="st" id="st-journal">Les erreurs qui reviennent restent aussi envoyées toutes seules (case à gauche).</p>
+        </div>
+      </section>
+
+      <!-- ============ PC ============ -->
+      <section class="page" id="p-pc" role="tabpanel">
+        <div class="carte verre large">
+          <div class="titre"><h2>Vérification du PC</h2><button class="btn" id="reverif">Vérifier à nouveau</button></div>
+          <p class="sous">Ce qui manque est signalé en or, avec un bouton pour le régler.</p>
+          <div class="diag" id="diag"><p class="st busy">Vérification en cours…</p></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+<div class="bulle" id="bulle" role="tooltip"></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="/s/commun.js"></script>
+<script src="/s/reglages.js"></script>
+</body>
+</html>

@@ -277,8 +277,6 @@ class Jarvis:
         threading.Thread(target=run, daemon=True).start()
 
     def open_settings(self, first_run=False, then=None):
-        from .settings import Wizard
-
         def done(saved):
             if saved:
                 set_autostart(self.cfg.get("_autostart", True))
@@ -296,7 +294,20 @@ class Jarvis:
                 return
         except Exception:
             pass
-        self._wizard = Wizard(self.root, self.cfg, first_run=first_run, on_done=done)
+
+        def classic():  # ancienne fenêtre Tk : pas de fenêtre web possible, ou choisie dans config.json
+            from .settings import Wizard
+            self._wizard = Wizard(self.root, self.cfg, first_run=first_run, on_done=done)
+        if self.cfg.get("classic_settings") or os.name != "nt":
+            return classic()
+        try:  # nouvelle fenêtre en verre (page web dans une fenêtre WebView2)
+            from . import reglages
+            reglages.open_window(self.cfg, first_run=first_run,
+                                 on_done=lambda saved: self.root.after(0, done, saved),
+                                 on_fail=lambda: self.root.after(0, classic))
+        except Exception:
+            log.exception("réglages en verre")
+            classic()
 
     # ----- parole/écoute -----
     def on_state(self, state, level=0.0):
@@ -655,28 +666,14 @@ class Jarvis:
                 self.root.after(0, lambda: messagebox.showinfo("J.A.R.V.I.S.", f"Jarvis est à jour (v{__version__})."))
             return
         tag, url, notes = info
-
-        def ask():
-            if messagebox.askyesno("J.A.R.V.I.S. — mise à jour",
-                                   f"Nouvelle version {tag} disponible (actuelle : v{__version__}).\n\n{notes}\n\nInstaller maintenant ?"):
-                try:
-                    if updater.install(url):
-                        self.running = False
-                        self.root.destroy()
-                        os._exit(0)
-                    else:
-                        messagebox.showinfo("J.A.R.V.I.S.", "Mode script : relance INSTALLER JARVIS.bat après avoir téléchargé la nouvelle version.")
-                except Exception as e:
-                    messagebox.showerror("J.A.R.V.I.S.", f"Échec de la mise à jour :\n{e}")
-        self.root.after(0, ask)
-
-    def update_before_start(self) -> bool:
-        """Vérifie les mises à jour avant de lancer quoi que ce soit. True = on quitte pour mettre à jour."""
-        from . import updater, __version__
-        info = updater.check()
-        if not info or not getattr(sys, "frozen", False):
-            return False
-        tag, url, notes = info
+        if not self.cfg.get("classic_settings"):
+            try:  # fenêtre en verre : proposition + anneau de progression ; None = pas de fenêtre web
+                from . import maj
+                res = maj.propose(tag, notes, __version__, url, updater.install)
+                if res is not None:
+                    return res
+            except Exception:
+                log.exception("fenêtre de mise à jour")
         if not messagebox.askyesno("J.A.R.V.I.S. — mise à jour",
                                    f"Nouvelle version {tag} disponible (actuelle : v{__version__}).\n\n{notes}\n\n"
                                    "Installer maintenant ? Jarvis redémarrera tout seul."):
@@ -763,13 +760,36 @@ def selftest() -> int:
         vosk.SetLogLevel(-1)
         return f"Vosk prêt ; « Ordinateur » -> {wake.core_word('Ok ordinateur')}"
     step("mot de réveil personnalisé (Vosk)", vosk_test)
+    def verre_test():  # fenêtres en verre : pages dans l'exe, serveur local protégé par jeton, moteur WebView2
+        import urllib.error
+        import urllib.request
+        from . import maj, reglages, webui  # noqa: F401 (routes des pages)
+        for f in ("reglages.html", "reglages.js", "maj.html", "verre.css", "commun.js"):
+            if not (webui.WEB / f).is_file():
+                raise RuntimeError(f"page absente de l'exe : {f}")
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # jamais par un proxy : c'est ce PC
+        page = op.open(webui.url("reglages"), timeout=5).read()
+        if b"onglets" not in page or webui.server().token.encode() not in page:
+            raise RuntimeError("page des Réglages incomplète")
+        try:
+            op.open(webui.url("reglages").split("?")[0], timeout=5)
+            raise RuntimeError("page servie sans jeton")
+        except urllib.error.HTTPError as e:
+            if e.code != 403:
+                raise
+        if __import__("platform").machine().upper() == "ARM64":
+            return "pages OK ; ARM64 : fenêtre Edge"
+        from webview.platforms import winforms
+        r = getattr(winforms, "renderer", "?")
+        return f"pages OK ; moteur : {r}" + ("" if r == "edgechromium" else " (WebView2 absent : fenêtre Edge)")
+    step("fenêtres en verre", verre_test)
     step("chiffrement de la clé (DPAPI)", lambda: config._unprotect(config._protect("test")) == "test" or 1/0)
     step("architecture", lambda: ("ARM64 natif" if __import__("platform").machine().upper() == "ARM64" else
                                   __import__("platform").machine()) + (" sur PC ARM64" if __import__("jarvis.updater", fromlist=["x"]).native_arm64() else ""))
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()
@@ -853,6 +873,9 @@ def main():
         from .uiclick import cli
         cli(sys.argv[2], " ".join(sys.argv[3:]))
         return
+    if len(sys.argv) >= 6 and sys.argv[1] == "--fenetre":  # fenêtre en verre (Réglages, mise à jour), processus à part
+        from .webui import fenetre
+        sys.exit(fenetre(*sys.argv[2:6]))
     if len(sys.argv) >= 2 and sys.argv[1] == "--selftest":
         sys.exit(selftest())
     if len(sys.argv) >= 5 and sys.argv[1] == "--apply-update":
