@@ -761,7 +761,10 @@ def test_index_fichiers():
         w = route("où est mon mémoire marketing ?")
         assert w.startswith("Mémoire Marketing International est dans") and "Cours" in w, w
         assert route("ouvre le fichier zorglub xylophone") is None  # rien trouvé : l'IA essaie
-        assert route("lance la vidéo de squeezie") is None  # comme avant : l IA (YouTube), jamais un fichier local
+        conf, route.confirm = getattr(route, "confirm", None), None  # sans confirmation, la règle « clic » ne prend pas la phrase
+        n_open = len(opened)
+        assert route("lance la vidéo de squeezie") is None and len(opened) == n_open  # YouTube par l'IA, jamais un fichier local
+        route.confirm = conf
         assert route("montre moi des photos de chats") == "IMG:chats"  # le web, comme avant
         assert looks_like_command("ouvre mon rapport de stage") and looks_like_command("où est mon fichier budget")
         # le cerveau : outil open_file
@@ -2008,7 +2011,10 @@ def test_index_fichiers():
         w = route("où est mon mémoire marketing ?")
         assert w.startswith("Mémoire Marketing International est dans") and "Cours" in w, w
         assert route("ouvre le fichier zorglub xylophone") is None  # rien trouvé : l'IA essaie
-        assert route("lance la vidéo de squeezie") is None  # comme avant : l IA (YouTube), jamais un fichier local
+        conf, route.confirm = getattr(route, "confirm", None), None  # sans confirmation, la règle « clic » ne prend pas la phrase
+        n_open = len(opened)
+        assert route("lance la vidéo de squeezie") is None and len(opened) == n_open  # YouTube par l'IA, jamais un fichier local
+        route.confirm = conf
         assert route("montre moi des photos de chats") == "IMG:chats"  # le web, comme avant
         assert looks_like_command("ouvre mon rapport de stage") and looks_like_command("où est mon fichier budget")
         # le cerveau : outil open_file
