@@ -129,7 +129,8 @@ clicks = {"listen": 0, "type": 0}
 hud = HUD(root, on_click=lambda: clicks.__setitem__("listen", clicks["listen"] + 1),
           on_type=lambda: clicks.__setitem__("type", clicks["type"] + 1))
 if sys.platform == "win32":
-    assert hud.layer is not None, "orbe en verre absente (ancien dessin utilisé)"
+    pump(0.3)
+    assert hud.layer is not None, "orbe en verre absente (ancien dessin utilisé) : " + hud.glass_error
     print("orbe en verre active")
 for name, st, lvl, txt, note, det in (
         ("orbe_veille.png", "idle", 0, None, "Dites « Hey Jarvis », appuyez sur Ctrl+Alt+J ou cliquez sur l'orbe", None),

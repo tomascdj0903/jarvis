@@ -61,11 +61,13 @@ class HUD:
         self.W, self.H = 440, self.SIZE + 40
         w.geometry(f"{self.W}x{self.H}+{sw - self.W - 24}+{sh - self.H - 70}")
         self.layer = None  # orbe en verre (vraie transparence) ; sinon ancien dessin Tk
+        self.glass_error = ""  # pourquoi l'orbe en verre n'a pas pu servir (journal, tests)
         if glass and sys.platform == "win32":
             try:
                 from .layered import Layer
                 self.layer = Layer(w)
-            except Exception:
+            except Exception as e:
+                self.glass_error = f"{e.__class__.__name__}: {e}"
                 log.exception("orbe en verre indisponible : ancien dessin")
         if self.layer is None:
             self._classic_window(w)
@@ -113,8 +115,10 @@ class HUD:
             self.layer.show(img)
             self.bubble_box, self.pen_box = bb, pb
             return True
-        except Exception:
-            log.exception("orbe en verre : retour à l'ancien dessin")
+        except Exception as e:
+            import traceback
+            self.glass_error = traceback.format_exc()[-700:]
+            log.exception("orbe en verre : retour à l'ancien dessin (%s)", e)
             try:
                 self.layer.close()
             except Exception:
