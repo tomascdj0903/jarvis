@@ -37,6 +37,8 @@ class Voice:
         self.stop_speech = threading.Event()
         self.load_wake()
 
+    on_notice = None  # fonction(texte) : prévenir à l'écran (mot de réveil impossible…)
+
     def load_wake(self):
         """Mot de réveil choisi dans les Réglages (rechargé quand il change)."""
         from . import wake
@@ -45,6 +47,9 @@ class Voice:
         self.wake = wake.Detector(self.cfg)
         self.wake_name = self.wake.name
         set_wake(self.wake.name)
+        err = getattr(self.wake, "error", "")
+        if err and self.on_notice:  # avant, on retombait sur « Hey Jarvis » sans rien dire
+            self.on_notice(f"« {self.wake_cfg} » impossible ({err}) : dites « Hey Jarvis ».")
 
     # ---------- écoute ----------
     def _open(self):
@@ -65,11 +70,22 @@ class Voice:
         self.trigger.clear()
         self.stream = self._open(); self.stream.start()
         ring = collections.deque(maxlen=int(self.wake.preroll_s * RATE / CHUNK))
-        n, hot = 0, 0
+        n, hot, k = 0, 0, 0
         thr = self.cfg["wake_threshold"]
         while True:
             data, _ = self.stream.read(CHUNK)
             ring.append(data.copy())
+            k += 1
+            if k % 12 == 0 and self.wake_cfg != wake.current(self.cfg):
+                # changé dans les Réglages PENDANT l'écoute : avant, l'ancien mot restait actif jusqu'au réveil suivant
+                try:
+                    self.load_wake()
+                    self.wake.reset()
+                    ring = collections.deque(ring, maxlen=int(self.wake.preroll_s * RATE / CHUNK))
+                    log.info("mot de réveil changé : « %s »", self.wake.name)
+                except Exception:
+                    log.exception("mot de réveil")
+                    self.wake_cfg = wake.current(self.cfg)  # pas d'essai à chaque trame
             if self.trigger.is_set():
                 self.trigger.clear(); self.preroll = []; self.needs_verify = False
                 return "manual"

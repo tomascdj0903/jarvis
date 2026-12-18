@@ -20,8 +20,10 @@ log = logging.getLogger("jarvis")
 
 DEFAULT = "Hey Jarvis"
 # nom normalisé -> modèle openWakeWord fourni avec Jarvis
-BUILTIN = {"hey jarvis": "hey_jarvis", "jarvis": "hey_jarvis", "alexa": "alexa", "hey mycroft": "hey_mycroft"}
-CHOICES = ["Hey Jarvis", "Alexa", "Hey Mycroft", "Ordinateur", "Vendredi", "Ok maison"]
+# (« Jarvis » tout seul n'y est plus : le modèle attend « HEY Jarvis », donc dire « Jarvis » ne réveillait pas.
+#  Il passe par Vosk, qui connaît le mot « jarvis ».)
+BUILTIN = {"hey jarvis": "hey_jarvis", "alexa": "alexa", "hey mycroft": "hey_mycroft"}
+CHOICES = ["Hey Jarvis", "Jarvis", "Alexa", "Hey Mycroft", "Ordinateur", "Vendredi", "Ok maison"]
 # petits modèles Vosk officiels (alphacephei.com), par langue de Jarvis
 VOSK = {"fr": "vosk-model-small-fr-0.22", "en": "vosk-model-small-en-us-0.15", "es": "vosk-model-small-es-0.42",
         "de": "vosk-model-small-de-0.15", "it": "vosk-model-small-it-0.22", "pt": "vosk-model-small-pt-0.3"}

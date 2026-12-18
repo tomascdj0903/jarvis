@@ -1,123 +1,103 @@
-"""Génère le logo de Jarvis (logo.png, tray.png, jarvis.ico) avec Pillow, sans rien télécharger.
-Relancer : python assets/make_icons.py   (DA : nuit #03060C, cyan #29D8FF, or #FFB547, plasma #E8FBFF)"""
+"""Génère le logo de Jarvis (logo.png, tray.png, jarvis.ico) avec Pillow + numpy, sans rien télécharger.
+Logo « La goutte de verre » (2.2.38, direction Verre) : la goutte liquide de l'orbe, lumière en haut à gauche,
+reflet de réfraction en bas à droite, halo cyan. Relancer : python assets/make_icons.py
+(DA : nuit #03060C, cyan #29D8FF, or #FFB547, plasma #E8FBFF)"""
 import math
 import os
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CYAN, GOLD, PLASMA = (41, 216, 255), (255, 181, 71), (232, 251, 255)
+CYAN, GOLD, PLASMA, NUIT = (41, 216, 255), (255, 181, 71), (232, 251, 255), (3, 6, 12)
 
 
-def _radial(size, inner, outer, center=(0.5, 0.5), radius=0.75):
-    """Dégradé radial (inner au centre → outer au bord)."""
-    small = 256
-    img = Image.new("RGB", (small, small))
-    px = img.load()
-    cx, cy = center[0] * small, center[1] * small
-    for y in range(small):
-        for x in range(small):
-            d = min(1.0, math.hypot(x - cx, y - cy) / (radius * small))
-            px[x, y] = tuple(int(inner[k] + (outer[k] - inner[k]) * d) for k in range(3))
-    return img.resize((size, size), Image.BICUBIC)
+def _blob(S, cx, cy, R):
+    """Distance normalisée à la goutte (1 = son bord) : un cercle à peine déformé, comme un liquide."""
+    y, x = np.mgrid[0:S, 0:S] + 0.5
+    dx, dy = x - cx, y - cy
+    th = np.arctan2(dy, dx)
+    r = R * (1 + 0.035 * np.sin(2 * th + 0.6) + 0.018 * np.sin(3 * th - 1.1))
+    return np.hypot(dx, dy) / r, dx / R, dy / R
 
 
-def _glow(layer, blur, strength=1.0):
-    g = layer.filter(ImageFilter.GaussianBlur(blur))
-    if strength != 1.0:
-        a = g.getchannel("A").point(lambda v: min(255, int(v * strength)))
-        g.putalpha(a)
-    return g
+def _drop(S, cx, cy, R):
+    """La goutte de verre en RGBA (S×S) : dégradé lumineux, bord plus sombre puis liseré clair."""
+    d, nx, ny = _blob(S, cx, cy, R)
+    h = np.clip(np.hypot(nx + 0.32, ny + 0.44) / 1.35, 0, 1)  # distance au point lumineux (34 % / 28 %)
+    stops = [(0.0, (244, 253, 255)), (0.22, (127, 233, 255)), (0.5, CYAN), (1.0, (10, 75, 102))]
+    rgb = np.zeros(d.shape + (3,))
+    for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+        m = (h >= t0) & (h <= t1)
+        k = ((h - t0) / (t1 - t0))[..., None]
+        rgb = np.where(m[..., None], np.array(c0) + (np.array(c1) - np.array(c0)) * k, rgb)
+    rim = np.clip((d - 0.8) / 0.2, 0, 1)[..., None]
+    rgb = rgb * (1 - 0.3 * rim) + 255 * 0.22 * np.clip((d - 0.94) / 0.06, 0, 1)[..., None]
+    alpha = np.clip((1 - d) * R / 1.2, 0, 1)
+    return Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
 
 
-def _arc(d, c, r, a0, a1, color, width):
-    d.arc((c - r, c - r, c + r, c + r), a0, a1, fill=color, width=width)
-
-
-def _triangle(c, r, rot=-90):
-    return [(c + r * math.cos(math.radians(rot + k * 120)), c + r * math.sin(math.radians(rot + k * 120)))
-            for k in range(3)]
+def _halo(S, cx, cy, R, strength):
+    y, x = np.mgrid[0:S, 0:S] + 0.5
+    d = np.hypot(x - cx, y - cy) / R
+    a = np.clip(1 - d, 0, 1) ** 2.2 * strength
+    img = np.zeros((S, S, 4), np.uint8)
+    img[..., :3] = CYAN
+    img[..., 3] = (a * 255).astype(np.uint8)
+    return Image.fromarray(img, "RGBA")
 
 
 def render(px, simple=False):
-    """Logo carré de px pixels. simple=True : version épurée lisible en 16–32 px."""
+    """Logo carré de px pixels. simple=True : la goutte seule, sans le carré (lisible en 16–24 px et sur une barre
+    des tâches claire comme sombre)."""
     S = px * 4  # sur-échantillonnage pour des bords lisses
+    u = S / 512
     c = S / 2
-    u = S / 512  # unité : le dessin est pensé sur 512
     out = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-
-    # fond : carré arrondi bleu nuit avec léger halo central
-    mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((8 * u, 8 * u, S - 8 * u, S - 8 * u), radius=(96 if simple else 116) * u,
-                                           fill=255)
-    bg = _radial(S, (16, 40, 66), (3, 6, 12), radius=0.72).convert("RGBA")
-    bg.putalpha(mask)
-    out.alpha_composite(bg)
-    if not simple:
+    if not simple:  # carré arrondi bleu nuit, liseré de verre
+        mask = Image.new("L", (S, S), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((8 * u, 8 * u, S - 8 * u, S - 8 * u), radius=118 * u, fill=255)
+        y, x = np.mgrid[0:S, 0:S] / S
+        t = np.clip((x * 0.42 + y * 0.9) / 1.1, 0, 1)[..., None]  # du haut-gauche vers le bas
+        top, bottom = np.array((17, 35, 58)), np.array((6, 12, 22))
+        bg = np.dstack([top + (bottom - top) * t, np.asarray(mask)]).astype(np.uint8)
+        out.alpha_composite(Image.fromarray(bg, "RGBA"))
         rim = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        ImageDraw.Draw(rim).rounded_rectangle((10 * u, 10 * u, S - 10 * u, S - 10 * u), radius=114 * u,
-                                              outline=CYAN + (70,), width=int(4 * u))
+        ImageDraw.Draw(rim).rounded_rectangle((9 * u, 9 * u, S - 9 * u, S - 9 * u), radius=117 * u,
+                                              outline=PLASMA + (40,), width=max(1, int(3 * u)))
         out.alpha_composite(rim)
-
-    # anneaux lumineux (dessinés sur un calque, puis halo)
-    ring = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(ring)
-    if simple:
-        _arc(d, c, 176 * u, 0, 360, CYAN + (255,), int(44 * u))
-        _arc(d, c, 112 * u, 0, 360, GOLD + (255,), int(18 * u))
+        R = 150 * u
+        out.alpha_composite(_halo(S, c, c, 236 * u, 0.42))
     else:
-        # anneau extérieur segmenté (10 segments)
-        for k in range(10):
-            a = -90 + k * 36
-            _arc(d, c, 184 * u, a + 4, a + 32, CYAN + (255,), int(26 * u))
-        # graduations fines à l'extérieur
-        for k in range(60):
-            a = math.radians(k * 6)
-            r0, r1 = (206 * u, 218 * u) if k % 5 else (204 * u, 224 * u)
-            d.line((c + r0 * math.cos(a), c + r0 * math.sin(a), c + r1 * math.cos(a), c + r1 * math.sin(a)),
-                   fill=CYAN + (120 if k % 5 else 200,), width=max(1, int(2 * u)))
-        # anneau or en deux arcs
-        _arc(d, c, 146 * u, -60, 150, GOLD + (255,), int(8 * u))
-        _arc(d, c, 146 * u, 170, 280, GOLD + (255,), int(8 * u))
-        # anneau intérieur fin
-        _arc(d, c, 122 * u, 0, 360, CYAN + (150,), int(3 * u))
-    out.alpha_composite(_glow(ring, 14 * u, 1.3))
-    out.alpha_composite(ring)
-
-    # cœur : lueur plasma
-    core = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    cd = ImageDraw.Draw(core)
-    rc = (88 if simple else 108) * u
-    cd.ellipse((c - rc, c - rc, c + rc, c + rc), fill=CYAN + (150,))
-    core = core.filter(ImageFilter.GaussianBlur(40 * u))
-    out.alpha_composite(core)
-    hot = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(hot).ellipse((c - 46 * u, c - 46 * u, c + 46 * u, c + 46 * u), fill=PLASMA + (200,))
-    out.alpha_composite(hot.filter(ImageFilter.GaussianBlur(26 * u)))
-
-    # triangle du réacteur
-    tri = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    td = ImageDraw.Draw(tri)
-    pts = _triangle(c, (92 if simple else 84) * u)
-    if simple:
-        td.polygon(pts, fill=PLASMA + (255,))
-    else:
-        td.line(pts + [pts[0], pts[1]], fill=PLASMA + (255,), width=int(16 * u), joint="curve")
-    out.alpha_composite(_glow(tri, 10 * u, 1.5))
-    out.alpha_composite(tri)
-
-    # rien ne dépasse du carré arrondi
-    a = ImageChops.multiply(out.getchannel("A"), mask)
-    out.putalpha(a)
+        R = 220 * u
+        out.alpha_composite(_halo(S, c, c, 256 * u, 0.30))
+    if simple and px <= 32:  # fine ombre : la goutte reste nette sur une barre des tâches claire
+        sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        ImageDraw.Draw(sh).ellipse((c - R * 1.06, c - R * 1.06, c + R * 1.06, c + R * 1.06), fill=NUIT + (120,))
+        out.alpha_composite(sh.filter(ImageFilter.GaussianBlur(6 * u)))
+    out.alpha_composite(_drop(S, c, c, R))
+    # reflet blanc en haut à gauche, réfraction en bas à droite
+    hl = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(hl)
+    hd.ellipse((c - R * 0.62, c - R * 0.62, c - R * 0.02, c - R * 0.24), fill=(255, 255, 255, 150))
+    out.alpha_composite(hl.rotate(24, center=(c - R * 0.32, c - R * 0.43)).filter(ImageFilter.GaussianBlur(R * 0.09)))
+    if px >= 40:
+        rf = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        a0, a1 = 18, 78  # arc en bas à droite, à l'intérieur du bord
+        rr = R * 0.8
+        ImageDraw.Draw(rf).arc((c - rr, c - rr, c + rr, c + rr), a0, a1, fill=PLASMA + (150,), width=max(2, int(R * 0.06)))
+        out.alpha_composite(rf.filter(ImageFilter.GaussianBlur(R * 0.03)))
+        edge = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        ImageDraw.Draw(edge).ellipse((c - R, c - R, c + R, c + R), outline=PLASMA + (70,), width=max(1, int(2 * u)))
+        out.alpha_composite(edge)
     return out.resize((px, px), Image.LANCZOS)
 
 
 def main():
-    big = render(512)
-    big.save(os.path.join(HERE, "logo.png"))
+    render(512).save(os.path.join(HERE, "logo.png"))
     render(64, simple=True).save(os.path.join(HERE, "tray.png"))
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    frames = {s: render(s, simple=s <= 48) for s in sizes}
+    frames = {s: render(s, simple=s <= 24) for s in sizes}
     frames[256].save(os.path.join(HERE, "jarvis.ico"), format="ICO", sizes=[(s, s) for s in sizes],
                      append_images=[frames[s] for s in sizes if s != 256])
     print("logo.png, tray.png, jarvis.ico générés")

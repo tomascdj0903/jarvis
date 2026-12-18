@@ -518,6 +518,10 @@ class Jarvis:
             log.exception("mot de réveil")
         try:
             self.voice = Voice(self.cfg, self.on_state)
+            self.voice.on_notice = lambda t: self.hud.notify(t, 10)
+            if getattr(self.voice.wake, "error", ""):  # mot choisi impossible dès le démarrage : on le dit
+                self.voice.on_notice(f"« {self.voice.wake_cfg} » impossible ({self.voice.wake.error}) : "
+                                     "dites « Hey Jarvis ».")
         except Exception as e:
             log.exception("voice init")
             self.voice = None
@@ -751,7 +755,7 @@ class Jarvis:
             self.root.after(0, self.root.destroy)
 
         menu = pystray.Menu(
-            pystray.MenuItem(lambda it: f"J.A.R.V.I.S. — dites « {(self.cfg.get('wake_word') or 'Hey Jarvis')} »", None, enabled=False),
+            pystray.MenuItem(lambda it: f"J.A.R.V.I.S. — dites « {getattr(getattr(self, 'voice', None), 'wake_name', None) or self.cfg.get('wake_word') or 'Hey Jarvis'} »", None, enabled=False),
             pystray.MenuItem("Écouter maintenant", lambda i, it: self.listen_now(), default=True),
             pystray.MenuItem("Afficher l'orbe de veille", toggle_orb, checked=lambda i: self.hud.show_idle),
             pystray.MenuItem("Micro en pause", pause,

@@ -2469,7 +2469,7 @@ def test_mot_de_reveil():
         d.vosk.words = ["douteux"]; FakeRec.said = ["douteux [unk]"]
         assert d.feed(z) == 0.0 and d.vosk.conf == 0.5  # mot entendu mais trop incertain : ignoré
         d.vosk.words = ["ok", "maison"]
-        assert W.builtin("Jarvis") == "hey_jarvis"
+        assert W.builtin("Jarvis") is None  # « Jarvis » seul : Vosk (le modèle openWakeWord attend « HEY Jarvis »)
         assert W.check({"language": "fr"}, "Ordinateur")[0]
         ok, msg = W.check({"language": "en"}, "Friday")
         assert not ok and "dictionnaire" in msg, msg
@@ -2926,6 +2926,74 @@ def test_orbe_verre():
     print(f"orbe en verre OK ({ms:.1f} ms par image)")
 
 
+def test_mot_de_reveil_change():
+    """Plainte de Tomas (18/12/2026) : « Altitude » ou « Jarvis » tout seul ne réveillaient pas Jarvis.
+    1. le mot changé dans les Réglages n'était pris qu'au réveil SUIVANT (l'écoute gardait l'ancien) ;
+    2. « Jarvis » seul était envoyé au modèle « HEY Jarvis », qui attend le « hey ». Maintenant : Vosk (mot connu) ;
+    3. un mot impossible retombait sur « Hey Jarvis » sans rien dire : maintenant un message à l'écran."""
+    import types as _ty
+    import threading
+    import numpy as np
+    from jarvis import wake as W
+    assert W.builtin("Jarvis") is None and W.builtin("Hey Jarvis") == "hey_jarvis" and "Jarvis" in W.CHOICES
+    sd_stub = _ty.ModuleType("sounddevice")
+    old_sd, old_tts = sys.modules.get("sounddevice"), sys.modules.get("jarvis.tts")
+    tts_stub = _ty.ModuleType("jarvis.tts"); tts_stub.tts_file = lambda *a, **k: None
+    sys.modules["sounddevice"], sys.modules["jarvis.tts"] = sd_stub, tts_stub
+    sys.modules.pop("jarvis.voice", None)
+    real_det = W.Detector
+    made = []
+
+    class FakeDet:
+        def __init__(self, cfg):
+            self.name, self.verify, self.preroll_s, self.command_said = W.current(cfg), True, 1.0, False
+            if self.name == "Zorglub":
+                self.error, self.name = "pas dans le dictionnaire", "Hey Jarvis"
+            made.append(self.name)
+        def reset(self): pass
+        def feed(self, pcm): return 1.0 if self.name == "Altitude" and self.heard else 0.0
+        heard = False
+    try:
+        W.Detector = FakeDet
+        import jarvis.voice as V
+        cfg = {"wake_word": "Hey Jarvis", "wake_threshold": 0.35}
+        notes = []
+        v = V.Voice.__new__(V.Voice)
+        v.cfg, v.on_state, v.paused, v.trigger, v.speaking = cfg, (lambda *a: None), False, threading.Event(), threading.Event()
+        v.last_score, v.noise, v.on_notice = 0.0, 150.0, notes.append
+        v.load_wake()
+        frames = {"n": 0}
+
+        class Stream:
+            def start(self): pass
+            def read(self, n):
+                frames["n"] += 1
+                if frames["n"] == 5:
+                    cfg["wake_word"] = "Altitude"  # changé dans les Réglages pendant l'écoute
+                if frames["n"] == 40:
+                    FakeDet.heard = True
+                if frames["n"] > 400:
+                    raise AssertionError("le nouveau mot n'a jamais été pris")
+                return np.zeros((n, 1), np.int16), False
+        v._open = lambda: Stream()
+        assert v.wait_for_wake() == "wake" and v.wake_name == "Altitude" and made == ["Hey Jarvis", "Altitude"], made
+        assert frames["n"] < 60  # pris en moins d'une seconde, sans attendre un réveil
+        cfg["wake_word"] = "Zorglub"
+        v.load_wake()
+        assert notes and "Zorglub" in notes[-1] and "Hey Jarvis" in notes[-1], notes
+    finally:
+        W.Detector = real_det
+        sys.modules.pop("jarvis.voice", None)
+        for k, m in (("sounddevice", old_sd), ("jarvis.tts", old_tts)):
+            if m is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = m
+    app = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    assert "self.voice.on_notice = lambda t: self.hud.notify(t, 10)" in app
+    print("mot de réveil changé pendant l'écoute OK")
+
+
 def test_methodes_existent():
     """2.2.35 plantait au lancement : « update_before_start » avait été effacé par erreur (remplacement de texte
     qui a pris la 1re occurrence). Toute méthode lue sur self doit exister ; l'auto-test de l'exe le vérifie aussi,
@@ -2983,5 +3051,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
