@@ -134,8 +134,33 @@ def record(cfg, kind, phrase, detail):
             body = {"install_id": _install_id(cfg), "version": __version__, "kind": kind, "signature": sig[:120],
                     "phrase": mask(phrase), "detail": mask(detail)[:400], "occurrences": len(week) + 1}
             threading.Thread(target=_post, args=(body,), daemon=True).start()
+        _auto_journal(cfg, kind, phrase)
     except Exception:
         pass
+
+
+AUTO_JOURNAL_GAP = 15 * 60  # au plus un journal envoyé tout seul par quart d'heure
+_last_auto = {"t": 0.0}
+
+
+def _auto_journal(cfg, kind, phrase):
+    """Choix de Tomas (18/12) : à chaque erreur, le journal masqué part aussi, pour être lu sans rien demander.
+    Coupé par « send_journal_auto » ou « send_reports » (Réglages › Vie privée)."""
+    import os, time
+    if not (cfg.get("send_reports", True) and cfg.get("send_journal_auto", True)):
+        return False
+    if os.environ.get("GITHUB_ACTIONS") and not cfg.get("_test_auto_journal"):
+        return False  # les tests sur GitHub ne remplissent pas la boîte avec des journaux de test
+    now = time.time()
+    with _lock:
+        if now - _last_auto["t"] < AUTO_JOURNAL_GAP:
+            return False
+        _last_auto["t"] = now
+    body = {"install_id": _install_id(cfg), "version": __version__, "kind": "journal",
+            "signature": "journal-auto:" + datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "phrase": f"auto ({kind}) : {mask(phrase)}"[:300], "detail": journal_text(), "occurrences": 1}
+    threading.Thread(target=_post, args=(body,), daemon=True).start()
+    return True
 
 
 def _post(body):

@@ -413,7 +413,7 @@ def test_feedback(tmp=None):
     F._post = lambda body: sent.append(body)
     real_thread = F.threading.Thread
     F.threading.Thread = lambda target, args, daemon: type("T", (), {"start": lambda self: target(*args)})()
-    cfg = {"install_id": "test", "send_reports": True}
+    cfg = {"install_id": "test", "send_reports": True, "send_journal_auto": False}  # journal auto : test à part
     assert F.mask("écris à tom@gmail.com au 06 12 34 56 78 https://x.fr/a C:\\Users\\33622\\Docs") == \
         "écris à <email> au <nombre> <lien> C:\\Users\\<moi>\\Docs"
     F.check_reply(cfg, "ouvre truc", "Application « truc » introuvable.")
@@ -3071,6 +3071,37 @@ def test_journal_musique_ecole():
     assert RG._r_outil({"what": "nimporte"})["error"]
     assert WU._cmd("u", "t", 1, 2, True)[-1] == "max" and WU._cmd("u", "t", 1, 2)[-1] == "2"
     assert "maximized=True" in open(os.path.join(root, "reglages.py"), encoding="utf-8").read()
+    # journal joint tout seul à chaque erreur (choix de Tomas), au plus un par quart d'heure, et coupable
+    posted = []
+    old_post, old_txt, old_local = F._post, F.journal_text, F.LOCAL
+    F._post = posted.append
+    F.journal_text = lambda limit=11000: "JOURNAL"
+    F.LOCAL = tmp / "a_corriger.jsonl"
+    F._last_auto["t"] = 0.0
+    import threading as _th
+    old_thread = _th.Thread
+
+    class Now:  # le fil d'envoi exécuté tout de suite (test déterministe)
+        def __init__(self, target=None, args=(), daemon=None):
+            self.f, self.a = target, args
+
+        def start(self):
+            self.f(*self.a)
+    F.threading.Thread = Now
+    try:
+        c = {"install_id": "x", "_test_auto_journal": True}
+        F.record(c, "incompris", "combien de dossiers", "rien pu faire")
+        F.record(c, "incompris", "autre chose", "rien pu faire")
+        js = [b for b in posted if b["kind"] == "journal"]
+        assert len(js) == 1 and js[0]["detail"] == "JOURNAL" and js[0]["phrase"].startswith("auto (incompris)"), posted
+        F._last_auto["t"] = 0.0
+        F.record(dict(c, send_journal_auto=False), "incompris", "x", "y")
+        assert len([b for b in posted if b["kind"] == "journal"]) == 1  # coupé dans les Réglages
+    finally:
+        F._post, F.journal_text, F.LOCAL = old_post, old_txt, old_local
+        F.threading.Thread = old_thread
+    html = open(os.path.join(root, "web", "reglages.html"), encoding="utf-8").read()
+    assert 'data-k="send_journal_auto"' in html
     print("journal d'erreurs, musique, école, dossiers, phrase coupée OK")
 
 

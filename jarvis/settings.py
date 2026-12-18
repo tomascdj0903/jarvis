@@ -465,11 +465,13 @@ class Wizard:
         self.logu = tk.BooleanVar(value=cfg.get("log_utterances", False))
         self.lockp = tk.BooleanVar(value=cfg.get("pause_when_locked", True))
         self.reports = tk.BooleanVar(value=cfg.get("send_reports", True))
+        self.jauto = tk.BooleanVar(value=cfg.get("send_journal_auto", True))
         self.usage = tk.BooleanVar(value=cfg.get("track_usage", True))
         self.findex = tk.BooleanVar(value=cfg.get("index_files", True))
         tk.Frame(f, bg=C, height=6).pack()
         checks_(((self.lockp, "Ne pas écouter quand la session Windows est verrouillée"),
                  (self.reports, "Envoyer les erreurs qui reviennent (anonymes) pour aider à corriger Jarvis"),
+                 (self.jauto, "Joindre mon journal à chaque erreur (secrets masqués)"),
                  (self.usage, "Compter le temps passé sur mes applis (noms d'applis seulement, reste sur ce PC)"),
                  (self.findex, "Apprendre les noms de mes fichiers pour les retrouver à la voix (jamais leur contenu, reste sur ce PC)"),
                  (self.logu, "Journal détaillé : enregistrer mes phrases (pour le débogage)")))
@@ -890,7 +892,7 @@ class Wizard:
                         home_city=self.city.get().strip(),
                         log_utterances=self.logu.get(), pause_when_locked=self.lockp.get(), track_usage=self.usage.get(), index_files=self.findex.get(),
                         conversation_mode=self.conv.get(), duck_music=self.duck.get(),
-                        morning_briefing=self.brief.get(), discord_push=self.dpush.get(), send_reports=self.reports.get(), discord_token=self.dtoken.get().strip(),
+                        morning_briefing=self.brief.get(), discord_push=self.dpush.get(), send_reports=self.reports.get(), send_journal_auto=self.jauto.get(), discord_token=self.dtoken.get().strip(),
                         mail_address=self.maddr.get().strip(), mail_password="".join(self.mpass.get().split()),
                         agenda_url=self.aurl.get().strip(), pronote_url=self.purl.get().strip(),
                         **{k: e.get().strip() for k, e in self.places.items()},

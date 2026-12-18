@@ -151,7 +151,7 @@ TEXT_KEYS = ["groq_api_key", "gemini_api_key", "openrouter_api_key", "user_name"
 CHOICE_KEYS = {"language": LANGS, "personality": PERSOS, "voice": VOICES, "music_service": SERVICES, "stt_engine": STTS}
 BOOL_KEYS = {"_autostart": True, "show_idle_orb": True, "conversation_mode": True, "duck_music": True,
              "morning_briefing": True, "discord_push": True, "devoirs_push": True, "log_utterances": False,
-             "pause_when_locked": True, "send_reports": True, "track_usage": True, "index_files": True,
+             "pause_when_locked": True, "send_reports": True, "send_journal_auto": True, "track_usage": True, "index_files": True,
              "calm_ui": False}
 DEFAULTS = {"language": "fr", "personality": "cash", "voice": "fr-FR-HenriNeural", "music_service": "youtube",
             "stt_engine": "auto"}
