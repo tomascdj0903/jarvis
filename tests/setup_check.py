@@ -86,6 +86,32 @@ marker.write_text("mes réglages")
 running = subprocess.Popen([str(APP / "Jarvis.exe")], cwd=str(APP))
 time.sleep(8)
 print("4. Jarvis ouvert pendant la réinstallation :", running.poll() is None)
+
+
+def titres():
+    import ctypes
+    from ctypes import wintypes
+    u, out = ctypes.windll.user32, []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        n = u.GetWindowTextLengthW(h)
+        if n and u.IsWindowVisible(h):
+            b = ctypes.create_unicode_buffer(n + 1)
+            u.GetWindowTextW(h, b, n + 1)
+            out.append(b.value)
+        return True
+    u.EnumWindows(cb, 0)
+    return out
+
+
+# 2.2.35 plantait au lancement (boîte « Unhandled exception in script ») et ce test ne le voyait pas :
+# le processus restait vivant derrière la boîte d'erreur. On regarde maintenant les fenêtres ouvertes.
+t = titres()
+crash = [x for x in t if "unhandled exception" in x.lower() or "failed to execute" in x.lower()]
+assert running.poll() is None and not crash, f"Jarvis a planté au lancement : {crash}"
+assert any("J.A.R.V.I.S" in x for x in t), f"aucune fenêtre de Jarvis : {t}"
+print("   fenêtres :", [x for x in t if "J.A.R.V.I.S" in x])
 install("réinstallation")
 time.sleep(2)
 assert running.poll() is not None, "l'ancien Jarvis n'a pas été fermé"

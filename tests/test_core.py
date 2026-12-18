@@ -2769,6 +2769,42 @@ def test_fenetres_verre():
     print("fenêtres en verre OK")
 
 
+def test_methodes_existent():
+    """2.2.35 plantait au lancement : « update_before_start » avait été effacé par erreur (remplacement de texte
+    qui a pris la 1re occurrence). Toute méthode lue sur self doit exister ; l'auto-test de l'exe le vérifie aussi,
+    donc une mise à jour cassée est refusée AVANT de remplacer l'ancienne version."""
+    names = ("tkinter", "tkinter.messagebox", "tkinter.simpledialog", "tkinter.ttk", "jarvis.app", "jarvis.hud")
+    saved = {k: sys.modules.get(k) for k in names}
+    tkm = types.ModuleType("tkinter")
+    for n in ("Tk", "Toplevel", "Canvas", "Frame", "Label", "Button", "Entry", "Text", "StringVar", "BooleanVar"):
+        setattr(tkm, n, type(n, (), {}))
+    tkm.TclError = type("TclError", (Exception,), {})
+    for m in ("messagebox", "simpledialog", "ttk"):
+        sub = types.ModuleType("tkinter." + m); setattr(tkm, m, sub); sys.modules["tkinter." + m] = sub
+    sys.modules["tkinter"] = tkm
+    sys.modules.pop("jarvis.app", None); sys.modules.pop("jarvis.hud", None)
+    try:
+        from jarvis import app as A
+        from jarvis.hud import HUD
+        assert A.missing_methods(A.Jarvis) == [] and A.missing_methods(HUD) == []
+        # le garde-fou voit bien la panne de la 2.2.35
+        Cassé = type("Cassé", (), {"run": lambda self: self.update_before_start(), "x": lambda self: self.y})
+        Cassé.y = 1
+        assert A.missing_methods(Cassé) == ["update_before_start"]
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+        assert "def update_before_start" in src and "def check_update" in src and 'step("méthodes de Jarvis"' in src
+        assert "def rescue(" in src and "rescue(e)" in src  # plantage au démarrage : proposer la version précédente
+        i = src.index("def run(self)")
+        assert src.index("try:", i) < src.index("self.update_before_start()", i)  # la mise à jour ne bloque jamais
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    print("méthodes de Jarvis toutes présentes OK")
+
+
 def test_modules_dans_exe():
     """Chaque module de jarvis/ doit être importé par une vraie instruction import (PyInstaller ne voit pas
     importlib.import_module) : sinon il manque dans le .exe et l'auto-test bloque la mise à jour (vu en 2.2.34)."""
@@ -2790,5 +2826,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

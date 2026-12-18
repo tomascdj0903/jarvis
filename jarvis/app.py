@@ -76,6 +76,33 @@ def set_autostart(enable: bool):
         STARTUP_LNK.unlink()
 
 
+def missing_methods(cls) -> list:
+    """Noms lus sur « self » (self.x, self.f()) dans les méthodes de cls, qui n'existent nulle part : ni méthode,
+    ni attribut posé (self.x = …). Garde-fou ajouté en 2.2.36 : en 2.2.35, « update_before_start » avait été
+    effacé par erreur et Jarvis plantait au lancement. Lit le code compilé : marche aussi dans le .exe."""
+    import dis
+    import types as _types
+    loaded, stored = set(), set()
+
+    def walk(code):
+        prev = None
+        for ins in dis.get_instructions(code):
+            if prev is not None and prev.argval == "self" and prev.opname in ("LOAD_FAST", "LOAD_DEREF", "LOAD_CLOSURE"):
+                if ins.opname in ("LOAD_ATTR", "LOAD_METHOD"):
+                    loaded.add(ins.argval)
+            if ins.opname == "STORE_ATTR":
+                stored.add(ins.argval)
+            prev = ins
+        for c in code.co_consts:
+            if isinstance(c, _types.CodeType):
+                walk(c)
+    for k, v in vars(cls).items():
+        fn = getattr(v, "__func__", v)
+        if isinstance(fn, _types.FunctionType):
+            walk(fn.__code__)
+    return sorted(n for n in loaded - stored if not hasattr(cls, n))
+
+
 class Jarvis:
     def __init__(self):
         self.cfg = config.load()
@@ -666,6 +693,28 @@ class Jarvis:
                 self.root.after(0, lambda: messagebox.showinfo("J.A.R.V.I.S.", f"Jarvis est à jour (v{__version__})."))
             return
         tag, url, notes = info
+
+        def ask():
+            if messagebox.askyesno("J.A.R.V.I.S. — mise à jour",
+                                   f"Nouvelle version {tag} disponible (actuelle : v{__version__}).\n\n{notes}\n\nInstaller maintenant ?"):
+                try:
+                    if updater.install(url):
+                        self.running = False
+                        self.root.destroy()
+                        os._exit(0)
+                    else:
+                        messagebox.showinfo("J.A.R.V.I.S.", "Mode script : relance INSTALLER JARVIS.bat après avoir téléchargé la nouvelle version.")
+                except Exception as e:
+                    messagebox.showerror("J.A.R.V.I.S.", f"Échec de la mise à jour :\n{e}")
+        self.root.after(0, ask)
+
+    def update_before_start(self) -> bool:
+        """Vérifie les mises à jour avant de lancer quoi que ce soit. True = on quitte pour mettre à jour."""
+        from . import updater, __version__
+        info = updater.check()
+        if not info or not getattr(sys, "frozen", False):
+            return False
+        tag, url, notes = info
         if not self.cfg.get("classic_settings"):
             try:  # fenêtre en verre : proposition + anneau de progression ; None = pas de fenêtre web
                 from . import maj
@@ -711,9 +760,12 @@ class Jarvis:
             sync_installed_version(__version__)  # « Applications installées » : bonne version après une mise à jour
         except Exception:
             pass
-        if self.update_before_start():
-            self.root.destroy()
-            os._exit(0)
+        try:  # une panne de la mise à jour ne doit jamais empêcher Jarvis de démarrer
+            if self.update_before_start():
+                self.root.destroy()
+                os._exit(0)
+        except Exception:
+            log.exception("vérification de mise à jour au démarrage")
         if not self.cfg.get("groq_api_key"):
             from .guide import Guide  # premier lancement : 5 petites étapes au lieu de toute la page des Réglages
             self._guide = Guide(self.root, self.cfg,
@@ -783,6 +835,14 @@ def selftest() -> int:
         r = getattr(winforms, "renderer", "?")
         return f"pages OK ; moteur : {r}" + ("" if r == "edgechromium" else " (WebView2 absent : fenêtre Edge)")
     step("fenêtres en verre", verre_test)
+    def methodes():  # garde-fou 2.2.36 : une méthode appelée mais effacée = plantage au lancement
+        from .hud import HUD
+        miss = {c.__name__: missing_methods(c) for c in (Jarvis, HUD)}
+        miss = {k: v for k, v in miss.items() if v}
+        if miss:
+            raise RuntimeError(f"méthodes manquantes : {miss}")
+        return "toutes présentes"
+    step("méthodes de Jarvis", methodes)
     step("chiffrement de la clé (DPAPI)", lambda: config._unprotect(config._protect("test")) == "test" or 1/0)
     step("architecture", lambda: ("ARM64 natif" if __import__("platform").machine().upper() == "ARM64" else
                                   __import__("platform").machine()) + (" sur PC ARM64" if __import__("jarvis.updater", fromlist=["x"]).native_arm64() else ""))
@@ -902,7 +962,32 @@ def main():
         messagebox.showinfo("J.A.R.V.I.S.", "Jarvis tourne déjà en arrière-plan.\n"
                             "Dites le mot de réveil, Ctrl+Alt+J, ou clic droit sur l'icône près de l'horloge.")
         return
-    Jarvis().run()
+    try:
+        Jarvis().run()
+    except Exception as e:
+        log.exception("plantage au démarrage")
+        if not rescue(e):
+            raise
+
+
+def rescue(err) -> bool:
+    """Jarvis plante avant même de démarrer (ex. : 2.2.35) : on propose de revenir à la version précédente,
+    qui se remettra ensuite à jour toute seule vers une version corrigée."""
+    try:
+        from . import __version__, updater
+        if not getattr(sys, "frozen", False):
+            return False
+        r = tk.Tk(); r.withdraw()
+        if messagebox.askyesno("J.A.R.V.I.S.", f"Jarvis v{__version__} n'arrive pas à démarrer :\n{err!r}\n\n"
+                               "Revenir à la version précédente ? (Elle se remettra à jour toute seule "
+                               "dès qu'une version corrigée sera publiée.)"):
+            if updater.rollback():
+                os._exit(0)
+            messagebox.showinfo("J.A.R.V.I.S.", "Aucune version précédente sur ce PC. Réinstallez Jarvis avec "
+                                "Jarvis-Setup.exe (page des versions sur GitHub).")
+        return True
+    except Exception:
+        return False
 
 
 if __name__ == "__main__":
