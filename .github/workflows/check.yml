@@ -28,7 +28,7 @@ jobs:
           architecture: x64
       - name: Tests unitaires
         run: |
-          pip install requests numpy icalendar recurring-ical-events tzdata
+          pip install requests numpy pillow icalendar recurring-ical-events tzdata
           python tests/test_core.py
       - name: Dépendances
         run: |
