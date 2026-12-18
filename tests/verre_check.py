@@ -129,6 +129,9 @@ e = maj._etat
 h = hwnd_of(e.window)
 assert e.window.kind == "webview"
 shot(h, "verre_maj_1_proposition.png", wait=2)
+r = wintypes.RECT()
+u.GetWindowRect(h, ctypes.byref(r))
+assert r.right - r.left < 760, f"fenêtre de mise à jour trop large : {r.right - r.left} px"  # 560 voulus (vu : 900)
 assert post("maj/go")["ok"]
 time.sleep(1.6)
 shot(h, "verre_maj_2_telechargement.png", wait=0)

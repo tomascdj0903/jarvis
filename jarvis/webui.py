@@ -282,7 +282,8 @@ def fenetre(page_url, title, w, h):
             return 3  # sinon pywebview prendrait le vieux moteur d'Internet Explorer
     except Exception:
         return 3
-    win = webview.create_window(title, page_url, width=int(w), height=int(h), min_size=(900, 620),
+    w, h = int(w), int(h)
+    win = webview.create_window(title, page_url, width=w, height=h, min_size=(min(900, w), min(620, h)),
                                 background_color="#03060C", text_select=True)
 
     def shown():
