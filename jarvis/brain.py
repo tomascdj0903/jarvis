@@ -11,7 +11,7 @@ import requests
 
 log = logging.getLogger("jarvis")
 
-from . import actions, dossiers, musique, wake, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, fenetres, ocr, listes, cours, revision, usage, vision, weather  # imports statiques : embarqués dans le .exe
+from . import actions, dossiers, musique, wake, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, fenetres, ocr, listes, cours, revision, usage, vision, weather, montrer, arret  # imports statiques : embarqués dans le .exe
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -97,6 +97,10 @@ TOOLS = [
           "et renvoie la réponse à dire. N'ouvre rien à l'écran.", {"question": S}, ["question"]),
     _tool("look_at_screen", "Regarde l'écran de l'utilisateur et répond à une question dessus (qu'est-ce qui est affiché, "
           "lis ce texte, résume cette page, où est tel bouton, quelle erreur…).", {"question": S}, ["question"]),
+    _tool("show_on_screen", "Mode Guide : MONTRE (entoure) un bouton ou un élément à l'écran SANS cliquer. Pour "
+          "« comment je fais pour… (dans cette appli) », « où est… », « montre-moi où… ». explanation = la réponse en "
+          "1 ou 2 phrases courtes ; target = le nom du bouton ou de l'élément à montrer.",
+          {"target": S, "explanation": S}, ["target"]),
     _tool("click_on", "Clique sur un bouton ou un élément visible à l'écran décrit par son nom (« le bouton Envoyer », "
           "« la croix », « Accepter »). Jarvis montre la position et demande confirmation.", {"target": S}, ["target"]),
     _tool("web_search", "Ouvre une recherche Google dans le navigateur, quand l'utilisateur demande d'ouvrir, d'afficher "
@@ -193,6 +197,8 @@ _PERSONAL = re.compile(r"\b(mon|ma|mes|moi|je|j'|pc|ordi|ordinateur|ecran|fichie
 # (+ un socle toujours présent). Si l'IA dit qu'elle ne peut pas, on réessaie une fois avec tous les outils.
 CORE = ("open_app", "play_music", "media", "volume", "set_volume", "ask_web", "look_at_screen", "click_on", "system")
 GROUPS = [
+    (r"comment (?:je fais|faire|on fait|je peux|je dois)|montre|indique|ou est|ou se trouve|ou clique|ou cliquer|ou il faut",
+     ("show_on_screen",)),
     (r"ferme|jeu|joue a|appli|application|logiciel|programme|fenetre|onglet|site|google|cherche|recherche|image|photo|"
      r"gauche|droite|plein ecran|reviens|retourne|alt tab|ouvert|installe",
      ("close_app", "random_game", "list_apps", "close_window", "close_tab", "arrange_window", "windows", "open_website",
@@ -276,7 +282,7 @@ class Brain:
     # ce que l'orbe affiche pendant qu'un outil tourne
     STATUS = {"open_app": "ouvre l'appli", "close_app": "ferme l'appli", "play_music": "lance la musique",
               "find_files": "cherche les fichiers", "open_file": "cherche le fichier", "open_path": "ouvre le fichier", "open_folder": "ouvre le dossier",
-              "click_on": "clique", "look_at_screen": "regarde l'écran", "ask_web": "cherche sur internet",
+              "click_on": "clique", "show_on_screen": "montre à l'écran", "look_at_screen": "regarde l'écran", "ask_web": "cherche sur internet",
               "get_weather": "regarde la météo", "web_search": "cherche sur internet", "type_text": "écrit",
               "screenshot": "capture l'écran", "organize_downloads": "range", "check_mail": "lit les mails",
               "read_mail": "lit le mail", "agenda": "lit l'agenda", "clean_temp_files": "fait le ménage",
@@ -323,6 +329,7 @@ class Brain:
             "(pas d'outil « en plus » pour vérifier ou compléter). "
             "Musique : utilise play_music avec le titre et l'artiste tels que dits, sans enlever de mots. "
             "Un élément visible à l'écran (vidéo, lien, bouton, profil, conversation) à ouvrir ou sélectionner = click_on. "
+            "« Comment je fais pour… », « où est le bouton… », « montre-moi où… » = show_on_screen (montre, ne clique pas). "
             "Une capture d'écran = l'outil screenshot (elle est vraiment prise et enregistrée). "
             "« Mets-toi en veille », « dors », « tais-toi » = TOI tu te mets en veille : réponds juste une courte phrase, "
             "n'éteins et ne mets JAMAIS l'ordinateur en veille ; system sleep seulement si l'utilisateur dit « l'ordinateur » ou « le PC ». "
@@ -516,6 +523,7 @@ class Brain:
             "close_window": lambda: a.close_window(args.get("name", "")),
             "show_images": lambda: a.show_images(args["query"]),
             "click_on": lambda: vision.click_on(args["target"], cfg, self.confirm),
+            "show_on_screen": lambda: montrer.point(args["target"], cfg, args.get("explanation") or ""),
             "look_at_screen": lambda: vision.look(args["question"], cfg),
             "get_weather": lambda: weather.weather(args.get("city", ""), args.get("day", "aujourd'hui")),
             "ask_web": lambda: weather.ask_web(args["question"], cfg),
@@ -648,6 +656,7 @@ class Brain:
         self.tools = pick_tools(text, *prev)  # seulement les outils utiles : ~3 fois moins de tokens par appel
         log.info("IA : %d outils envoyés sur %d", len(self.tools), len(TOOLS))
         tainted, last, done_list = False, "", []
+        ran = 0  # actions déjà faites pour cette phrase (garde-fous)
         results_summary = ""
         chained = bool(CHAIN.search(_plain(text)))
         for _ in range(4):  # quelques tours d'outils max
@@ -679,11 +688,19 @@ class Brain:
                 except json.JSONDecodeError:
                     args = {}
                 args = {k: v for k, v in (args if isinstance(args, dict) else {}).items() if v is not None}
+                # 1re action : seul Échap compte (l'utilisateur bouge souvent la souris en parlant) ;
+                # ensuite, reprendre la souris arrête aussi la suite d'actions
+                stop = arret.should_stop() if ran else ("Arrêté." if arret.STOP.is_set() else "")
+                if stop:  # Échap deux fois, ou souris reprise au milieu d'une suite d'actions
+                    self.history.append({"role": "assistant", "content": stop})
+                    return stop
                 if tainted and name not in actions.READERS:
                     result = "Refusé : action bloquée après lecture d'un contenu extérieur."
                 else:
                     self._status("tool", self.STATUS.get(name, "action"))
                     result = self._run_tool(name, args)
+                    ran += 1
+                    arret.mark()
                 # aucun secret (clé, mot de passe, code SMS, carte…) ne part chez l'IA ni dans le journal
                 result = privacy.redact(str(result), self.cfg)
                 log.info("outil %s %s -> %s", name, json.dumps(args, ensure_ascii=False)[:120], str(result)[:120])

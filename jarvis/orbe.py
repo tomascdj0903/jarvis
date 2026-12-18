@@ -176,8 +176,9 @@ def write_panel(W, H, field):
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     d.rectangle((0, 0, W * s - 1, H * s - 1), outline=(255, 255, 255, 30), width=s)
-    x0, y0, x1, y1 = (v * s for v in field)
-    d.rounded_rectangle((x0, y0, x1, y1), 12 * s, fill=(3, 6, 12, 200), outline=(41, 216, 255, 90), width=s)
+    if field:
+        x0, y0, x1, y1 = (v * s for v in field)
+        d.rounded_rectangle((x0, y0, x1, y1), 12 * s, fill=(3, 6, 12, 200), outline=(41, 216, 255, 90), width=s)
     img.alpha_composite(layer)
     return img.resize((W, H), Image.LANCZOS).convert("RGB")
 
@@ -320,3 +321,55 @@ def splash_frame(W, H, t, p, version, msg):
     _paste_center(img, glow(CYAN, 18, 0.8), x0 + pw, by + 3)
     img.alpha_composite(top)
     return img
+
+
+# ---------- mode Guide : l'élément montré à l'écran (idée reprise de Freefall) ----------
+@lru_cache(maxsize=4)
+def _guide_glow(W, H, box):
+    from PIL import ImageFilter
+    x0, y0, x1, y1 = box
+    g = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(g).rounded_rectangle((x0 - 8, y0 - 8, x1 + 8, y1 + 8), 14, outline=CYAN + (210,), width=9)
+    return g.filter(ImageFilter.GaussianBlur(9))
+
+
+def guide_frame(W, H, box, label, t):
+    """Anneau cyan qui pulse autour de box (x0, y0, x1, y1), une étiquette « verre » avec la goutte de l'orbe."""
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    p = 0.5 + 0.5 * math.sin(t * 4.2)
+    arrive = min(1.0, t / 0.35)  # l'anneau se resserre sur l'élément en arrivant
+    x0, y0, x1, y1 = box
+    a = np.asarray(_guide_glow(W, H, box)).copy()
+    a[..., 3] = (a[..., 3] * (0.45 + 0.55 * p) * arrive).astype(np.uint8)
+    img.alpha_composite(Image.fromarray(a, "RGBA"))
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    grow = round(2 * p + 26 * (1 - arrive))
+    d.rounded_rectangle((x0 - 6 - grow, y0 - 6 - grow, x1 + 6 + grow, y1 + 6 + grow), 12,
+                        outline=CYAN + (round(255 * arrive),), width=3)
+    f = font(13, True)
+    label = (label or "ici")[:48]
+    tw = d.textlength(label, font=f)
+    lx = int(max(4, min(x0 - 6, W - tw - 44)))
+    ly = y0 - 52 if y0 - 52 >= 2 else y1 + 14
+    d.rounded_rectangle((lx, ly, lx + tw + 40, ly + 32), 16, fill=PANEL, outline=(255, 255, 255, 46), width=1)
+    d.text((lx + 30, ly + 16), label, font=f, fill=PLASMA_A, anchor="lm")
+    img.alpha_composite(layer)
+    _paste_center(img, sphere(CYAN, 8), lx + 16, ly + 16, 0.6 + 0.4 * arrive, 0.6 + 0.4 * arrive)
+    return img
+
+
+def pill(w, h, text, primary, bg):
+    """Bouton « verre » (Annuler / Maintenant) posé sur la couleur bg (r, g, b)."""
+    s = 3
+    img = Image.new("RGBA", (w * s, h * s), bg + (255,))
+    d = ImageDraw.Draw(img)
+    if primary:
+        d.rounded_rectangle((0, 0, w * s - 1, h * s - 1), h * s // 2, fill=CYAN + (255,))
+        col = (3, 6, 12, 255)
+    else:
+        d.rounded_rectangle((0, 0, w * s - 1, h * s - 1), h * s // 2, fill=(255, 255, 255, 18),
+                            outline=(255, 255, 255, 60), width=s)
+        col = PLASMA_A
+    d.text((w * s / 2, h * s / 2), text, font=font(12 * s, True), fill=col, anchor="mm")
+    return img.resize((w, h), Image.LANCZOS).convert("RGB")

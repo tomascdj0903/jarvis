@@ -7,7 +7,7 @@ from ctypes import wintypes
 
 import numpy as np
 
-GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TOOLWINDOW = -20, 0x00080000, 0x00000080
+GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT = -20, 0x00080000, 0x00000080, 0x00000020
 ULW_ALPHA, AC_SRC_ALPHA = 0x2, 0x1
 
 
@@ -38,7 +38,9 @@ def premultiply(img) -> bytes:
 class Layer:
     """Une fenêtre Tk (Toplevel sans bordure) dont le contenu vient d'images RGBA. show(img) à chaque image."""
 
-    def __init__(self, tk_window):
+    def __init__(self, tk_window, clickthrough=False):
+        """clickthrough : TOUS les clics passent au travers (mode Guide : on montre, l'utilisateur clique lui-même)."""
+        self.extra = WS_EX_TRANSPARENT if clickthrough else 0
         u = self.u = ctypes.windll.user32
         g = self.g = ctypes.windll.gdi32
         u.GetAncestor.restype = wintypes.HWND
@@ -97,7 +99,7 @@ class Layer:
             ex = self.u.GetWindowLongW(hwnd, GWL_EXSTYLE)
             # retirer puis remettre « layered » annule le -alpha de Tk (sinon UpdateLayeredWindow est refusé)
             self.u.SetWindowLongW(hwnd, GWL_EXSTYLE, (ex & ~WS_EX_LAYERED) | WS_EX_TOOLWINDOW)
-            self.u.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED | WS_EX_TOOLWINDOW)
+            self.u.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED | WS_EX_TOOLWINDOW | self.extra)
             self.hwnd = hwnd
         return self.hwnd
 

@@ -26,6 +26,7 @@ fake.SENSITIVE = {("system", "shutdown")}
 fake.READERS = {"ask_web", "look_at_screen"}
 fake.set_volume = lambda p: f"VOL{p}"; fake.set_brightness = lambda p: f"LUM{p}"
 fake.close_app = lambda n: f"CLOSE:{n}"
+fake.scroll = lambda d, n=5: f"SCROLL:{d}:{n}"
 if not hasattr(fake, "type_text"):
     fake.type_text = lambda t, submit=False: f"TYPE:{t}"
 sys.modules["jarvis.actions"] = fake; jarvis.actions = fake
@@ -796,6 +797,89 @@ def test_installateur():
     wf = open(os.path.join(here, "..", ".github", "workflows", "release.yml"), encoding="utf-8").read()
     assert "Jarvis-Setup.exe" in wf and "tests/setup_check.py" in wf and "releases/latest/download/Jarvis-Setup.exe" in wf
     print("installateur OK")
+
+
+def test_idees_freefall():
+    """Idées reprises de Freefall (MIT) : mode Guide (montrer sans cliquer), clic en arrière-plan, garde-fous (Échap deux
+    fois, souris reprise, compte à rebours avant un clic risqué), « encore » après un défilement, notes par appli,
+    champs mot de passe jamais lus."""
+    import time as _t, tempfile
+    from jarvis import router as RT, montrer as MO, arret as AR, macros as MA, vision as VI, uiclick as UC
+    from jarvis import brain as BR, memoire as ME, orbe as OR
+    # 1. mode Guide : la phrase va à montrer.point, rien n'est cliqué
+    shown = []
+    old_loc, old_show = MO.locate, MO.SHOW
+    MO.locate = lambda t, c: ((1500, 20, 1580, 50), "Paramètres", "test")
+    MO.SHOW = lambda rect, name: shown.append((rect, name)) or True
+    try:
+        for p in ("montre-moi où est le bouton paramètres", "où est le bouton envoyer", "où est l'onglet historique",
+                  "où je dois cliquer pour changer mon mot de passe", "indique-moi où cliquer pour imprimer"):
+            r = RT.route(p)
+            assert r and "Paramètres" in r and "cliquer" in r, (p, r)
+        assert len(shown) == 5, shown
+        assert RT.route("montre moi des photos de chats") == "IMG:chats"
+        MO.SHOW = None
+        assert "C'est « Paramètres »" in MO.point("paramètres", {}), "sans affichage : dit seulement où c'est"
+    finally:
+        MO.locate, MO.SHOW = old_loc, old_show
+    assert MO.where_words((1700, 10, 1800, 40), (1920, 1080)) == "en haut à droite de l'écran"
+    assert MO.where_words((900, 500, 1000, 560), (1920, 1080)) == "au centre de l'écran"
+    img = OR.guide_frame(300, 200, (60, 116, 240, 150), "Paramètres", 1.0)
+    assert img.size == (300, 200) and img.mode == "RGBA" and img.getpixel((5, 5))[3] == 0, "fond transparent"
+    assert OR.pill(90, 30, "Annuler", False, (8, 14, 24)).size == (90, 30)
+    names = [t["function"]["name"] for t in BR.TOOLS]
+    assert "show_on_screen" in names and names.index("show_on_screen") < names.index("click_on")
+    assert "show_on_screen" in [t["function"]["name"] for t in BR.pick_tools("comment je fais pour changer mon fond d'écran")], "outil Guide envoyé"
+    # 2. clic en arrière-plan : « X dans Spotify » vise la fenêtre de Spotify sans la passer devant
+    m = UC.APP_IN.match("le bouton lecture dans spotify")
+    assert m and m.group("t") == "le bouton lecture" and m.group("app") == "spotify"
+    assert UC.APP_IN.match("le bouton envoyer sur l'appli discord").group("app") == "discord"
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "uiclick.py"), encoding="utf-8").read()
+    assert "InvokePattern" in src or "invoke" in src and "SetCursorPos" in src, "clic sans souris d'abord, souris remise après"
+    assert "IsPassword" in src, "les champs mot de passe ne sont jamais lus"
+    lay = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "layered.py"), encoding="utf-8").read()
+    assert "clickthrough" in lay and "WS_EX_TRANSPARENT if clickthrough" in lay, "le cadre du Guide laisse passer les clics"
+    # 3. garde-fous
+    AR.begin()
+    assert not AR.esc_pressed(100.0) and AR.esc_pressed(100.5), "Échap deux fois en moins d'une seconde"
+    assert not AR.esc_pressed(200.0) and not AR.esc_pressed(201.5), "deux Échap trop espacés : rien"
+    AR.STOP.set()
+    assert AR.should_stop() == "Arrêté."
+    steps_done = []
+    old_runone = getattr(MA, "_one", None)
+    assert MA.run([("dire", "a"), ("dire", "b")]) == "Arrêté.", "macro arrêtée avant la 1re étape"
+    AR.begin()
+    assert AR.should_stop() == ""
+    asked, clicked = [], []
+    old_cd, old_click = VI.COUNTDOWN, UC.click
+    VI.COUNTDOWN = lambda q, s=5: asked.append(q) or False
+    UC.click = lambda t: clicked.append(t) or "cliqué"
+    try:
+        assert VI.click_on("le bouton supprimer", {}, lambda q: True) == "Clic annulé." and not clicked, "Annuler gagne"
+        VI.COUNTDOWN = lambda q, s=5: asked.append(q) or True
+        assert VI.click_on("le bouton envoyer", {}, lambda q: True) == "cliqué" and clicked == ["le bouton envoyer"]
+        assert VI.click_on("le bouton lecture", {}, lambda q: True) == "cliqué" and len(asked) == 2, "pas de compte à rebours"
+    finally:
+        VI.COUNTDOWN, UC.click = old_cd, old_click
+    # 4. « encore » / « un peu plus » refait le dernier défilement, pas après 20 s, jamais « descends le son »
+    assert RT.route("descends") == "SCROLL:down:5"
+    assert RT.route("encore") == "SCROLL:down:5" and RT.route("un peu plus") == "SCROLL:down:2"
+    assert RT.route("remonte un peu") == "SCROLL:up:2" and RT.route("tout en bas") == "SCROLL:bottom:5"
+    assert RT.route("monte le son").startswith("volume") and RT.route("descends le son") != "SCROLL:down:5"
+    RT._last["t"] = _t.time() - 60
+    assert RT.route("encore") is None or not str(RT.route("encore")).startswith("SCROLL"), "trop tard pour « encore »"
+    # notes par appli : « dans Gmail, … » n'est donné à l'IA que quand Gmail est devant
+    old_path = ME.PATH if hasattr(ME, "PATH") else None
+    old_load = ME.load
+    ME.load = lambda: [{"fait": "dans Gmail, mes factures sont dans le libellé Compta"}, {"fait": "je m'appelle Tomas"}]
+    try:
+        assert ME.app_of("dans Gmail, mes factures sont dans le libellé Compta").lower() == "gmail"
+        assert "Compta" in ME.for_prompt({}, here="chrome.exe Boîte de réception - Gmail")
+        p = ME.for_prompt({}, here="spotify.exe Spotify")
+        assert "Compta" not in p and "Tomas" in p
+    finally:
+        ME.load = old_load
+    print("idées de Freefall OK")
 
 
 if __name__ == "__main__":
@@ -3284,5 +3368,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

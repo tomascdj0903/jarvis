@@ -108,10 +108,41 @@ def listing() -> str:
     return f"Voici ce que j'ai retenu{more} : " + " ; ".join(i["fait"] for i in last) + "."
 
 
-def for_prompt(cfg=None) -> str:
-    """Les souvenirs pour l'IA (les plus récents d'abord si la liste est longue), sans secrets."""
+# Consigne pour UNE appli (idée reprise de Freefall) : « retiens que dans Gmail je signe Tomas » -> donnée à l'IA
+# seulement quand Gmail est devant, jamais pour les autres applis.
+APP_FACT = re.compile(r"^(?:dans|sur|avec)\s+(?:l'appli(?:cation)?\s+|le site\s+|le logiciel\s+)?(?P<app>[\w][\w .+-]{1,24}?)\s*[,:]\s*\S",
+                      re.I)
+
+
+def _here() -> str:
+    """Nom de l'appli et titre de la fenêtre de devant (« chrome.exe Boîte de réception - Gmail »)."""
+    try:
+        import ctypes
+        from . import usage
+        exe, _ = usage.foreground()
+        u = ctypes.windll.user32
+        h = u.GetForegroundWindow()
+        buf = ctypes.create_unicode_buffer(300)
+        u.GetWindowTextW(h, buf, 300)
+        return f"{exe} {buf.value}"
+    except Exception:
+        return ""
+
+
+def app_of(fact: str) -> str:
+    m = APP_FACT.match(fact.strip())
+    return m.group("app").strip() if m else ""
+
+
+def for_prompt(cfg=None, here=None) -> str:
+    """Les souvenirs pour l'IA (les plus récents d'abord si la liste est longue), sans secrets. Une consigne pour une
+    appli (« dans Gmail, … ») n'est donnée que si cette appli est devant (here = appli + titre de la fenêtre)."""
     from . import privacy
     items = load()[-40:]
+    if not items:
+        return ""
+    here = _norm(_here() if here is None else here)
+    items = [i for i in items if not app_of(i["fait"]) or _norm(app_of(i["fait"])) in here]
     if not items:
         return ""
     facts = " ; ".join(privacy.redact(i["fait"], cfg) for i in items)

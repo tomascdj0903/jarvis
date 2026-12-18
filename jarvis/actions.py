@@ -710,6 +710,34 @@ def type_text(text: str, submit: bool = False) -> str:
     return "Texte tapé."
 
 
+# ---------- Faire défiler la page (idée reprise de Freefall : « encore », « un peu plus ») ----------
+def scroll(direction: str, notches: int = 5) -> str:
+    """Molette dans la fenêtre de devant (« descends », « remonte », « tout en bas »). Si la souris n'est pas sur cette
+    fenêtre, elle y va le temps du défilement puis revient à sa place."""
+    from ctypes import wintypes
+    if direction in ("top", "bottom"):
+        _press(0x24 if direction == "top" else 0x23)  # Début / Fin
+        return "Tout en haut." if direction == "top" else "Tout en bas."
+    sign = -1 if direction == "down" else 1
+    here = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(here))
+    hwnd = user32.GetForegroundWindow()
+    r = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    inside = r.left <= here.x < r.right and r.top <= here.y < r.bottom
+    if not inside and r.right > r.left:
+        user32.SetCursorPos((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+    try:
+        for _ in range(max(1, min(int(notches), 40))):
+            user32.mouse_event(0x0800, 0, 0, sign * 120, 0)  # MOUSEEVENTF_WHEEL
+            time.sleep(0.01)
+    finally:
+        if not inside:
+            time.sleep(0.05)
+            user32.SetCursorPos(here.x, here.y)
+    return "Je descends." if sign < 0 else "Je remonte."
+
+
 # ---------- Modes d'alimentation ----------
 POWER_MODES = {"economie": ("961cc777-2547-4f9d-8174-7d86181b8a7a", "Mode économie d'énergie activé."),
                "equilibre": ("00000000-0000-0000-0000-000000000000", "Mode équilibré activé."),

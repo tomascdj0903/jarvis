@@ -97,10 +97,20 @@ def locate(target: str, cfg):
     return int(float(d["x"]) / 1000 * sw), int(float(d["y"]) / 1000 * sh)
 
 
+COUNTDOWN = None  # fonction(question) -> bool : bulle « Annuler / Maintenant » (posée par app.py)
+RISKY = re.compile(r"supprim|effac|delete|payer|paie|achet|command|envoy|send|valid|desinstall|désinstall|vider|formater|"
+                   r"publi|poster|mot de passe|password|virement|confirmer", re.I)
+
+
 def click_on(target: str, cfg, confirm) -> str:
-    """Clique sur un élément décrit à voix haute (expérimental, toujours avec confirmation)."""
+    """Clique sur un élément décrit à voix haute. Envoyer / supprimer / payer / mot de passe : compte à rebours avec
+    « Annuler » d'abord (idée reprise de Freefall), même pour le clic précis."""
     import ctypes
     import time
+    if RISKY.search(target):
+        ask = COUNTDOWN or confirm
+        if not ask(f"Je clique sur « {target} »"):
+            return "Clic annulé."
     try:  # 1. précis et gratuit : l'arbre d'accessibilité de la fenêtre (liens, boutons, titres…)
         from . import uiclick
         done = uiclick.click(target)
@@ -124,14 +134,15 @@ def click_on(target: str, cfg, confirm) -> str:
         old_ctx = u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2, ce fil seulement
     except Exception:
         old_ctx = None
+    from ctypes import wintypes
+    here = wintypes.POINT()
+    u.GetCursorPos(ctypes.byref(here))
     u.SetCursorPos(*pos)  # on montre d'abord où l'on va cliquer
-    risky = re.search(r"supprim|effac|delete|payer|achet|command|envoy|valid|desinstall|désinstall|vider|formater|acheter",
-                      target, re.I)
     try:
-        if risky and not confirm(f"Je clique ici, sur {target} ?"):
-            return "Clic annulé."
         u.SetCursorPos(*pos); time.sleep(0.05)
         u.mouse_event(0x0002, 0, 0, 0, 0); u.mouse_event(0x0004, 0, 0, 0, 0)
+        time.sleep(0.15)
+        u.SetCursorPos(here.x, here.y)  # la souris revient où elle était (comme le clic « arrière-plan »)
     finally:
         if old_ctx:
             u.SetThreadDpiAwarenessContext(ctypes.c_void_p(old_ctx))

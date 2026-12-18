@@ -30,8 +30,13 @@ def load() -> dict:
 
 
 def run(steps) -> str:
+    from . import arret
     said = []
-    for st in steps:
+    for i, st in enumerate(steps):
+        stop = arret.should_stop() if i else ("Arrêté." if arret.STOP.is_set() else "")
+        if stop:  # Échap deux fois, ou souris reprise entre deux étapes
+            return stop
+        arret.mark()
         kind, _, arg = str(st).partition(":")
         kind, arg = kind.strip().lower(), arg.strip()
         try:

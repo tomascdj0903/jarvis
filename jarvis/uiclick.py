@@ -144,6 +144,8 @@ def find(target: str, deadline=8.0, hwnd=None):
                     sc += 0.1
                 if ctrl.IsOffscreen:
                     continue
+                if getattr(ctrl, "IsPassword", False):
+                    continue  # un champ de mot de passe n'est jamais une cible (idée reprise de Freefall)
                 r = ctrl.BoundingRectangle
                 if r.width() <= 2 or r.height() <= 2:
                     continue
@@ -168,27 +170,32 @@ def find(target: str, deadline=8.0, hwnd=None):
     return best, best_s
 
 
-def click(target: str):
-    """Clic précis, fait dans un PETIT PROCESSUS À PART : la bibliothèque UI Automation rend le processus
-    « conscient du DPI », ce qui déplaçait l'orbe de Jarvis au milieu de l'écran. Isolé, plus aucun effet."""
+def _run(mode: str, target: str) -> dict:
+    """Lance le PETIT PROCESSUS À PART (mode « --uiclick » ou « --uilocate ») et lit sa réponse : la bibliothèque UI
+    Automation rend le processus « conscient du DPI », ce qui déplaçait l'orbe de Jarvis au milieu de l'écran."""
     import json
-    import logging
     import os
     import subprocess
     import sys
     import tempfile
-    out = os.path.join(tempfile.gettempdir(), f"jarvis_uiclick_{os.getpid()}.json")
+    out = os.path.join(tempfile.gettempdir(), f"jarvis_{mode}_{os.getpid()}.json")
     try:
         os.remove(out)
     except OSError:
         pass
     # Jarvis.exe n'a pas de console (stdout = None) : le résultat passe par un petit fichier
-    cmd = [sys.executable, "--uiclick", out, target] if getattr(sys, "frozen", False) else \
-          [sys.executable, "-m", "jarvis.uiclick", out, target]
+    cmd = [sys.executable, f"--{mode}", out, target] if getattr(sys, "frozen", False) else \
+          [sys.executable, "-m", "jarvis.uiclick", f"--{mode}", out, target]
+    subprocess.run(cmd, timeout=16, creationflags=0x08000000 if os.name == "nt" else 0)
+    with open(out, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def click(target: str):
+    """Clic précis (processus à part). Renvoie la phrase « Clic sur … » ou None (=> vision)."""
+    import logging
     try:
-        subprocess.run(cmd, timeout=16, creationflags=0x08000000 if os.name == "nt" else 0)
-        with open(out, encoding="utf-8") as f:
-            data = json.load(f)
+        data = _run("uiclick", target)
         logging.getLogger("jarvis").info("clic précis « %s » : %s", target, data)
         return data.get("result")
     except Exception as e:
@@ -196,17 +203,84 @@ def click(target: str):
         return None
 
 
+def locate(target: str):
+    """Mode Guide : où est l'élément, SANS cliquer. {"rect": [g, h, d, b] en pixels écran de Jarvis, "name": …} ou {}."""
+    import logging
+    try:
+        data = _run("uilocate", target)
+        logging.getLogger("jarvis").info("élément montré « %s » : %s", target, data)
+        return data
+    except Exception as e:
+        logging.getLogger("jarvis").warning("élément montré « %s » : %s", target, e)
+        return {}
+
+
+APP_IN = re.compile(r"^(?P<t>.+?)\s+(?:dans|sur)\s+(?:l'appli(?:cation)?\s+|la fenetre\s+|le logiciel\s+)?(?P<app>[\w][\w .+-]{1,30})$")
+
+
+def window_for(target: str):
+    """« le bouton lecture dans Spotify » -> (fenêtre de Spotify, « le bouton lecture ») si une fenêtre visible porte
+    ce nom : on agit dedans SANS la passer devant (clic en arrière-plan). Sinon (None, target)."""
+    m = APP_IN.match(_norm(target))
+    if not m:
+        return None, target
+    app = m.group("app").strip()
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        if user32.IsWindowVisible(h):
+            n = user32.GetWindowTextLengthW(h)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(h, buf, n + 1)
+                if re.search(r"\b" + re.escape(app) + r"\b", _norm(buf.value)):
+                    found.append(h)
+        return True
+    user32.EnumWindows(cb, 0)
+    return (found[0], m.group("t")) if found else (None, target)
+
+
+def _scale(hwnd) -> float:
+    """Pixels réels -> pixels « mis à l'échelle » de Jarvis (affichage à 125 %, 150 %…)."""
+    try:
+        import ctypes
+        return (ctypes.windll.user32.GetDpiForWindow(hwnd) or 96) / 96
+    except Exception:
+        return 1.0
+
+
 def _activate(ctrl):
     """Déclenche l'élément SANS viser à la souris quand c'est possible (comme Entrée sur un lien) :
     marche même si l'élément est à moitié caché dans un carrousel. Sinon clic au centre de sa partie VISIBLE."""
     import uiautomation as auto
-    for how in ("invoke", "legacy"):
+    # sans la souris d'abord (« arrière-plan », idée reprise de Freefall) : la souris ne bouge pas et l'appli
+    # n'a pas besoin d'être devant
+    for how in ("invoke", "toggle", "select", "expand", "legacy"):
         try:
             if how == "invoke":
                 pat = ctrl.GetPattern(auto.PatternId.InvokePattern)
                 if pat:
                     pat.Invoke()
                     return "invoke"
+            elif how == "toggle":
+                pat = ctrl.GetPattern(auto.PatternId.TogglePattern)
+                if pat:
+                    pat.Toggle()
+                    return "toggle"
+            elif how == "select":
+                pat = ctrl.GetPattern(auto.PatternId.SelectionItemPattern)
+                if pat:
+                    pat.Select()
+                    return "select"
+            elif how == "expand":
+                pat = ctrl.GetPattern(auto.PatternId.ExpandCollapsePattern)
+                if pat:
+                    pat.Expand()
+                    return "expand"
             else:
                 pat = ctrl.GetPattern(auto.PatternId.LegacyIAccessiblePattern)
                 if pat and pat.DefaultAction:
@@ -214,6 +288,18 @@ def _activate(ctrl):
                     return "action"
         except Exception:
             pass
+    import ctypes
+    from ctypes import wintypes
+    here = wintypes.POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(here))
+    try:
+        return _mouse_click(ctrl, auto)
+    finally:  # la souris revient où elle était : l'utilisateur ne la « perd » pas
+        time.sleep(0.12)
+        ctypes.windll.user32.SetCursorPos(here.x, here.y)
+
+
+def _mouse_click(ctrl, auto):
     r = ctrl.BoundingRectangle
     try:  # partie visible = élément ∩ fenêtre de premier niveau
         top = ctrl.GetTopLevelControl().BoundingRectangle
@@ -248,7 +334,8 @@ def cli(out: str, target: str):
     import json
     res, err, best = None, "", ""
     try:
-        ctrl, sc = find(target)
+        hwnd, target = window_for(target)
+        ctrl, sc = find(target, hwnd=hwnd)
         best = f"{ctrl.Name[:60]} ({sc:.2f})" if ctrl is not None else "rien"
         res = click_here(target, (ctrl, sc))
     except Exception as e:
@@ -257,6 +344,28 @@ def cli(out: str, target: str):
         json.dump({"result": res, "best": best, "error": err}, f, ensure_ascii=False)
 
 
+def locate_cli(out: str, target: str):
+    """(Processus à part) position de l'élément pour le mode Guide, en pixels de Jarvis. Ne clique pas."""
+    import ctypes
+    import json
+    res = {}
+    try:
+        hwnd, target = window_for(target)
+        hwnd = hwnd or ctypes.windll.user32.GetForegroundWindow()
+        ctrl, sc = find(target, hwnd=hwnd)
+        if ctrl is not None and sc >= 0.8:
+            r, k = ctrl.BoundingRectangle, _scale(hwnd)
+            res = {"rect": [round(r.left / k), round(r.top / k), round(r.right / k), round(r.bottom / k)],
+                   "name": ctrl.Name.strip()[:60], "score": round(sc, 2)}
+    except Exception as e:
+        res = {"error": str(e)[:200]}
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(res, f, ensure_ascii=False)
+
+
 if __name__ == "__main__":
     import sys
-    cli(sys.argv[1], " ".join(sys.argv[2:]))
+    if sys.argv[1] in ("--uiclick", "--uilocate"):
+        (locate_cli if sys.argv[1] == "--uilocate" else cli)(sys.argv[2], " ".join(sys.argv[3:]))
+    else:
+        cli(sys.argv[1], " ".join(sys.argv[2:]))

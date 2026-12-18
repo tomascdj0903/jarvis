@@ -171,3 +171,10 @@ regarde ton journal d'erreurs
 c'est où mon école
 quel bus pour aller à l'école
 J'aimerais que tu me dises combien j'ai de dossiers en tout dans mon ordinateur.
+Montre-moi où est le bouton paramètres.
+où est l'onglet historique
+Où je dois cliquer pour changer mon mot de passe ?
+descends
+encore
+remonte un peu
+tout en haut

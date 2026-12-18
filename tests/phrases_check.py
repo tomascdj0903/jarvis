@@ -66,6 +66,10 @@ def setup():
     fenetres.list_outputs = lambda *a, **k: "LISTE DES SORTIES"
     ocr.read_screen = lambda *a, **k: "TEXTE DE L'ÉCRAN"
     vision.click_on = lambda *a, **k: "CLIC"
+    from jarvis import montrer  # mode Guide : l'élément est « trouvé » au même endroit partout, rien n'est affiché
+    montrer.locate = lambda t, c: ((10, 10, 50, 30), "ÉLÉMENT", "test")
+    montrer.SHOW = None
+    montrer.where_words = lambda *a, **k: "à l'écran"
     from jarvis import router as R
     R.route.confirm = lambda q: False      # toute confirmation refusée : rien n'est vraiment fait
     R.route.announce = lambda *a, **k: None

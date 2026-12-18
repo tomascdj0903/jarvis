@@ -194,6 +194,8 @@ class Jarvis:
                     self.hud.set("idle")
 
     def _process(self, text, typed):
+        from . import arret
+        arret.begin()  # nouvelle phrase : plus d'arrêt en cours, repère de la souris
         if not typed:  # « … la hauteur » puis « du mont Everest ? » : une pause a coupé la phrase en deux
             prev, prev_reply, at = getattr(self, "_last_voice", ("", "", 0.0))
             from .router import stitch
@@ -308,6 +310,101 @@ class Jarvis:
         except Exception:
             log.exception("ce que je sais faire en verre")
             classic()
+
+    # ----- garde-fous (idées reprises de Freefall) -----
+    def _is_busy(self) -> bool:
+        v = getattr(self, "voice", None)
+        return bool(self._busy or (v and v.speaking.is_set()) or getattr(self.hud, "countdown_win", None))
+
+    def stop_all(self):
+        """Échap deux fois : la voix se tait, la suite d'actions s'arrête, le compte à rebours est annulé."""
+        v = getattr(self, "voice", None)
+        if v:
+            v.stop_speech.set()
+        cw = getattr(self.hud, "countdown_win", None)
+        if cw:
+            self.root.after(0, cw[1], False)
+        g = getattr(self, "_guide_win", None)
+        if g is not None:
+            self.root.after(0, lambda: g.winfo_exists() and g.destroy())
+        self.hud.notify("Arrêté (Échap deux fois).", 3)
+
+    def countdown(self, question, seconds=5) -> bool:
+        """Avant un clic risqué : « Je clique sur « Envoyer » » avec 5 s pour annuler. Téléphone : boutons Oui / Non."""
+        if getattr(self._ctx, "ask", None) or os.name != "nt":
+            return self.confirm(question + " ?")
+        done, ans = threading.Event(), {"ok": False}
+
+        def result(ok):
+            ans["ok"] = ok
+            self.hud.countdown_win = None
+            done.set()
+
+        def show():
+            try:
+                self.hud.countdown(question, seconds, result)
+            except Exception:
+                log.exception("compte à rebours")
+                self.hud.countdown_win = None
+                ans["ok"] = None
+                done.set()
+        self.root.after(0, show)
+        done.wait(seconds + 30)
+        if ans["ok"] is None:  # bulle impossible : on demande comme avant
+            return self.confirm(question + " ?")
+        log.info("COMPTE À REBOURS: %s", "fait" if ans["ok"] else "annulé")
+        return bool(ans["ok"])
+
+    # ----- mode Guide : un élément entouré à l'écran, sans cliquer -----
+    def show_target(self, rect, label) -> bool:
+        if os.name != "nt" or getattr(self._ctx, "quiet", False):  # téléphone : rien à montrer sur le PC
+            return False
+        self.root.after(0, self._show_target, rect, label)
+        return True
+
+    def _show_target(self, rect, label):
+        from . import montrer, orbe
+        from .layered import Layer
+        old = getattr(self, "_guide_win", None)
+        try:
+            if old is not None and old.winfo_exists():
+                old.destroy()
+        except Exception:
+            pass
+        l, t, r, b = (int(v) for v in rect)
+        M, TOP = 60, 56
+        W, H = (r - l) + 2 * M, (b - t) + 2 * M + TOP
+        box = (M, M + TOP, M + (r - l), M + TOP + (b - t))
+        s = self._guide_win = tk.Toplevel(self.root)
+        s.overrideredirect(True)
+        s.attributes("-topmost", True)
+        s.geometry(f"{W}x{H}+{l - M}+{t - M - TOP}")
+        try:
+            layer = Layer(s, clickthrough=True)  # tous les clics passent au travers
+            layer.show(orbe.guide_frame(W, H, box, label, 0.0))
+        except Exception:
+            log.exception("guide : anneau")
+            s.destroy()
+            self.hud.notify(f"C'est ici : {label}", 6)
+            return
+        st = {"t": 0.0}
+
+        def step():
+            if not s.winfo_exists():
+                return
+            st["t"] += 0.05
+            try:
+                if st["t"] >= montrer.SECONDS:
+                    layer.close()
+                    s.destroy()
+                    return
+                layer.show(orbe.guide_frame(W, H, box, label, st["t"]))
+            except Exception:
+                log.exception("guide : anneau")
+                s.destroy()
+                return
+            s.after(50, step)
+        s.after(50, step)
 
     def _notify_everywhere(self, text, seconds=6):
         """Bulle sur le PC + message sur le téléphone (rappels, tâches répétées), si un téléphone est relié."""
@@ -543,6 +640,12 @@ class Jarvis:
         _r.route.confirm = self.confirm  # « clique sur… » demande toujours confirmation
         _r.route.announce = self._announce  # Pomodoro : « pause de 5 minutes »
         _r.route.show_help = lambda: self.root.after(0, self.show_help)
+        from . import montrer as _m, vision as _v
+        _m.SHOW = self.show_target  # mode Guide : l'élément entouré à l'écran
+        _v.COUNTDOWN = self.countdown  # clic risqué : bulle « Annuler / Maintenant »
+        if os.name == "nt":  # Échap deux fois = tout arrêter (seulement quand Jarvis travaille ou parle)
+            from . import arret as _ar
+            threading.Thread(target=_ar.watch, args=(self._is_busy, self.stop_all), daemon=True).start()
         from . import actions as _a
         _a.on_problem = self._announce  # action vérifiée après coup qui a échoué : on le dit
         self._start_remote()
@@ -1043,6 +1146,10 @@ def main():
     if len(sys.argv) >= 4 and sys.argv[1] == "--uiclick":  # clic précis, isolé dans son propre processus
         from .uiclick import cli
         cli(sys.argv[2], " ".join(sys.argv[3:]))
+        return
+    if len(sys.argv) >= 4 and sys.argv[1] == "--uilocate":  # mode Guide : où est l'élément (sans cliquer)
+        from .uiclick import locate_cli
+        locate_cli(sys.argv[2], " ".join(sys.argv[3:]))
         return
     if len(sys.argv) >= 6 and sys.argv[1] == "--fenetre":  # fenêtre en verre (Réglages, mise à jour), processus à part
         from .webui import fenetre

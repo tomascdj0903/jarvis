@@ -57,6 +57,7 @@ class HUD:
         self.pen_box = None           # zone du bouton « ✎ Écrire »
         self.hover_until = 0.0
         self.box = None               # fenêtre de saisie ouverte
+        self.countdown_win = None     # bulle « Annuler / Maintenant » ouverte : (fenêtre, finish)
         self.show_idle = show_idle
         self.idle_until = 0
         self.q = queue.Queue()
@@ -254,6 +255,61 @@ class HUD:
             except Exception:
                 pass
         return b, e, _Tag(c, s_id), _Tag(c, x_id)
+
+    def countdown(self, text, seconds, on_done):
+        """Bulle « verre » avec compte à rebours (idée reprise de Freefall) : « Je clique sur Envoyer dans 5 s ».
+        Annuler / Échap -> on_done(False) ; Maintenant ou fin du compte -> on_done(True). Sur le fil de Tk."""
+        from PIL import ImageTk
+        from . import orbe
+        W, H = 400, 112
+        self.win.update_idletasks()
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        b = tk.Toplevel(self.root)
+        b.overrideredirect(True)
+        b.attributes("-topmost", True)
+        b.geometry(f"{W}x{H}+{(sw - W) // 2}+{sh - H - 120}")
+        c = tk.Canvas(b, width=W, height=H, highlightthickness=0, bd=0)
+        c.pack(fill="both", expand=True)
+        bg = orbe.write_panel(W, H, None)
+        px = bg.getpixel((W - 120, H - 28))
+        b._imgs = (ImageTk.PhotoImage(bg), ImageTk.PhotoImage(orbe.pill(96, 30, "Annuler", False, px)),
+                   ImageTk.PhotoImage(orbe.pill(110, 30, "Maintenant", True, px)))
+        c.create_image(0, 0, image=b._imgs[0], anchor="nw")
+        c.create_text(18, 26, text=text[:70], fill=WHITE, anchor="w", font=("Segoe UI Semibold", 11))
+        left = c.create_text(18, 52, text="", fill="#A9BBCC", anchor="w", font=("Segoe UI", 9))
+        bar = c.create_rectangle(18, 66, W - 18, 68, fill=CYAN, width=0)
+        cancel = c.create_image(W - 228, H - 26, image=b._imgs[1], anchor="w")
+        now = c.create_image(W - 128, H - 26, image=b._imgs[2], anchor="w")
+        st = {"left": float(seconds), "done": False}
+
+        def finish(ok):
+            if st["done"]:
+                return
+            st["done"] = True
+            try:
+                b.destroy()
+            except Exception:
+                pass
+            on_done(ok)
+
+        def tick():
+            if st["done"]:
+                return
+            st["left"] -= 0.1
+            if st["left"] <= 0:
+                return finish(True)
+            c.itemconfigure(left, text=f"Dans {st['left']:.0f} s · Échap pour annuler")
+            c.coords(bar, 18, 66, 18 + (W - 36) * st["left"] / seconds, 68)
+            b.after(100, tick)
+        for item, ok in ((cancel, False), (now, True)):
+            c.tag_bind(item, "<Button-1>", lambda _e, ok=ok: finish(ok))
+            c.tag_bind(item, "<Enter>", lambda _e: c.configure(cursor="hand2"))
+            c.tag_bind(item, "<Leave>", lambda _e: c.configure(cursor=""))
+        b.bind("<Escape>", lambda _e: finish(False))
+        b.after(50, lambda: (b.focus_force(),))
+        tick()
+        self.countdown_win = (b, finish)
+        return b
 
     def notify(self, text, seconds=6):
         self.note, self.note_until = text, time.time() + seconds

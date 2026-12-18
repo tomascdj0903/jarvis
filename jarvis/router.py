@@ -155,6 +155,30 @@ def _journal_cmd(text: str, t: str):
     return feedback.send_journal(config.load(), msg)[1]
 
 
+# « encore » / « un peu plus » : refait le dernier défilement (idée reprise de Freefall), dans les 20 secondes
+REPEAT_S = 20
+_last = {"fn": None, "t": 0.0}
+AGAIN = re.compile(r"^(?:encore|encore une fois|encore un coup|encore un peu|un peu plus|continue|plus|recommence|"
+                   r"une autre page|encore une page|page suivante)$")
+
+
+def _scroll(direction, amt=None):
+    import time as _t
+    n = {"un peu": 2, "un petit peu": 1, "beaucoup": 15, "d'une page": 8}.get(amt or "", 5)
+    res = actions.scroll(direction, n)
+    if direction in ("up", "down"):
+        _last.update(fn=lambda half=False: actions.scroll(direction, max(1, n // 2) if half else n), t=_t.time())
+    return res
+
+
+def _repeat(t: str):
+    import time as _t
+    if not AGAIN.match(t) or not _last["fn"] or _t.time() - _last["t"] > REPEAT_S:
+        return None
+    _last["t"] = _t.time()
+    return _last["fn"](half=t in ("un peu plus", "encore un peu"))
+
+
 def _cours(action, m):
     """Cours particuliers (Planning partagé) : seulement si la clé est mise, sinon l'IA s'en occupe."""
     cfg = config.load()
@@ -288,6 +312,21 @@ RULES = [
      r"(mes |les )?devoirs( de [a-z]+)?( a faire| du jour| pour demain| de la semaine)?$",
      lambda m: __import__("jarvis.devoirs", fromlist=["x"]).say(config.load())),
     (r"^(ouvre|lance|affiche)( le| mon)? planning( partage)?$", lambda m: actions.open_app("planning partage")),
+    # faire défiler (« descends », « remonte un peu », « tout en bas ») ; « encore » le refait (voir _repeat)
+    (r"^(?:descends|defile|fais defiler|scrolle?|va plus bas|plus bas|descends? la page|fais descendre la page)"
+     r"(?: vers le bas| en bas)?(?: la page)?(?: (?P<amt>un peu|un petit peu|beaucoup|d'une page|encore))?$",
+     lambda m: _scroll("down", m.group("amt"))),
+    (r"^(?:remonte|monte la page|defile vers le haut|fais defiler vers le haut|scrolle? vers le haut|va plus haut|plus haut|"
+     r"fais remonter la page|remonte la page)(?: la page)?(?: (?P<amt>un peu|un petit peu|beaucoup|d'une page|encore))?$",
+     lambda m: _scroll("up", m.group("amt"))),
+    (r"^(?:va |descends |defile )?(?:tout en bas|jusqu'en bas|en bas de la page|a la fin de la page)$", lambda m: _scroll("bottom")),
+    (r"^(?:va |remonte |defile )?(?:tout en haut|jusqu'en haut|en haut de la page|au debut de la page)$", lambda m: _scroll("top")),
+    # mode Guide (idée reprise de Freefall) : on MONTRE l'élément à l'écran, sans cliquer
+    (r"^(?:montre|indique|affiche)(?: moi)? (?:ou (?:est|se trouve|sont|il y a|je (?:dois )?clique(?:r)?|cliquer|il faut cliquer)"
+     r"(?: pour)?|le bouton(?: pour)?|l'endroit (?:pour|ou)) (?P<t>.+)$|"
+     r"^ou (?:est|se trouve|sont|se trouvent) (?P<t2>(?:le |la |l'|les )?(?:bouton|onglet|menu|lien|option|icone|parametre|"
+     r"reglage|case|champ|barre)s?\b.*)$|^ou (?:est ce que je |je dois |dois je |faut il |il faut )?clique(?:r)? pour (?P<t3>.+)$",
+     lambda m: _mod("montrer").point(m.group("t") or m.group("t2") or m.group("t3"), config.load())),
     (r"^(clique|clic|appuie|tape) (sur )?(?P<c>.+)$", lambda m: _click(m.group("c"))),
     (r"^(ouvre|selectionne|choisis|lance)( moi)? (?P<c>(le profil|la video|la conversation|la discussion|le lien|la playlist|la chaine|l'article|le message) .+)$",
      lambda m: _click(m.group("c"))),
@@ -543,6 +582,9 @@ def stitch(prev: str, prev_reply: str, age: float, text: str) -> str:
 def route(text: str):
     if JOURNAL_ANY.search(clean(text)):  # avant la dictée et la musique (« écris / mets ça dans le journal d'erreurs »)
         return _journal_cmd(text, clean(text))
+    again = _repeat(clean(text))  # « encore » juste après un défilement
+    if again is not None:
+        return again
     d = DICT.match(text.strip())
     if d:  # dictée : le texte est tapé tel que dit (accents, majuscules, ponctuation)
         return actions.type_text(d.group(1).strip())

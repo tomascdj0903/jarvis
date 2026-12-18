@@ -168,5 +168,12 @@
  "regarde ton journal d'erreurs": "Mon journal ne montre aucune erreur ces dernières ## heures. Dites « e",
  "c'est où mon école": "Je ne connais pas encore l'adresse de votre école. Dites par exemple «",
  "quel bus pour aller à l'école": "Je ne connais pas encore l'adresse de votre école. Dites par exemple «",
- "J'aimerais que tu me dises combien j'ai de dossiers en tout dans mon ordinateur.": "Je n'ai pas encore la liste de vos fichiers : cochez « Retrouver mes f"
+ "J'aimerais que tu me dises combien j'ai de dossiers en tout dans mon ordinateur.": "Je n'ai pas encore la liste de vos fichiers : cochez « Retrouver mes f",
+ "Montre-moi où est le bouton paramètres.": "C'est « ÉLÉMENT », à l'écran.",
+ "où est l'onglet historique": "C'est « ÉLÉMENT », à l'écran.",
+ "Où je dois cliquer pour changer mon mot de passe ?": "C'est « ÉLÉMENT », à l'écran.",
+ "descends": "SCROLL:down:#",
+ "encore": "SCROLL:down:#",
+ "remonte un peu": "SCROLL:up:#",
+ "tout en haut": "SCROLL:top:#"
 }
