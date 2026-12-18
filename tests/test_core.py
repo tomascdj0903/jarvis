@@ -2140,7 +2140,7 @@ def test_trajets():
         assert T.check(cfg)[0] is True
         # mises en cache : une adresse n'est cherchée qu'une fois
         n = sum("nominatim" in c for c in calls)
-        T.geocode("12 rue de la Paix à Nice"); T.geocode("12 rue de la Paix à Nice")
+        T.geocode("12 rue de la Paix à Nice", None, T.cc(cfg)); T.geocode("12 rue de la Paix à Nice", None, T.cc(cfg))
         assert sum("nominatim" in c for c in calls) == n
         assert "home_address" in T.config.SECRETS and "other_places" in T.config.SECRETS  # chiffrées (DPAPI)
         # lieu sans chemin piéton vers un arrêt (vrai cas : l'aéroport de Nice) -> on se cale sur l'arrêt voisin
@@ -2931,12 +2931,48 @@ def test_journal_musique_ecole():
     assert v[0] == cfg["school_address"] and "2 avenue Félix Faure, 06000 Nice" in v and "Lycée Masséna, 06000 Nice" in v
     tried = []
     old_n, old_p, old_t = TJ._nominatim, TJ._photon, TJ._transitous_geo
-    TJ._nominatim = TJ._photon = TJ._transitous_geo = lambda q, near: tried.append(q) or (
+    TJ._nominatim = TJ._photon = TJ._transitous_geo = lambda q, near, cc="": tried.append(q) or (
         (43.7, 7.26, "2 avenue Félix Faure, Nice") if q == "2 avenue Félix Faure, 06000 Nice" else None)
     old_cache = TJ.CACHE
     TJ.CACHE = tmp / "lieux.json"
     try:
         assert TJ.geocode(cfg["school_address"])[0] == 43.7  # trouvée avec l'adresse sans le nom du lycée
+    finally:
+        TJ._nominatim, TJ._photon, TJ._transitous_geo, TJ.CACHE = old_n, old_p, old_t, old_cache
+    # journal de Tomas : « IAE Nice » enregistré comme « Nice Avenue, Dodge Township » (USA)
+    seen = []
+
+    def photon_get(url, params=None, headers=None, timeout=0):
+        seen.append(params)
+        feats = [{"properties": {"name": "Nice Avenue", "city": "Dodge Township", "countrycode": "US"},
+                  "geometry": {"coordinates": [-85.6, 41.9]}},
+                 {"properties": {"name": "IAE Nice", "city": "Nice", "countrycode": "FR"},
+                  "geometry": {"coordinates": [7.25, 43.69]}}]
+
+        class Rp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"features": feats}
+        return Rp()
+    old_get = TJ.requests.get
+    TJ.requests.get = photon_get
+    try:
+        assert TJ._photon("IAE Nice", None, "fr,be")[2].startswith("IAE Nice")
+        assert TJ._photon("IAE Nice", None, "")[2].startswith("Nice Avenue")
+    finally:
+        TJ.requests.get = old_get
+    assert TJ.cc({"language": "fr"}) == "fr,be,ch,lu,mc" and TJ.cc({"language": "en"}) == ""
+    TJ._nominatim = TJ._photon = TJ._transitous_geo = lambda q, near, cc="": (41.9, -85.6, "Nice Avenue, Dodge Township")
+    TJ.CACHE = tmp / "lieux2.json"
+    try:
+        assert TJ.geocode("IAE Nice", (43.70, 7.26), "fr", far=True) is None  # 8 000 km de chez moi : écarté
+        assert TJ.geocode("New York", (43.70, 7.26), "", far=False)  # un voyage reste possible
+        got_q = []
+        TJ._nominatim = lambda q, near, cc="": got_q.append(q) or (43.69, 7.25, "IAE Nice")
+        TJ.geocode("I, A, E, Nice", None, "fr")
+        assert got_q[0] == "IAE, Nice", got_q
     finally:
         TJ._nominatim, TJ._photon, TJ._transitous_geo, TJ.CACHE = old_n, old_p, old_t, old_cache
     for ph, dest in (("quel bus pour aller a l ecole", "l ecole"), ("j'ai combien de temps de trajet pour aller a l ecole", "l ecole"),
@@ -2984,7 +3020,12 @@ def test_journal_musique_ecole():
     def post(url, json=None, headers=None, timeout=0):
         calls.append((url, json))
         if "groq" in url and json["model"].startswith("groq/"):
-            return R(429, {"error": "rate"})
+            return R(404, {"error": "The model does not exist or you do not have access to it"})
+        if "groq" in url and json.get("tools"):
+            assert json["tools"] == [{"type": "browser_search"}]
+            if BROWSER:
+                return R(200, {"choices": [{"message": {"content": "Trouvé avec browser_search."}}]})
+            return R(400, {"error": "x"})
         if "generateContent" in url:
             return R(200, {"candidates": [{"content": {"parts": [{"text": "réflexion", "thought": True}]}}]})
         if "groq" in url:  # résumé des extraits Wikipédia
@@ -2997,6 +3038,7 @@ def test_journal_musique_ecole():
             return R(200, {"query": {"search": [{"title": "Coupe du monde de football 2026"}]}})
         return R(200, {"query": {"pages": {"1": {"title": "Coupe du monde de football 2026",
                                                   "extract": "L'Espagne remporte la finale face à l'Argentine."}}}})
+    BROWSER = False
     old = (WE.requests.post, WE.requests.get, GE.keys, GE.models)
     WE.requests.post, WE.requests.get = post, get
     GE.keys = lambda k: ["AIzaTEST"]
@@ -3009,6 +3051,9 @@ def test_journal_musique_ecole():
         assert "Nous sommes le" in calls[0][1]["messages"][0]["content"]  # la date du jour est donnée
         r = WE.ask_web("hauteur du mont Everest", {})  # sans aucune clé : le début de l'article
         assert r.startswith("L'Espagne remporte"), r
+        BROWSER = True  # journal de Tomas : compound refusé (404) -> gpt-oss + browser_search
+        r = WE.ask_web("qui a gagné", {"groq_api_key": "gsk_x"})
+        assert r == "Trouvé avec browser_search.", r
     finally:
         WE.requests.post, WE.requests.get, GE.keys, GE.models = old
     # menu de l'icône raccourci, outils dans Réglages › PC, Réglages en plein écran (demande de Tomas, 18/12)

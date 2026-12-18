@@ -119,14 +119,18 @@ def ask_web(question: str, cfg) -> str:
               "Réponds en français, en 1 à 3 phrases courtes, sans liens ni markdown : le texte sera lu à voix haute. "
               "Si on te demande un titre seul, donne uniquement le titre.")
     key = (cfg.get("groq_api_key") or "").strip()
-    for model in ("groq/compound-mini", "groq/compound"):
-        if not key:
-            break
+    # Groq : modèles « compound » (recherche intégrée), puis gpt-oss avec l'outil browser_search
+    # (compound peut être refusé à un compte : « does not exist or you do not have access to it »)
+    attempts = [("groq/compound-mini", None), ("groq/compound", None),
+                ("openai/gpt-oss-120b", [{"type": "browser_search"}]), ("openai/gpt-oss-20b", [{"type": "browser_search"}])]
+    for model, tools in attempts if key else ():
         try:
+            body = {"model": model, "max_tokens": 1500, "messages": [
+                {"role": "system", "content": sysmsg}, {"role": "user", "content": question}]}
+            if tools:
+                body.update(tools=tools, tool_choice="required")
             r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=40,
-                              headers={"Authorization": f"Bearer {key}"},
-                              json={"model": model, "max_tokens": 300, "messages": [
-                                  {"role": "system", "content": sysmsg}, {"role": "user", "content": question}]})
+                              headers={"Authorization": f"Bearer {key}"}, json=body)
             if r.ok:
                 txt = (r.json()["choices"][0]["message"].get("content") or "").strip()
                 if txt:
@@ -137,7 +141,9 @@ def ask_web(question: str, cfg) -> str:
     # Gemini avec l'outil Google Search (API native, clés AIza… et AQ.…)
     from . import gemini
     for k in gemini.keys(cfg.get("gemini_api_key")):
-        for model in dict.fromkeys([m for m in gemini.models(k) if "lite" not in m][:3] + ["gemini-2.5-flash"]):
+        # les « lite » ont un quota à part : utiles quand les autres répondent 429
+        chain = gemini.models(k)
+        for model in ([m for m in chain if "lite" not in m][:2] + [m for m in chain if "lite" in m][:2]):
             try:
                 r = requests.post(f"{gemini.BASE}/models/{model}:generateContent", headers=gemini._h(k), timeout=40,
                                   json={"systemInstruction": {"parts": [{"text": sysmsg}]},

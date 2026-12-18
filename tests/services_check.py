@@ -58,6 +58,10 @@ b = trajet.geocode("Aéroport Nice Côte d'Azur")
 print(f"trajet : adresses trouvées en {time.time() - t0:.1f} s : {a} / {b}")
 assert a and 43.6 < a[0] < 43.8 and 7.1 < a[1] < 7.4, a
 assert b and 43.6 < b[0] < 43.7 and 7.1 < b[1] < 7.3, b
+# vrai cas du journal de Tomas : « IAE Nice » était trouvé aux États-Unis (Nice Avenue, Dodge Township)
+iae = trajet.geocode("IAE Nice", (a[0], a[1]), trajet.cc({"language": "fr"}), far=True)
+print("trajet : « IAE Nice » ->", iae)
+assert iae and 43.5 < iae[0] < 43.9 and 7.0 < iae[1] < 7.5, iae
 w = trajet.osrm(a, b, "walk")
 c = trajet.osrm(a, b, "car")
 print(f"trajet : à pied {w}, en voiture {c}")

@@ -126,8 +126,25 @@ def _short(label: str) -> str:
     return ", ".join(keep[:3])
 
 
-def _nominatim(q, near):
+REGIONS = {"fr": "fr,be,ch,lu,mc", "pt": "pt"}  # langue de Jarvis -> pays où chercher les adresses
+FAR_KM = 400  # un lieu « à moi » à plus de 400 km de chez moi = mauvaise adresse (« IAE Nice » -> Nice Avenue, USA)
+
+
+def cc(cfg) -> str:
+    return REGIONS.get((cfg or {}).get("language", "fr"), "")
+
+
+def _km_between(a, b):
+    import math
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 12742 * math.asin(math.sqrt(h))
+
+
+def _nominatim(q, near, countries=""):
     p = {"q": q, "format": "jsonv2", "limit": 1, "accept-language": "fr"}
+    if countries:
+        p["countrycodes"] = countries
     if near:
         la, lo = near
         p["viewbox"] = f"{lo - 0.35},{la + 0.35},{lo + 0.35},{la - 0.35}"
@@ -137,13 +154,16 @@ def _nominatim(q, near):
     return (float(d[0]["lat"]), float(d[0]["lon"]), _short(d[0].get("display_name", q))) if d else None
 
 
-def _photon(q, near):
-    p = {"q": q, "limit": 1, "lang": "fr"}
+def _photon(q, near, countries=""):
+    p = {"q": q, "limit": 5, "lang": "fr"}
     if near:
         p.update(lat=near[0], lon=near[1])
     r = requests.get("https://photon.komoot.io/api/", params=p, headers=UA, timeout=TIMEOUT)
     r.raise_for_status()
-    f = (r.json().get("features") or [None])[0]
+    feats = r.json().get("features") or []
+    if countries:
+        feats = [f for f in feats if (f.get("properties", {}).get("countrycode") or "").lower() in countries.split(",")]
+    f = (feats or [None])[0]
     if not f:
         return None
     pr = f.get("properties", {})
@@ -154,7 +174,7 @@ def _photon(q, near):
     return float(la), float(lo), label or q
 
 
-def _transitous_geo(q, near):
+def _transitous_geo(q, near, countries=""):
     p = {"text": q, "language": "fr"}
     if near:
         p["place"] = f"{near[0]},{near[1]}"
@@ -185,12 +205,13 @@ def variants(q: str) -> list:
     return res
 
 
-def geocode(q: str, near=None):
-    """Adresse ou lieu -> (lat, lon, nom lisible) ; None si introuvable. Mémorisé (une adresse ne bouge pas)."""
-    q = (q or "").strip()
+def geocode(q: str, near=None, countries="", far=False):
+    """Adresse ou lieu -> (lat, lon, nom lisible) ; None si introuvable. Mémorisé (une adresse ne bouge pas).
+    countries : pays où chercher (« fr,be,… ») ; far=True (MES lieux) : un résultat à plus de FAR_KM de near est écarté."""
+    q = re.sub(r"\b([A-Z])[,.]?\s+(?=[A-Z]\b)", r"\1", (q or "").strip())  # « I, A, E, Nice » -> « IAE, Nice »
     if not q:
         return None
-    key = norm(q) + (f"@{near[0]:.1f},{near[1]:.1f}" if near else "")
+    key = norm(q) + (f"@{near[0]:.1f},{near[1]:.1f}" if near else "") + (f"#{countries}" if countries else "")
     c = _cache()
     if key in c:
         return tuple(c[key])
@@ -198,8 +219,11 @@ def geocode(q: str, near=None):
     for v in variants(q):
         for fn in (_nominatim, _photon, _transitous_geo):
             try:
-                hit = fn(v, near)
+                hit = fn(v, near, countries)
             except Exception:
+                hit = None
+            if hit and far and near and _km_between(near, hit) > FAR_KM:
+                log.info("lieu écarté (trop loin de chez vous) : %s", hit[2])
                 hit = None
             if hit:
                 break
@@ -331,9 +355,9 @@ def _place(name, cfg, near=None):
         kind, label, addr = r
         if not addr:
             return _need(kind)
-        g = geocode(addr, near)
+        g = geocode(addr, near, cc(cfg), far=True)
         return (g, label, addr) if g else f"Je ne trouve pas l'adresse « {addr} » sur la carte. Corrigez-la dans « Mes lieux »."
-    g = geocode(name, near)
+    g = geocode(name, near, cc(cfg)) or (geocode(name, near) if cc(cfg) else None)  # d'abord dans le pays, puis partout
     if not g:
         return f"Je ne trouve pas « {name} » sur la carte."
     return g, f"à {g[2].split(',')[0]}", g[2]
@@ -349,7 +373,7 @@ def _from(label: str) -> str:
 
 def _home(cfg):
     a = (cfg.get("home_address") or "").strip()
-    return geocode(a) if a else None
+    return geocode(a, None, cc(cfg)) if a else None
 
 
 def answer(cfg, destination, origin=None, mode=None, when=None) -> str:
@@ -456,7 +480,8 @@ def set_place(kind: str, address: str, cfg) -> str:
         cfg["other_places"] = "\n".join(lines + [f"{kind.strip()} = {address}"])
         what = f"l'adresse de « {kind.strip()} »"
     config.save(cfg)
-    g = geocode(address)
+    home = _home(cfg) if kind != "maison" else None
+    g = geocode(address, home[:2] if home else None, cc(cfg), far=True)
     if g:
         return f"C'est noté, {what} : {g[2]}. Si ce n'est pas ça, corrigez dans Réglages, « Mes lieux »."
     return f"C'est noté, {what} : {address}. Je n'ai pas pu la vérifier sur la carte pour l'instant."
@@ -577,14 +602,16 @@ def from_text(t: str, cfg=None):
 def check(cfg) -> tuple:
     """Bouton « Vérifier » des Réglages : chaque adresse remplie est-elle trouvée sur la carte ?"""
     out, ok = [], True
+    home = _home(cfg)
+    near = home[:2] if home else None
     for kind, (key, _) in KINDS.items():
         a = (cfg.get(key) or "").strip()
         if a:
-            g = geocode(a)
+            g = geocode(a, near if kind != "maison" else None, cc(cfg), far=True)
             ok &= bool(g)
             out.append(f"{kind} ✓ {g[2][:40]}" if g else f"{kind} ✗ introuvable")
     for _, (nm, a) in others(cfg).items():
-        g = geocode(a)
+        g = geocode(a, near, cc(cfg), far=True)
         ok &= bool(g)
         out.append(f"{nm} ✓" if g else f"{nm} ✗ introuvable")
     if not out:
