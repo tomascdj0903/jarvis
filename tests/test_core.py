@@ -202,7 +202,7 @@ def test_brain_tool_loop():
 
 def test_search_and_correct():
     import importlib, tempfile, os as _os
-    sys.modules.pop("jarvis.actions", None)
+    sys.modules.pop("jarvis.actions", None); sys.modules.pop("jarvis.musique", None); sys.modules.pop("jarvis.dossiers", None)
     real = importlib.import_module("jarvis.actions")
     root = tempfile.mkdtemp()
     for d in ("Jarvis-Windows/Jarvis", "BotGlobalExam_v2", "CSR"):
@@ -423,7 +423,7 @@ def test_feedback(tmp=None):
 
 def test_session_fixes():
     import importlib
-    del sys.modules["jarvis.actions"]
+    del sys.modules["jarvis.actions"]; sys.modules.pop("jarvis.musique", None); sys.modules.pop("jarvis.dossiers", None)
     A = importlib.import_module("jarvis.actions")
     try:
         _session_fixes(A)
@@ -441,7 +441,8 @@ def _session_fixes(A):
     A._APPS.clear(); A._ALTS.clear()
     A._APPS["youtube music"] = "shell:AppsFolder\\Chrome._crx_cinhimbnkkaeohfgghhklpknlkffjgod"
     A._ALTS["youtube music"] = [A._APPS["youtube music"]]
-    A._browser_proxy = lambda edge=False: "C:/chrome_proxy.exe"
+    import jarvis.musique as MU  # sorti de actions.py : on remplace la fonction là où elle vit
+    MU._browser_proxy = lambda edge=False: "C:/chrome_proxy.exe"
     assert A.installed_app_launch("youtube music") == ("C:/chrome_proxy.exe", "--app-id=cinhimbnkkaeohfgghhklpknlkffjgod")
     A._APPS.clear(); A._ALTS.clear()
     # « YouTube Musique » = l'appli installée YouTube Music, et si elle est déjà ouverte on l'affiche
@@ -780,20 +781,23 @@ if __name__ == "__main__":
 def test_open_app_real():
     """La vraie fonction open_app (celle appelée par l'IA) ne doit jamais ouvrir YouTube par erreur."""
     import importlib, os as _os, webbrowser
-    sys.modules.pop("jarvis.actions", None)
+    sys.modules.pop("jarvis.actions", None); sys.modules.pop("jarvis.musique", None); sys.modules.pop("jarvis.dossiers", None)
     real = importlib.import_module("jarvis.actions")
     opened = []
     webbrowser.open = lambda u: opened.append(u)
     _os.startfile = lambda t: opened.append(t)
     real._APPS.clear(); real._APPS.update({"spotify": "S.lnk", "discord": "D.lnk"})
     real.scan_apps = lambda: real._APPS
-    real.play_music = lambda q, s: f"play[{s}]:{q}"
+    import jarvis.musique as MU  # la musique vit dans musique.py depuis le découpage de actions.py
+    old_play = MU.play_music
+    MU.play_music = lambda q, s: f"play[{s}]:{q}"
     exp = {"youtube": "https://www.youtube.com", "YouTube Music": "https://music.youtube.com",
            "le site youtube": "https://www.youtube.com", "Spotify": "S.lnk", "discord": "D.lnk"}
     for name, url in exp.items():
         opened.clear(); real.open_app(name); assert opened == [url], (name, opened)
     for name, want in {"PNL sur YouTube": "play[youtube]:pnl", "pnl sur youtube music": "play[youtube_music]:pnl"}.items():
         opened.clear(); assert real.open_app(name) == want and not opened, (name, opened)
+    MU.play_music = old_play
     real.switch_window = lambda n: None; real.open_bookmark = lambda n: None
     opened.clear(); assert "introuvable" in real.open_app("radio canada youtube") and not opened
     assert real._sim("planning partagé", "Planning partagé - Google Sheets - Google Chrome") == 1.0
@@ -803,7 +807,7 @@ def test_open_app_real():
 
 def test_search_and_correct():
     import importlib, tempfile, os as _os
-    sys.modules.pop("jarvis.actions", None)
+    sys.modules.pop("jarvis.actions", None); sys.modules.pop("jarvis.musique", None); sys.modules.pop("jarvis.dossiers", None)
     real = importlib.import_module("jarvis.actions")
     root = tempfile.mkdtemp()
     for d in ("Jarvis-Windows/Jarvis", "BotGlobalExam_v2", "CSR"):
@@ -2289,7 +2293,7 @@ def test_feuille_de_route():
     assert {"read_screen_text", "windows", "audio_output", "shopping_list", "pomodoro"} <= names
     # 7. vérifier avant de dire « c'est fait » (le vrai module actions, pas le faux des autres tests)
     import importlib
-    del sys.modules["jarvis.actions"]
+    del sys.modules["jarvis.actions"]; sys.modules.pop("jarvis.musique", None); sys.modules.pop("jarvis.dossiers", None)
     A = importlib.import_module("jarvis.actions")
     try:
         _verif_lancement(A, _t)
@@ -2588,7 +2592,7 @@ def test_premier_lancement_guide():
             if v is None: sys.modules.pop(k, None)
             else: sys.modules[k] = v
     asrc = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "app.py"), encoding="utf-8").read()
-    assert "from .guide import Guide" in asrc and '"guide")]' in asrc
+    assert "from .guide import Guide" in asrc and '"guide", "musique", "dossiers")]' in asrc
     gsrc = open(os.path.join(os.path.dirname(__file__), "..", "jarvis", "guide.py"), encoding="utf-8").read()
     for k in ("user_name", "groq_api_key", "input_device", "wake_word", "voice"):
         assert f'"{k}"' in gsrc, k
