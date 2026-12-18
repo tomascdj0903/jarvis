@@ -110,57 +110,120 @@ def weather(city: str = "", day: str = "aujourd'hui") -> str:
     return txt + "."
 
 
+# Modèles mis de côté (journal du 18/12 : groq/compound refusé au compte essayé à CHAQUE question, Gemini à court de
+# quota) : « n'existe pas / pas d'accès / plus disponible » = 24 h (gardé dans un fichier), quota 429 = 10 min.
+SKIP_404_S, SKIP_429_S = 24 * 3600, 600
+_skip = {}
+
+
+def _skip_file():
+    from . import config
+    return config.APP_DIR / "modeles_indispo.json"
+
+
+def _skipped(model, now=None):
+    import time
+    now = now or time.time()
+    if not _skip:
+        try:
+            import json
+            _skip.update(json.loads(_skip_file().read_text(encoding="utf-8")))
+        except Exception:
+            _skip["_"] = 0
+    return _skip.get(model, 0) > now
+
+
+def _set_aside(model, status, text="", now=None):
+    """Note un modèle indisponible d'après la réponse (404 ou « no longer available » / 429)."""
+    import time
+    now = now or time.time()
+    t = (text or "").lower()
+    if status == 404 or "does not exist" in t or "no longer available" in t or "do not have access" in t:
+        _skip[model] = now + SKIP_404_S
+        try:
+            import json
+            keep = {k: v for k, v in _skip.items() if v > now and v - now > SKIP_429_S}
+            _skip_file().write_text(json.dumps(keep), encoding="utf-8")
+        except Exception:
+            pass
+    elif status == 429:
+        _skip[model] = now + SKIP_429_S
+
+
 def ask_web(question: str, cfg) -> str:
-    """Réponse à jour (actualité, sorties, prix…) : Groq avec recherche web intégrée, sinon Gemini + Google Search."""
+    """Réponse à jour (actualité, sorties, prix…) : Gemini + Google Search d'abord, sinon Groq (recherche intégrée), sinon Wikipédia."""
     import logging
     log = logging.getLogger("jarvis")
     import datetime as _dt
     sysmsg = (f"Nous sommes le {_dt.date.today():%d/%m/%Y} : cherche l'information la plus récente. "
               "Réponds en français, en 1 à 3 phrases courtes, sans liens ni markdown : le texte sera lu à voix haute. "
               "Si on te demande un titre seul, donne uniquement le titre.")
-    key = (cfg.get("groq_api_key") or "").strip()
-    # Groq : modèles « compound » (recherche intégrée), puis gpt-oss avec l'outil browser_search
-    # (compound peut être refusé à un compte : « does not exist or you do not have access to it »)
-    attempts = [("groq/compound-mini", None), ("groq/compound", None),
-                ("openai/gpt-oss-120b", [{"type": "browser_search"}]), ("openai/gpt-oss-20b", [{"type": "browser_search"}])]
-    for model, tools in attempts if key else ():
-        try:
-            body = {"model": model, "max_tokens": 1500, "messages": [
-                {"role": "system", "content": sysmsg}, {"role": "user", "content": question}]}
-            if tools:
-                body.update(tools=tools, tool_choice="required")
-            r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=40,
-                              headers={"Authorization": f"Bearer {key}"}, json=body)
-            if r.ok:
-                txt = (r.json()["choices"][0]["message"].get("content") or "").strip()
-                if txt:
-                    return txt
-            log.warning("recherche web Groq %s : %s %s", model, r.status_code, r.text[:150])
-        except Exception as e:
-            log.warning("recherche web Groq %s : %s", model, e)
-    # Gemini avec l'outil Google Search (API native, clés AIza… et AQ.…)
-    from . import gemini
-    for k in gemini.keys(cfg.get("gemini_api_key")):
-        # les « lite » ont un quota à part : utiles quand les autres répondent 429
-        chain = gemini.models(k)
-        for model in ([m for m in chain if "lite" not in m][:2] + [m for m in chain if "lite" in m][:2]):
-            try:
-                r = requests.post(f"{gemini.BASE}/models/{model}:generateContent", headers=gemini._h(k), timeout=40,
-                                  json={"systemInstruction": {"parts": [{"text": sysmsg}]},
-                                        "contents": [{"role": "user", "parts": [{"text": question}]}],
-                                        "tools": [{"google_search": {}}],
-                                        # la « réflexion » des Gemini 2.5+ compte dans maxOutputTokens : avec 300,
-                                        # elle prenait toute la place et la réponse revenait VIDE
-                                        "generationConfig": {"maxOutputTokens": 2048, "temperature": 0.2,
-                                                             "thinkingConfig": {"thinkingBudget": 128 if "pro" in model else 0}}})
-                if r.ok:
-                    parts = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts") or []
-                    txt = " ".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
-                    if txt:
-                        return txt
-                log.warning("recherche web Gemini %s : %s %s", model, r.status_code, r.text[:150])
-            except Exception as e:
-                log.warning("recherche web Gemini %s : %s", model, e)
+    def _groq():
+        """Groq : recherche intégrée (compound) ou gpt-oss + browser_search."""
+        key = (cfg.get("groq_api_key") or "").strip()
+        # Groq : modèles « compound » (recherche intégrée), puis gpt-oss avec l'outil browser_search
+        # (compound peut être refusé à un compte : « does not exist or you do not have access to it »)
+        attempts = [("groq/compound-mini", None), ("groq/compound", None),
+                    ("openai/gpt-oss-120b", [{"type": "browser_search"}]), ("openai/gpt-oss-20b", [{"type": "browser_search"}])]
+        for model, tools in attempts if key else ():
+            if _skipped(model):
+                continue
+            # « required » force la recherche ; si le modèle refuse (« did not call a tool »), il choisit lui-même
+            for choice in (("required", "auto") if tools else (None,)):
+                try:
+                    body = {"model": model, "max_tokens": 1500, "messages": [
+                        {"role": "system", "content": sysmsg}, {"role": "user", "content": question}]}
+                    if tools:
+                        body.update(tools=tools, tool_choice=choice)
+                    r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=40,
+                                      headers={"Authorization": f"Bearer {key}"}, json=body)
+                    if r.ok:
+                        txt = (r.json()["choices"][0]["message"].get("content") or "").strip()
+                        if txt:
+                            return txt
+                    log.warning("recherche web Groq %s : %s %s", model, r.status_code, r.text[:150])
+                    _set_aside(model, r.status_code, r.text[:300])
+                    if not (r.status_code == 400 and "did not call a tool" in r.text):
+                        break
+                except Exception as e:
+                    log.warning("recherche web Groq %s : %s", model, e)
+                    break
+        return ""
+
+    def _gemini():
+        """Gemini + Google Search : le plus fiable pour l'actualité (choix de Tomas, 18/12)."""
+        # Gemini avec l'outil Google Search (API native, clés AIza… et AQ.…)
+        from . import gemini
+        for k in gemini.keys(cfg.get("gemini_api_key")):
+            # les « lite » ont un quota à part : utiles quand les autres répondent 429
+            chain = gemini.models(k)
+            for model in ([m for m in chain if "lite" not in m][:2] + [m for m in chain if "lite" in m][:2]):
+                if _skipped(model):
+                    continue
+                try:
+                    r = requests.post(f"{gemini.BASE}/models/{model}:generateContent", headers=gemini._h(k), timeout=40,
+                                      json={"systemInstruction": {"parts": [{"text": sysmsg}]},
+                                            "contents": [{"role": "user", "parts": [{"text": question}]}],
+                                            "tools": [{"google_search": {}}],
+                                            # la « réflexion » des Gemini 2.5+ compte dans maxOutputTokens : avec 300,
+                                            # elle prenait toute la place et la réponse revenait VIDE
+                                            "generationConfig": {"maxOutputTokens": 2048, "temperature": 0.2,
+                                                                 "thinkingConfig": {"thinkingBudget": 128 if "pro" in model else 0}}})
+                    if r.ok:
+                        parts = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts") or []
+                        txt = " ".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                        if txt:
+                            return txt
+                    log.warning("recherche web Gemini %s : %s %s", model, r.status_code, r.text[:150])
+                    _set_aside(model, r.status_code, r.text[:300])
+                except Exception as e:
+                    log.warning("recherche web Gemini %s : %s", model, e)
+        return ""
+
+    for search in (_gemini, _groq):  # Gemini d'abord ; à court de quota, il est mis de côté 10 min
+        txt = search()
+        if txt:
+            return txt
     # dernier secours : Wikipédia (gratuit, sans clé), résumé par l'IA si possible
     ans = wiki_answer(question, cfg, sysmsg)
     if ans:
@@ -169,9 +232,9 @@ def ask_web(question: str, cfg) -> str:
     return "Je n'ai pas pu trouver la réponse en ligne."
 
 
-def wiki_context(question: str, n=2, limit=3500) -> str:
-    """Débuts des articles Wikipédia (français) les plus proches de la question."""
-    api = "https://fr.wikipedia.org/w/api.php"
+def wiki_context(question: str, n=2, limit=3500, lang="fr") -> str:
+    """Débuts des articles Wikipédia (français, sinon anglais) les plus proches de la question."""
+    api = f"https://{lang}.wikipedia.org/w/api.php"
     h = {"User-Agent": "Jarvis-assistant (+https://github.com/tomascdj0903/jarvis)"}
     r = requests.get(api, params={"action": "query", "list": "search", "srsearch": question, "srlimit": n,
                                   "format": "json"}, headers=h, timeout=10)
@@ -189,7 +252,7 @@ def wiki_answer(question: str, cfg, sysmsg: str) -> str:
     import logging
     log = logging.getLogger("jarvis")
     try:
-        ctx = wiki_context(question)
+        ctx = wiki_context(question) or wiki_context(question, lang="en")  # question en anglais (« who won… »)
     except Exception as e:
         log.warning("recherche Wikipédia : %s", e)
         return ""

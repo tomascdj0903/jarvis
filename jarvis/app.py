@@ -766,6 +766,7 @@ class Jarvis:
                     self.say("Désolé, un problème est survenu.")
                 if audio:
                     self.hud.set("idle")
+                    reset_audio()  # « Invalid stream pointer » (veille, casque changé) : sinon chaque réessai échoue pareil
                 else:
                     self.show_error(msg)
                 _t.sleep(min(60, 2 ** min(fails, 6)))  # 2, 4, 8… 60 s : jamais de boucle folle
@@ -1141,6 +1142,20 @@ def selftest() -> int:
     report = Path(sys.executable).parent / "selftest.txt"
     report.write_text("\n".join(out) + f"\nRESULT {'OK' if ok else 'FAIL'}\n", encoding="utf-8")
     return 0 if ok else 1
+
+
+def reset_audio():
+    """Relance PortAudio : la liste des micros est relue (après une mise en veille ou un casque branché / débranché,
+    l'ancien flux devient invalide : « Invalid stream pointer [PaErrorCode -9988] », journal du 18/12)."""
+    try:
+        import sounddevice as sd
+        sd._terminate()
+        sd._initialize()
+        log.info("micro : son relancé (PortAudio)")
+        return True
+    except Exception as e:
+        log.warning("micro : relance du son impossible (%s)", e)
+        return False
 
 
 def main():

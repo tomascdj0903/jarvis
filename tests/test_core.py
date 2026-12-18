@@ -933,6 +933,60 @@ def test_bulle_suit_la_voix():
     print("bulle qui suit la voix OK")
 
 
+def test_journal_recherche_micro():
+    """Journal du 18/12 (2.2.43) : groq/compound refusé au compte (404) essayé à CHAQUE recherche, gpt-oss qui refuse
+    « tool choice required », Gemini à court de quota, micro planté « Invalid stream pointer » (PortAudio à relancer).
+    Choix de Tomas : Gemini (Google Search) en premier pour la recherche internet."""
+    import tempfile, json as _json
+    from pathlib import Path
+    from jarvis import weather as WE, config as CF
+    old_dir, old_post = CF.APP_DIR, WE.requests.post
+    CF.APP_DIR = Path(tempfile.mkdtemp())
+    WE._skip.clear()
+    seen = []
+
+    class R:
+        def __init__(self, code, body):
+            self.status_code, self.ok, self._b = code, code == 200, body
+            self.text = _json.dumps(body)
+        def json(self):
+            return self._b
+
+    def post(url, **k):
+        b = k.get("json") or {}
+        m = b.get("model") or url.split("/models/")[-1].split(":")[0]
+        seen.append((m, b.get("tool_choice")))
+        if "gemini" in url or "generativelanguage" in url:
+            return R(429, {"error": {"message": "quota"}})
+        if m.startswith("groq/"):
+            return R(404, {"error": {"message": f"The model `{m}` does not exist or you do not have access to it."}})
+        if b.get("tool_choice") == "required":
+            return R(400, {"error": {"message": "Tool choice is required, but model did not call a tool"}})
+        return R(200, {"choices": [{"message": {"content": "L'Espagne a gagné."}}]})
+    WE.requests.post = post
+    try:
+        cfg = dict(CF.DEFAULTS, groq_api_key="gsk_test", gemini_api_key="AIzaTEST")
+        assert WE.ask_web("Qui a gagné la Coupe du monde 2026 ?", cfg) == "L'Espagne a gagné."
+        first = [m for m, _ in seen]
+        assert "gemini" in first[0], f"Gemini d'abord : {first}"
+        assert ("openai/gpt-oss-120b", "auto") in seen, "« required » refusé : réessai en « auto »"
+        n = len(seen)
+        seen.clear()
+        assert WE.ask_web("Et la finale ?", cfg) == "L'Espagne a gagné."
+        assert not any(m.startswith("groq/") or "gemini" in m for m, _ in seen), f"modèles indisponibles mis de côté : {seen}"
+        saved = _json.loads((CF.APP_DIR / "modeles_indispo.json").read_text(encoding="utf-8"))
+        assert "groq/compound" in saved and not any("gemini" in k for k in saved), "404 gardé 24 h, 429 seulement 10 min"
+        WE._skip.clear()
+        assert WE._skipped("groq/compound"), "relu depuis le fichier au redémarrage"
+        assert not WE._skipped("groq/compound", now=10 ** 11), "oublié après 24 h"
+    finally:
+        CF.APP_DIR, WE.requests.post = old_dir, old_post
+        WE._skip.clear()
+    src = open(os.path.join(os.path.dirname(WE.__file__), "app.py"), encoding="utf-8").read()
+    assert "reset_audio()" in src and "sd._terminate()" in src, "micro planté : PortAudio relancé avant de réessayer"
+    print("journal : recherche internet et micro OK")
+
+
 if __name__ == "__main__":
     pass
 
@@ -3174,6 +3228,7 @@ def test_journal_musique_ecole():
         return R(200, {"query": {"pages": {"1": {"title": "Coupe du monde de football 2026",
                                                   "extract": "L'Espagne remporte la finale face à l'Argentine."}}}})
     BROWSER = False
+    WE._skip.clear(); WE._skip["_"] = 0  # pas de modèle mis de côté par un autre test
     old = (WE.requests.post, WE.requests.get, GE.keys, GE.models)
     WE.requests.post, WE.requests.get = post, get
     GE.keys = lambda k: ["AIzaTEST"]
@@ -3183,7 +3238,8 @@ def test_journal_musique_ecole():
         assert r == "L'Espagne a gagné la finale contre l'Argentine.", r
         gem = [j for u, j in calls if "generateContent" in u][0]["generationConfig"]
         assert gem["maxOutputTokens"] >= 1024 and gem["thinkingConfig"]["thinkingBudget"] == 0, gem
-        assert "Nous sommes le" in calls[0][1]["messages"][0]["content"]  # la date du jour est donnée
+        assert "Nous sommes le" in [j for u, j in calls if "messages" in j][0]["messages"][0]["content"]  # date du jour donnée
+        assert "generateContent" in calls[0][0], "Gemini (Google Search) d'abord pour la recherche (choix de Tomas)"
         r = WE.ask_web("hauteur du mont Everest", {})  # sans aucune clé : le début de l'article
         assert r.startswith("L'Espagne remporte"), r
         BROWSER = True  # journal de Tomas : compound refusé (404) -> gpt-oss + browser_search
@@ -3419,5 +3475,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
