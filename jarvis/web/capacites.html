@@ -28,6 +28,7 @@ header p { color: var(--gris); font-size: 13px; margin-top: 2px; }
 .ex i { font-style: normal; color: var(--cyan); opacity: 0; transition: opacity .2s; font-size: 12px; white-space: nowrap; }
 .ex:hover i, .ex:focus-visible i { opacity: 1; }
 .ex mark { background: rgba(41, 216, 255, .22); color: inherit; border-radius: 4px; padding: 0 2px; }
+.ex .note { color: var(--gris2); font-size: 12px; }
 .vide { color: var(--gris); text-align: center; padding: 40px 0; }
 .essai { display: flex; gap: 8px; align-items: center; padding: 10px; border-radius: 18px; animation: entre .6s .1s var(--ease) both; }
 .essai .champ { flex: 1; }
@@ -79,7 +80,9 @@ function dessine() {
     const h = document.createElement("h2"); h.textContent = d.titre; c.appendChild(h);
     for (const e of ex) {
       const b = document.createElement("button"); b.type = "button"; b.className = "ex";
-      const s = document.createElement("span"); surligne(s, "« " + e + " »", titreOk ? "" : q);
+      const m = e.match(/^(.*?)\s*(\(.*\))$/), phrase = m ? m[1] : e;
+      const s = document.createElement("span"); surligne(s, "« " + phrase + " »", titreOk ? "" : q);
+      if (m) { const n = document.createElement("small"); n.className = "note"; n.textContent = " " + m[2]; s.appendChild(n); }
       const i = document.createElement("i"); i.textContent = "Essayer →";
       b.append(s, i);
       b.addEventListener("click", () => { $("#phrase").value = e.replace(/\s*\(.*\)$/, ""); $("#phrase").focus(); });

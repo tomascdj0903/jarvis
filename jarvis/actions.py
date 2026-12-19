@@ -785,6 +785,7 @@ def power_mode(mode: str) -> str:
 
 
 # ---------- Disposition des fenêtres ----------
+BROWSERS = {"chrome", "msedge", "brave", "opera", "vivaldi", "firefox"}
 def _find_window(name: str, exclude=()):
     import unicodedata
     def n(t):
@@ -794,11 +795,16 @@ def _find_window(name: str, exclude=()):
     for w in _windows():
         if w[0] in exclude or not w[2]:
             continue
-        hay = n(w[2] + " " + w[1].removesuffix(".exe"))
-        hit = sum(1 for x in want if x in hay.split() or x in hay)
+        title, exe = n(w[2]), n(w[1].removesuffix(".exe"))
+        in_title = sum(1 for x in want if x in title.split() or x in title)
+        in_exe = sum(1 for x in want if x not in title and (x in exe or exe in x))
+        if exe in BROWSERS and in_exe and not in_title:
+            continue  # « Chrome » : une vraie fenêtre Chrome finit par « - Google Chrome » ; sinon c'est une appli
+            #           web installée (YouTube Music…), jamais « Chrome » (journal du 19/12)
+        hit = in_title + 0.75 * in_exe  # le nom dans le titre compte plus que le nom du programme
         if not hit:
             continue
-        sc = hit / len(want) - 0.02 * len(n(w[2]).split())  # titre court = plus probable (« YouTube » ≠ « YouTube Music »)
+        sc = hit / len(want) - 0.02 * len(title.split())  # titre court = plus probable (« YouTube » ≠ « YouTube Music »)
         if sc > best_s:
             best, best_s = w, sc
     return best if best_s >= 0.5 else None

@@ -79,7 +79,8 @@ def setup():
 
 def outcome(route, p):
     try:
-        r = route(p)
+        from jarvis.util import strip_wake_word
+        r = route(strip_wake_word(p))  # comme Jarvis : « J'ai Jarvis, … » (réveil mal transcrit) est retiré avant
     except Exception as e:  # une phrase ne doit jamais faire planter le routeur
         return f"PLANTAGE {e.__class__.__name__}: {e}"
     if r is None:

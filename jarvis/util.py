@@ -66,7 +66,7 @@ def has_wake_word(text: str) -> bool:
 
 def strip_wake_word(text: str) -> str:
     import re
-    t = re.sub(r"^\W*((hey|hé|he|eh|et|ok|okay|dis|salut)\W+)?\w*(jarvis|jervis|jarvi|service)\w*\W*", "", text,
+    t = re.sub(r"^\W*((hey|hé|he|eh|et|ok|okay|dis|salut|j['’]ai|j['’]|ai|chez|e)\W*)?\w*(jarvis|jervis|jarvi|service)\w*\W*", "", text,
                flags=re.I).strip()
     if t == text.strip() and _WAKE["core"]:
         # le nom choisi, accents ignorés : on enlève autant de mots que le nom en compte (avec « hey » / « ok »)

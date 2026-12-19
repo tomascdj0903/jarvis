@@ -3626,6 +3626,29 @@ def test_hasard_et_stop():
     print("musique au hasard, stop, clic sur un texte de page web OK")
 
 
+def test_chrome_pas_youtube_music():
+    """Journal du 19/12 : « J'ai Jarvis, mets Claude à gauche et Chrome à droite » -> seul Claude placé, puis
+    « Chrome » a déplacé YouTube Music (appli web installée depuis Chrome, même chrome.exe)."""
+    from jarvis.util import strip_wake_word
+    t = strip_wake_word("J'ai Jarvis, mets Claude à gauche et Chrome à droite.")
+    assert t == "mets Claude à gauche et Chrome à droite.", t
+    for keep in ("Japon est loin", "Joyeux Noël", "Ouvre Word"):
+        assert strip_wake_word(keep) == keep
+    assert route(t) == "TWO:claude|gauche|chrome|droite", route(t)
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "actions.py"), encoding="utf-8").read()
+    ns = {}
+    start = src.index("BROWSERS = ")
+    exec(compile(src[start:src.index("ZONES = ")], "actions", "exec"), ns)  # _find_window seul, avec de fausses fenêtres
+    ns["_windows"] = lambda: [(1, "chrome.exe", "YouTube Music"), (2, "chrome.exe", "Nouvel onglet - Google Chrome"),
+                              (3, "claude.exe", "Claude"), (4, "spotify.exe", "PNL - Au DD"), (5, "msedge.exe", "Netflix")]
+    f = ns["_find_window"]
+    assert f("Chrome")[0] == 2 and f("YouTube Music")[0] == 1 and f("Claude")[0] == 3
+    assert f("Spotify")[0] == 4 and f("Netflix")[0] == 5, "le nom du programme compte encore (Spotify, titre = chanson)"
+    ns["_windows"] = lambda: [(1, "chrome.exe", "YouTube Music")]
+    assert f("Chrome") is None, "pas de vraie fenêtre Chrome : on ne bouge pas YouTube Music à sa place"
+    print("Chrome n'est pas YouTube Music OK")
+
+
 def test_accueil_premier_demarrage():
     """Demande de Tomas (19/12) : au tout premier démarrage, fenêtre animée « systèmes en route » + tout ce que
     Jarvis sait faire (Essayer = pour de vrai), lue à voix haute ; tout nouveau Jarvis, jamais après une mise à jour."""
@@ -3671,6 +3694,12 @@ def test_accueil_premier_demarrage():
                  'id="passer"', "Joyeux Noël"):
         assert bout in html, bout
     assert "accueil_vu" in __import__("jarvis.reglages", fromlist=["x"]).EXPORT_SKIP
+    # « Lance un pomodoro » expliqué (demande de Tomas : Nico ne connaît peut-être pas), après les guillemets
+    pomo = next(e for _, ex in capacites.DOMAINES for e in ex if e.startswith("Lance un pomodoro"))
+    assert "réviser" in pomo and "«" not in pomo
+    assert "« Lance un pomodoro » (technique pour réviser" in capacites.text()
+    for f in ("accueil.html", "capacites.html"):
+        assert 'className = "note"' in open(os.path.join(here, "jarvis", "web", f), encoding="utf-8").read(), f
     print("accueil du premier démarrage OK")
 
 
@@ -4210,5 +4239,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_accueil_premier_demarrage(); test_hasard_et_stop()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

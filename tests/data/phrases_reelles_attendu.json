@@ -183,5 +183,6 @@
  "Alors je veux que tu envoies notre discussion là, dans le rapport.": "D'accord, je n'envoie rien.",
  "Est-ce que tu peux me lancer une musique sur Youtube Musique au hasard ?": "RANDOMMUSIC:youtube_music",
  "Stopp.": "D'accord.",
- "clique sur la musique sans récompense.": "CLIC"
+ "clique sur la musique sans récompense.": "CLIC",
+ "mets Claude à gauche et Chrome à droite.": "TWO:claude|gauche|chrome|droite"
 }

@@ -10,7 +10,8 @@ DOMAINES = [
                   "Range mes téléchargements", "Fais une capture d'écran"]),
     ("Écran", ["Lis ce texte (lecture de l'écran, sans internet)", "Regarde mon écran, c'est quoi cette erreur ?",
                "Clique sur S'abonner", "Écris Bonjour à tous"]),
-    ("Organisation", ["Rappelle-moi dans 20 minutes de sortir le linge", "Minuteur 10 minutes", "Lance un pomodoro",
+    ("Organisation", ["Rappelle-moi dans 20 minutes de sortir le linge", "Minuteur 10 minutes",
+                      "Lance un pomodoro (technique pour réviser : 25 min de travail, 5 min de pause)",
                       "Ajoute du lait et des œufs à la liste de courses", "Lis ma liste de courses",
                       "Tous les soirs à 22 h, éteins l'ordi", "Retiens que Léa aime les sushis"]),
     ("Mails, agenda, devoirs", ["J'ai des nouveaux mails ?", "Lis le dernier mail de Léa", "Qu'est-ce que j'ai demain ?",
@@ -37,7 +38,7 @@ def text() -> str:
     out = []
     for titre, ex in DOMAINES:
         out.append(titre.upper())
-        out += [f"  « {e} »" for e in ex]
+        out += [f"  « {e.partition(' (')[0]} »" + (f" ({e.partition(' (')[2]}" if " (" in e else "") for e in ex]
         out.append("")
     return "\n".join(out).strip()
 
@@ -103,7 +104,8 @@ def show(root):
     for titre, ex in DOMAINES:
         box.insert("end", titre + "\n", "t")
         for e in ex:
-            box.insert("end", f"« {e} »\n", "e")
+            phrase, _, note = e.partition(" (")
+            box.insert("end", f"« {phrase} »" + (f" ({note}" if note else "") + "\n", "e")
     box.configure(state="disabled")
     box.pack(fill="both", expand=True, padx=18, pady=(0, 10))
     tk.Button(w, text="Fermer", command=w.destroy, bg=CYAN, fg=BG, relief="flat", font=("Segoe UI Semibold", 10),
