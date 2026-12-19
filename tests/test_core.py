@@ -3917,7 +3917,7 @@ def test_mot_de_reveil_change():
     assert W.builtin("Jarvis") is None and W.builtin("Hey Jarvis") == "hey_jarvis" and "Jarvis" in W.CHOICES
     sd_stub = _ty.ModuleType("sounddevice")
     old_sd, old_tts = sys.modules.get("sounddevice"), sys.modules.get("jarvis.tts")
-    tts_stub = _ty.ModuleType("jarvis.tts"); tts_stub.tts_file = lambda *a, **k: None
+    tts_stub = _ty.ModuleType("jarvis.tts"); tts_stub.tts_file = lambda *a, **k: None; tts_stub.in_cache = lambda p: False
     sys.modules["sounddevice"], sys.modules["jarvis.tts"] = sd_stub, tts_stub
     sys.modules.pop("jarvis.voice", None)
     real_det = W.Detector

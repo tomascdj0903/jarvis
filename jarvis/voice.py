@@ -14,7 +14,7 @@ import numpy as np
 import requests
 import sounddevice as sd
 
-from .tts import tts_file  # noqa: E402  (synthèse edge-tts + cache, partagée avec le bot Discord)
+from .tts import in_cache, tts_file  # noqa: E402  (synthèse edge-tts + cache, partagée avec le bot Discord)
 
 RATE = 16000
 CHUNK = 1280  # 80 ms, format attendu par openWakeWord
@@ -274,7 +274,7 @@ class Voice:
                 else:
                     log.warning("voix de secours Windows utilisée")
                     _speak_windows(chunk)  # voix Windows hors ligne
-                if path and not cached and os.path.basename(path).startswith("jarvis_"):  # jamais un fichier du cache
+                if path and not cached and not in_cache(path):  # jamais un fichier du cache
                     try:
                         os.remove(path)
                     except OSError:

@@ -20,6 +20,14 @@ def _cache_dir():
     return d
 
 
+def in_cache(path) -> bool:
+    """Le fichier est-il dans le cache des phrases (à garder, jamais effacé après lecture) ?"""
+    try:
+        return os.path.dirname(os.path.abspath(path)) == os.path.abspath(str(_cache_dir()))
+    except Exception:
+        return False
+
+
 def tts_file(text: str, voice: str, rate="+5%"):
     """Fichier mp3 de la phrase -> (chemin ou None si la voix en ligne échoue, vient_du_cache)."""
     import hashlib

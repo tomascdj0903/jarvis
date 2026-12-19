@@ -165,7 +165,8 @@ class Bot:
                 self.send_file(channel, text, fh.read(), "jarvis.mp3", "audio/mpeg")
         finally:
             import os
-            if not cached and os.path.basename(path).startswith("jarvis_"):  # jamais un fichier du cache
+            from .tts import in_cache
+            if not cached and not in_cache(path):  # jamais un fichier du cache
                 try:
                     os.remove(path)
                 except OSError:
