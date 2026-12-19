@@ -1,12 +1,14 @@
 // Jarvis — premier lancement guidé (5 étapes + récapitulatif).
 "use strict";
-let etat = null, n = 0, cleOk = false, horsLigne = false, enCours = false;
+let etat = null, n = 0, enCours = false, cv = null;
+const cles = { groq: "", gemini: "" };
 const fait = { name: false, mic: false, wake: false, voiceid: false };
 const DERNIERE = 5;
 
 function valeurs() {
   return {
-    user_name: $("#nom").value.trim(), groq_api_key: $("#cle").value.trim(),
+    user_name: $("#nom").value.trim(), groq_api_key: cles.groq, gemini_api_key: cles.gemini,
+    ollama_ready: !!(cv && cv.ok.ollama),
     input_device: $("#micro").value === "" ? null : Number($("#micro").value),
     wake_word: $("#mot").value.trim() || "Hey Jarvis", voice: $("#voix").value,
   };
@@ -37,36 +39,20 @@ function montre(nouveau) {
   $("#passer").classList.toggle("cache", ![2, 3, 4].includes(n));
   $("#suivant").textContent = n === DERNIERE ? "Terminer" : "Suivant";
   if (n === DERNIERE) bilan();
-  const champ = { 0: "#nom", 1: "#cle", 3: "#mot" }[n];
+  const champ = { 0: "#nom", 3: "#mot" }[n];
   if (champ && avant !== n) setTimeout(() => $(champ).focus(), 380);
 }
 
-async function verifierCle(puisSuivant) {
-  const st = $("#cle_st"), cle = $("#cle").value;
-  if (!cle.trim() && etat.values.key_set) { cleOk = true; if (puisSuivant) montre(n + 1); return; }
-  statut(st, "Vérification…", "busy");
-  $("#verifier").disabled = true;
-  try {
-    const { job } = await api("bienvenue/key", { key: cle });
-    const fin = await suivre(job, () => {});
-    const joignable = !fin.data || fin.data.reachable !== false;
-    cleOk = fin.ok;
-    if (!joignable && cle.trim()) horsLigne = true;
-    statut(st, joignable ? fin.msg : fin.msg + " Vous pouvez continuer, elle sera vérifiée plus tard.",
-      fin.ok ? "ok" : (joignable ? "err" : "or"));
-    if (!fin.ok && joignable) $("#cle").classList.add("secoue"), setTimeout(() => $("#cle").classList.remove("secoue"), 500);
-    if (puisSuivant && (cleOk || horsLigne) && n === 1) montre(2);
-  } catch (e) {
-    statut(st, String(e.message || e), "err");
-  } finally {
-    $("#verifier").disabled = false;
-  }
+async function verifierCle() {  // étape « cerveau » : il en faut au moins un de prêt
+  if (cv.pret()) return montre(2);
+  await cv.verifier();
+  if (cv.pret() && n === 1) montre(2);
 }
 
 async function suivant() {
   if (enCours) return;
   if (n === 0) fait.name = !!$("#nom").value.trim();
-  if (n === 1 && !cleOk && !horsLigne) return verifierCle(true);
+  if (n === 1 && !cv.pret()) return verifierCle();
   if (n === DERNIERE) return terminer();
   montre(n + 1);
 }
@@ -134,7 +120,8 @@ function bilan() {
   const v = valeurs(), mot = v.wake_word;
   $("#pret").textContent = `C'est prêt, ${v.user_name || "Monsieur"} !`;
   const lignes = [
-    [cleOk || horsLigne || etat.values.key_set, "Clé gratuite enregistrée"],
+    [cv.pret(), "Cerveau : " + (["groq", "gemini", "ollama"].filter(k => cv.ok[k])
+      .map(k => ({ groq: "Groq", gemini: "Gemini", ollama: "Ollama (sur ce PC)" })[k]).join(" + ") || "aucun")],
     [fait.mic, "Micro vérifié"],
     [fait.wake, `Mot de réveil : « ${mot} »` + (fait.wake ? "" : " (pas essayé)")],
     [fait.voiceid, fait.voiceid ? "Voix apprise" : "Voix pas apprise (facultatif)"],
@@ -171,8 +158,7 @@ function puces() {
   if (etat.error) throw new Error(etat.error);
   const v = etat.values;
   $("#nom").value = v.user_name || "";
-  cleOk = !!v.key_set;
-  if (v.key_set) { $("#cle").placeholder = "Clé déjà enregistrée"; statut($("#cle_st"), "✓ Clé déjà enregistrée.", "ok"); }
+  cv = cerveau($("#cerveau"), { cle: id => cles[id] || "", change: (id, val) => { if (id in cles) cles[id] = val; } });
   const mic = $("#micro");
   mic.appendChild(new Option("Micro par défaut de Windows", ""));
   for (const m of etat.mics) mic.appendChild(new Option(m.n, String(m.i)));
@@ -189,9 +175,6 @@ function puces() {
 $("#suivant").addEventListener("click", suivant);
 $("#retour").addEventListener("click", () => n > 0 && montre(n - 1));
 $("#passer").addEventListener("click", () => montre(n + 1));
-$("#obtenir").addEventListener("click", () => api("reglages/open", { what: "groq" }));
-$("#verifier").addEventListener("click", () => verifierCle(false));
-$("#cle").addEventListener("input", () => { cleOk = false; horsLigne = false; statut($("#cle_st"), ""); });
 $("#mot").addEventListener("input", puces);
 $("#micro").addEventListener("change", () => { pic = 0; fait.mic = false; api("reglages/mic", { input_device: valeurs().input_device }); });
 $("#essayer").addEventListener("click", async () => {

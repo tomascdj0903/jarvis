@@ -205,7 +205,7 @@ class Wizard:
 
         # ---- 1. intelligence artificielle ----
         section("Intelligence artificielle", "Les clés restent chiffrées sur ce PC.")
-        label("CLÉ GROQ (GRATUITE, OBLIGATOIRE)")
+        label("CLÉ GROQ (GRATUITE, RECOMMANDÉE)")
         row = tk.Frame(f, bg=C); row.pack(fill="x")
         self.key = field(row, cfg.get("groq_api_key", ""), "•")
         self.key.pack(side="left", fill="x", expand=True, ipady=6)

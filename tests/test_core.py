@@ -2999,7 +2999,7 @@ def test_premier_lancement_guide():
             assert not ok and not reach and "internet" in msg  # hors ligne : on pourra continuer
         finally:
             RQ.get = real
-        assert G.STEPS == ["Bienvenue", "Clé gratuite", "Micro", "Mot de réveil", "Voix"]
+        assert G.STEPS == ["Bienvenue", "Cerveau", "Micro", "Mot de réveil", "Voix"]
         assert all(v.startswith(("fr-FR", "en-GB")) for v, _ in G.VOICES)
     finally:
         for k, v in saved.items():
@@ -3212,7 +3212,11 @@ def test_bienvenue_verre():
         assert wait(post("bienvenue/key", {"key": "gsk_bon"})["job"])["ok"] is True
         # Terminer sans clé : refusé, rien d'écrit
         r = post("bienvenue/finish", {"values": {"user_name": "Léa"}})
-        assert r["ok"] is False and "clé" in r["msg"] and not wrote and not got
+        assert r["ok"] is False and "cerveau" in r["msg"] and not wrote and not got
+        # 2.2.46 : Gemini seul ou Ollama seul suffit (plus de clé Groq obligatoire)
+        assert config.has_brain(BV.values(cfg, {"gemini_api_key": "AIza1"}))
+        assert config.has_brain(BV.values(cfg, {"ollama_ready": True}))
+        assert not config.has_brain(BV.values(cfg, {}))
         r = post("bienvenue/finish", {"values": {"user_name": " ", "groq_api_key": " gsk_bon ", "input_device": "2",
                                                  "wake_word": "", "voice": "inconnue"}, "done": {"mic": True}})
         assert r["ok"] is True
@@ -3261,6 +3265,98 @@ def test_bienvenue_verre():
     sh = app[app.index("    def show_help"):app.index("    def _notify_everywhere")]
     assert "capacites.open_window" in sh and "self.handle_typed" in sh and "classic()" in sh
     print("« ce que je sais faire » en verre OK")
+
+
+def test_cerveau_guides():
+    """Audit point 3 (choix de Tomas, 19/12) : guides pas à pas Groq / Gemini / Ollama ; Jarvis démarre avec n'importe
+    lequel ; Ollama : Jarvis vérifie l'installation et télécharge lui-même le modèle (avec le %) ; sans clé Groq, la
+    voix passe par Whisper sur ce PC ou par Gemini."""
+    import json as _j, re as _re
+    from jarvis import cerveau as CV, webui, gemini as GE, voice as VO, stt_local
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis")
+    assert [g["id"] for g in CV.guides()] == ["groq", "gemini", "ollama"]
+    for g in CV.guides():
+        assert len(g["steps"]) >= 4 and g["url"].startswith("https://") and g["why"]
+    assert CV.recommended(4)[0] == "qwen2.5:1.5b" and CV.recommended(8)[0] == "qwen2.5:3b" and CV.recommended(32)[0] == "qwen2.5:7b"
+    assert config.has_brain({"gemini_api_key": "AIza"}) and config.has_brain({"ollama_ready": True})
+    assert not config.has_brain({"groq_api_key": " "})
+    for r in ("cerveau/guides", "cerveau/check", "cerveau/ollama"):
+        assert r in webui.ROUTES
+    js = open(os.path.join(here, "web", "cerveau.js"), encoding="utf-8").read()
+    for r in _re.findall(r'api\("([a-z/]+)"', js):
+        assert r in webui.ROUTES, r
+    for page in ("bienvenue.html", "reglages.html"):
+        assert '/s/cerveau.js' in open(os.path.join(here, "web", page), encoding="utf-8").read(), page
+    # Ollama simulé : absent, puis lancé sans modèle, puis modèle téléchargé avec l'avancement
+    class R:
+        def __init__(self, code=200, body=None, lines=()):
+            self.status_code, self.body, self.lines, self.text = code, body or {}, lines, ""
+        def json(self):
+            return self.body
+        def iter_lines(self):
+            return iter(self.lines)
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+    st = {"up": False, "models": []}
+
+    def get(url, **k):
+        if not st["up"]:
+            raise CV.requests.ConnectionError()
+        return R(body={"models": [{"name": m} for m in st["models"]]})
+
+    def post(url, json=None, **k):
+        st["models"].append(json["model"] + ":latest" if ":" not in json["model"] else json["model"])
+        ev = [{"status": "pulling manifest"}, {"total": 2 * 2 ** 30, "completed": 2 ** 30},
+              {"total": 2 * 2 ** 30, "completed": 2 * 2 ** 30}, {"status": "success"}]
+        return R(lines=[_j.dumps(e).encode() for e in ev])
+    old = (CV.requests.get, CV.requests.post, CV.exe, CV.time.sleep)
+    CV.requests.get, CV.requests.post, CV.exe, CV.time.sleep = get, post, (lambda: None), (lambda s: None)
+    try:
+        cfg = {}
+        ok, info = CV.status(cfg)
+        assert not ok and not info["installed"] and "Télécharger Ollama" in info["msg"]
+        assert CV.pull(cfg)[0] is False
+        st["up"] = True
+        ok, info = CV.status(cfg)
+        assert not ok and info["running"] and "Installer le modèle" in info["msg"]
+        msgs = []
+        CV.time.time = __import__("time").time
+        ok, msg = CV.pull(cfg, "qwen2.5:3b", msgs.append)
+        assert ok and cfg["ollama_model"] == "qwen2.5:3b" and "sans internet" in msg, msg
+        assert any("50 %" in m for m in msgs) and any("Terminé" in m for m in msgs), msgs
+        assert CV.status(cfg)[0] is True
+    finally:
+        CV.requests.get, CV.requests.post, CV.exe, CV.time.sleep = old
+    # Gemini transcrit la voix (pour ceux qui n'ont que Gemini)
+    sent = []
+    old_post, old_models = GE.requests.post, GE.models
+    GE.models = lambda k: ["gemini-flash-lite-latest"]
+    GE.requests.post = lambda url, headers=None, json=None, timeout=None: sent.append(json) or type("R", (), {
+        "ok": True, "status_code": 200,
+        "json": lambda s: {"candidates": [{"content": {"parts": [{"text": "« Ouvre Discord. »"}]}}]}})()
+    old_ready = stt_local.ready
+    try:
+        assert GE.transcribe("AIza1", b"RIFF....", "fr") == "Ouvre Discord."
+        part = sent[0]["contents"][0]["parts"][0]["inline_data"]
+        assert part["mime_type"] == "audio/wav" and part["data"]
+        v = VO.Voice.__new__(VO.Voice)
+        v.cfg = dict(config.DEFAULTS, groq_api_key="", gemini_api_key="AIza1")
+        stt_local.ready = lambda: False
+        assert v.transcribe(b"RIFF....") == "Ouvre Discord.", "sans clé Groq : Gemini transcrit"
+        stt_local.ready, local = (lambda: True), []
+        old_tw = stt_local.transcribe_wav
+        stt_local.transcribe_wav = lambda w, l="fr": local.append(l) or "local"
+        try:
+            assert v.transcribe(b"RIFF....") == "local", "Whisper sur ce PC d'abord"
+        finally:
+            stt_local.transcribe_wav = old_tw
+    finally:
+        GE.requests.post, GE.models, stt_local.ready = old_post, old_models, old_ready
+    app = open(os.path.join(here, "app.py"), encoding="utf-8").read()
+    assert "if not config.has_brain(self.cfg):" in app
+    print("guides des 3 cerveaux (Groq, Gemini, Ollama) OK")
 
 
 def test_journal_du_19():
@@ -3702,5 +3798,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

@@ -187,7 +187,9 @@ header { flex-wrap: wrap; }
       <section class="page" id="p-ia" role="tabpanel">
         <div class="carte verre large">
           <div class="titre"><h2>Intelligence artificielle</h2><span class="sous">Les clés restent chiffrées sur ce PC.</span></div>
-          <label class="lb" data-label="CLÉ GROQ (GRATUITE, OBLIGATOIRE)" for="f-groq"></label>
+          <div class="inter"><span>Pas encore de clé, ou envie d'une IA sur ce PC ? Guide pas à pas pour Groq, Gemini et Ollama.</span><button class="btn p" id="guide-ia">Guide pas à pas</button></div>
+          <div id="cerveau-reglages" hidden></div>
+          <label class="lb" data-label="CLÉ GROQ (GRATUITE, RECOMMANDÉE)" for="f-groq"></label>
           <div class="ligne"><div class="mdp"><input class="champ" type="password" id="f-groq" data-k="groq_api_key" placeholder="gsk_…" spellcheck="false"></div><button class="btn o" data-open="groq">Obtenir</button><button class="btn" data-act="test_key" data-st="groq">Tester</button></div>
           <p class="st" id="st-groq"></p>
         </div>
@@ -345,6 +347,7 @@ header { flex-wrap: wrap; }
 <div class="bulle" id="bulle" role="tooltip"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="/s/commun.js"></script>
+<script src="/s/cerveau.js"></script>
 <script src="/s/reglages.js"></script>
 </body>
 </html>

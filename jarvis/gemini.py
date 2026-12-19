@@ -256,3 +256,37 @@ def check(raw_keys, tools=None) -> tuple:
             out.append((False, f"clé {i} ✗ {e}"))
     ok = all(o for o, _ in out)
     return ok, ("✓ " if ok else "") + " · ".join(t for _, t in out)
+
+
+def transcribe(raw_keys, audio: bytes, language="fr", mime="audio/wav", timeout=30) -> str:
+    """Audio -> texte avec Gemini (pour ceux qui n'ont pas de clé Groq). Essaie chaque clé, chaque modèle."""
+    import base64
+    ks = keys(raw_keys)
+    if not ks:
+        raise GeminiError("aucune clé Gemini")
+    lang = {"fr": "français", "en": "anglais", "es": "espagnol", "de": "allemand", "it": "italien"}.get(language, language)
+    body_parts = [{"inline_data": {"mime_type": mime, "data": base64.b64encode(audio).decode()}},
+                  {"text": f"Transcris mot pour mot ce qui est dit (en {lang}). Réponds uniquement par la phrase "
+                           "transcrite, sans guillemets. S'il n'y a pas de parole, réponds par un texte vide."}]
+    errors = []
+    for key in ks:
+        for model in models(key):
+            if _dead.get((key, model), 0) > time.time():
+                continue
+            body = _body(model, "", [{"role": "user", "parts": body_parts}], None, 0, 200)
+            r = requests.post(f"{BASE}/models/{model}:generateContent", headers=_h(key), json=body, timeout=timeout)
+            if r.ok:
+                try:
+                    parts = r.json()["candidates"][0]["content"].get("parts", [])
+                except (KeyError, IndexError):
+                    return ""
+                return " ".join(p.get("text", "") for p in parts if not p.get("thought")).strip().strip('"«» ')
+            why = _explain(r.status_code, r.text)
+            errors.append(f"{model} {why}")
+            if r.status_code == 402 or why.endswith("clé Gemini refusée"):
+                break
+            if r.status_code == 429:
+                _dead[(key, model)] = time.time() + (3600 if "aujourd'hui" in why else 60)
+            elif r.status_code in (403, 404):
+                _dead[(key, model)] = time.time() + 86400
+    raise GeminiError(summary(errors) if errors else "aucun modèle Gemini disponible")

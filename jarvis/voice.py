@@ -150,13 +150,25 @@ class Voice:
         """Moteur choisi dans les Réglages : « auto » = Groq, puis local si Groq échoue (hors ligne, quota)."""
         mode = self.cfg.get("stt_engine", "auto")
         from . import stt_local
+        lang = self.cfg.get("language", "fr")
         if mode == "local" and stt_local.ready():
-            return stt_local.transcribe_wav(wav, self.cfg.get("language", "fr"))
+            return stt_local.transcribe_wav(wav, lang)
+        if not (self.cfg.get("groq_api_key") or "").strip():
+            # pas de clé Groq (Gemini seul ou Ollama seul) : Whisper sur ce PC s'il est là, sinon Gemini
+            if stt_local.ready():
+                return stt_local.transcribe_wav(wav, lang)
+            if (self.cfg.get("gemini_api_key") or "").strip():
+                from . import gemini
+                return gemini.transcribe(self.cfg["gemini_api_key"], wav, lang)
+            raise RuntimeError("Transcription : téléchargez la transcription sur ce PC (Réglages › Voix) ou ajoutez une clé")
         try:
             return self._transcribe_groq(wav)
         except Exception:
             if stt_local.ready():
-                return stt_local.transcribe_wav(wav, self.cfg.get("language", "fr"))
+                return stt_local.transcribe_wav(wav, lang)
+            if (self.cfg.get("gemini_api_key") or "").strip():
+                from . import gemini
+                return gemini.transcribe(self.cfg["gemini_api_key"], wav, lang)
             raise
 
     def _wake_hint(self) -> str:

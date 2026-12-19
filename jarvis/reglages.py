@@ -73,7 +73,7 @@ AIDE = {
 }
 
 
-STEPS = ["Bienvenue", "Clé gratuite", "Micro", "Mot de réveil", "Voix"]  # premier lancement guidé
+STEPS = ["Bienvenue", "Cerveau", "Micro", "Mot de réveil", "Voix"]  # premier lancement guidé
 EXEMPLES = ["« Hey Jarvis, ouvre Discord »", "« Mets du Stromae »", "« Rappelle-moi dans 20 minutes de sortir le linge »",
             "« Quel temps fait-il demain ? »", "« Qu'est-ce que tu sais faire ? »"]
 
@@ -217,9 +217,9 @@ def state(cfg, first_run=False):
 
 def apply_values(cfg, v):
     """Met les valeurs de la page dans la config (mêmes règles que l'ancienne fenêtre). Renvoie un message d'erreur."""
-    key = str(v.get("groq_api_key", "")).strip()
-    if not key:
-        return "La clé Groq est nécessaire (elle sert aussi à comprendre votre voix)."
+    if not config.has_brain(dict(cfg, **{k: v[k] for k in ("groq_api_key", "gemini_api_key", "openrouter_api_key")
+                                          if k in v})):
+        return "Il faut au moins un cerveau : une clé Groq ou Gemini, ou Ollama sur ce PC (bouton « Guide »)."
     new = {k: str(v.get(k, "") or "").strip() for k in TEXT_KEYS if k in v}
     new["user_name"] = new.get("user_name") or "Monsieur"
     new["mail_password"] = re.sub(r"\s+", "", str(v.get("mail_password", "")))
@@ -507,7 +507,7 @@ LINKS = {"groq": "https://console.groq.com/keys", "gemini": "https://aistudio.go
          "openrouter": "https://openrouter.ai/settings/keys", "apppasswords": "https://myaccount.google.com/apppasswords",
          "calendar": "https://calendar.google.com/calendar/r/settings",
          "discord": "https://discord.com/developers/applications", "transitous": "https://transitous.org/sources/",
-         "osm": "https://www.openstreetmap.org/copyright"}
+         "osm": "https://www.openstreetmap.org/copyright", "ollama": "https://ollama.com/download/windows"}
 
 
 @webui.route("reglages/state")
@@ -636,3 +636,6 @@ def open_window(cfg, first_run=False, on_done=None, on_fail=None, onglet=None):
     ctx.window = webui.open_window("reglages", "J.A.R.V.I.S. — " + ("Bienvenue" if first_run else "Réglages"),
                                    1200, 800, on_close=closed, on_fail=failed, maximized=True, **({"onglet": onglet} if onglet else {}))
     return ctx.window
+
+
+from . import cerveau  # noqa: E402,F401  (routes « cerveau/* » des guides Groq / Gemini / Ollama)

@@ -1012,7 +1012,7 @@ class Jarvis:
                 os._exit(0)
         except Exception:
             log.exception("vérification de mise à jour au démarrage")
-        if not self.cfg.get("groq_api_key"):
+        if not config.has_brain(self.cfg):  # ni clé Groq / Gemini, ni IA locale : premier lancement guidé
             self.first_launch()
         else:
             self.start()

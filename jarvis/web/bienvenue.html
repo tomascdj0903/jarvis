@@ -58,17 +58,10 @@ ol.pas { margin: 0; padding-left: 20px; color: var(--gris); display: grid; gap: 
         <input class="champ grand" id="nom" autocomplete="off" placeholder="Monsieur">
         <p class="st">Votre prénom, « Monsieur », « Boss »… Laissez vide pour « Monsieur ».</p>
       </section>
-      <section class="etape" data-n="1" aria-label="Clé gratuite">
-        <h1>Votre clé gratuite</h1>
-        <p class="sous">C'est le cerveau de Jarvis. Elle reste chiffrée sur ce PC.</p>
-        <ol class="pas">
-          <li>Cliquez sur « Obtenir ma clé » et connectez-vous avec Google.</li>
-          <li>Cliquez sur « Create API Key », puis copiez la clé (gsk_…).</li>
-          <li>Collez-la ci-dessous.</li>
-        </ol>
-        <div class="ligne"><button class="btn o" id="obtenir">Obtenir ma clé</button><button class="btn" id="verifier">Vérifier</button></div>
-        <input class="champ grand" id="cle" type="password" autocomplete="off" placeholder="gsk_…">
-        <p class="st" id="cle_st" role="status"></p>
+      <section class="etape" data-n="1" aria-label="Le cerveau">
+        <h1>Le cerveau de Jarvis</h1>
+        <p class="sous">Choisissez-en au moins un, suivez le guide. Les clés restent chiffrées sur ce PC. Vous pourrez en ajouter d'autres plus tard (Réglages › IA).</p>
+        <div id="cerveau"></div>
       </section>
       <section class="etape" data-n="2" aria-label="Micro">
         <h1>Votre micro</h1>
@@ -109,6 +102,7 @@ ol.pas { margin: 0; padding-left: 20px; color: var(--gris); display: grid; gap: 
   </div>
 </div>
 <script src="/s/commun.js"></script>
+<script src="/s/cerveau.js"></script>
 <script src="/s/bienvenue.js"></script>
 <div class="toast" id="toast" role="status"></div>
 </body>

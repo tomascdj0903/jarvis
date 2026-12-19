@@ -128,3 +128,20 @@ textarea { resize: vertical; min-height: 74px; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 body.calme *, body.calme *::before, body.calme *::after { animation: none !important; transition: none !important; }
+
+/* guides des 3 cerveaux (cerveau.js) : premier lancement et Réglages › IA */
+.cerveau { display: grid; gap: 12px; }
+.cv-choix { display: flex; flex-wrap: wrap; gap: 8px; }
+.cerveau .chip { border: 0; cursor: pointer; padding: 9px 15px; border-radius: 13px; background: var(--verre2); color: var(--plasma);
+  box-shadow: inset 0 0 0 1px var(--bord); font: inherit; font-weight: 500; transition: all .25s var(--ease); }
+.cerveau .chip small { opacity: .7; font-size: 11px; margin-left: 4px; }
+.cerveau .chip.on { background: var(--cyan); color: var(--nuit); box-shadow: 0 8px 22px rgba(41, 216, 255, .35); }
+.cv-guide { display: grid; gap: 10px; padding: 14px 16px; border-radius: 16px; background: rgba(3, 6, 12, .35); border: 1px solid var(--bord); }
+.cv-why { color: var(--plasma); font-size: 14px; margin: 0; }
+.cv-pas { margin: 0; padding-left: 20px; color: var(--gris); display: grid; gap: 5px; font-size: 13.5px; }
+.cv-boutons, .cv-cle { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.cv-cle .mdp { flex: 1; min-width: 180px; } .cv-cle .champ { width: 100%; }
+.cv-barre { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.cv-barre i { display: block; height: 100%; width: 0; background: var(--cyan); border-radius: 4px; transition: width .4s var(--ease); }
+.cerveau .cache { display: none !important; }
+.cerveau[hidden] { display: none; }

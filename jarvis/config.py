@@ -48,6 +48,7 @@ DEFAULTS = {
     "send_reports": True,    # erreurs récurrentes anonymes -> aident à corriger Jarvis
     "send_journal_auto": True,  # à chaque erreur, le journal masqué part aussi (au plus 1 par quart d'heure)
     "ollama_first": True,  # IA locale Ollama en premier quand elle tourne sur ce PC (sinon : Groq, Gemini…)
+    "ollama_ready": False,  # IA locale Ollama choisie au premier lancement (Jarvis peut démarrer sans aucune clé)
     "address": "auto",  # « tu » / « vous » / « auto » (selon le caractère de Jarvis)
     "install_id": "",   # poli | complice | cash
     "user_name": "Monsieur",
@@ -160,3 +161,9 @@ def save(cfg: dict) -> None:
             if data.get(k):
                 data[k] = _protect(data[k])
     CONFIG_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def has_brain(cfg: dict) -> bool:
+    """Jarvis a de quoi réfléchir : une clé Groq, Gemini ou OpenRouter, ou une IA locale Ollama choisie au guide."""
+    return any(str(cfg.get(k) or "").strip() for k in ("groq_api_key", "gemini_api_key", "openrouter_api_key")) \
+        or bool(cfg.get("ollama_ready"))

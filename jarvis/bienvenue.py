@@ -24,9 +24,11 @@ ctx = _Ctx()
 def values(cfg, body):
     """Ce que le guide enregistre (mêmes règles que guide.Guide.values). Clé vide = on garde celle déjà là."""
     key = str(body.get("groq_api_key") or "").strip() or str(cfg.get("groq_api_key") or "")
+    gem = str(body.get("gemini_api_key") or "").strip() or str(cfg.get("gemini_api_key") or "")
     dev = body.get("input_device")
     voice = str(body.get("voice") or "")
     return {"user_name": str(body.get("user_name") or "").strip() or "Monsieur", "groq_api_key": key,
+            "gemini_api_key": gem, "ollama_ready": bool(body.get("ollama_ready") or cfg.get("ollama_ready")),
             "input_device": None if dev in (None, "", -1, "-1") else int(dev),
             "wake_word": str(body.get("wake_word") or "").strip() or "Hey Jarvis",
             "voice": voice if voice in [v for v, _ in VOICES] else VOICES[0][0]}
@@ -115,10 +117,20 @@ def _finish_route(body):
     if cfg is None:
         return {"ok": False}
     v = values(cfg, body.get("values") or {})
-    if not v["groq_api_key"]:
-        return {"ok": False, "msg": "Il faut la clé gratuite (étape 2) pour que Jarvis puisse réfléchir."}
+    if not config.has_brain(v):
+        return {"ok": False, "msg": "Il faut au moins un cerveau (étape 2) : Groq, Gemini ou Ollama."}
     cfg.update(v)
     config.save(cfg)
+    if not v["groq_api_key"]:  # sans Groq : la transcription sur ce PC (Whisper, ~75 Mo) se télécharge tout de suite
+        def dl():
+            try:
+                from . import stt_local
+                if not stt_local.ready():
+                    stt_local.download()
+                    log.info("transcription locale téléchargée (pas de clé Groq)")
+            except Exception:
+                log.exception("téléchargement de la transcription locale")
+        threading.Thread(target=dl, daemon=True).start()
     done = body.get("done") or {}
     log.info("premier lancement guidé terminé (%s)", ", ".join(k for k, x in done.items() if x) or "rien d'essayé")
     threading.Timer(0.5, _finish, args=(True,)).start()

@@ -244,3 +244,23 @@ addEventListener("resize", () => {
   if (o) { c.style.left = o.offsetLeft + "px"; c.style.width = o.offsetWidth + "px"; }
 });
 demarrer().catch(e => toast(String(e.message || e), true, 8000));
+
+
+// guide pas à pas des 3 cerveaux (même composant que le premier lancement) : les clés vérifiées vont dans les champs
+let _guideIA = null;
+$("#guide-ia").addEventListener("click", () => {
+  const zone = $("#cerveau-reglages");
+  zone.hidden = !zone.hidden;
+  if (_guideIA) return;
+  const champs = { groq: "#f-groq", gemini: "#f-gemini" };
+  _guideIA = cerveau(zone, {
+    cle: id => champs[id] ? $(champs[id]).value : "",
+    change: (id, val, ok) => {
+      if (!champs[id] || !val) return;
+      const f = $(champs[id]);
+      f.value = val;
+      f.dispatchEvent(new Event("input", { bubbles: true }));
+      if (ok) toast("Clé " + (id === "groq" ? "Groq" : "Gemini") + " vérifiée : pensez à « Enregistrer ».");
+    },
+  });
+});
