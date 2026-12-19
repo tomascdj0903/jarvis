@@ -3771,13 +3771,31 @@ def test_test_de_leane():
     for nom in ("Dua Lipa", "Stromae", "Ninho", "Aya Nakamura", "The Weeknd", "Jul", "PNL"):
         assert nom not in Voice.PROMPT, nom
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "voice.py"), encoding="utf-8").read()
-    assert '"prompt": f"{self._wake_hint()}{self.PROMPT}"' in src and "Dua Lipa" not in src.split("PROMPT = (")[1][:300]
+    assert '"prompt": f"{self._wake_hint()}{self.vocabulary()}"' in src and "Dua Lipa" not in src.split("PROMPT = (")[1][:300]
     # transcription inventée : rien que de la ponctuation, ou la liste recopiée
     for t in ("...", " . ", "…", "Lance, mets, joue, ouvre, ferme.", "YouTube, Spotify, Deezer, Discord"):
         assert Voice.echo(t), t
     for t in ("Ouvre YouTube", "Mets la musique de Danyl", "Lance Spotify et mets le volume à 30", "Oui", "1, 2, 3 soleil"):
         assert not Voice.echo(t), t
-    assert "or self.echo(text)" in src
+    assert "or self.echo(text, Voice._vocab_cache[1])" in src
+    # à la place : les musiques que CETTE personne a déjà demandées (demande de Tomas : Laylow, Josman, Damso…)
+    from jarvis import musique
+    hist = ["Je lance « Danyl ».", "Ouvert.", "Je lance « Josman ».", "Au hasard : je lance « Laylow ».",
+            "Je lance « danyl »."]
+    # redemandé = plus récent, sans doublon ; « au hasard » n'est pas une demande de la personne
+    assert musique.past_requests(hist) == ["Josman", "danyl"], musique.past_requests(hist)
+    w = Voice.personal_words(["Damso", "Josman", "Laylow"])
+    assert w == "Laylow, Josman, Damso"  # les plus récentes d'abord
+    many = [f"Artiste numéro {i}" for i in range(40)]
+    w = Voice.personal_words(many)
+    assert len(w.split(", ")) <= Voice.VOCAB_MAX and len(w) <= Voice.VOCAB_CHARS and w.startswith("Artiste numéro 39")
+    assert Voice.personal_words(["A, B; C"]) == "A B C"  # pas de virgule parasite
+    fake = type("V", (), {"PROMPT": Voice.PROMPT, "personal_words": staticmethod(lambda: "Josman, Damso")})()
+    Voice._vocab_cache = (0.0, "")
+    v = Voice.vocabulary(fake)
+    assert v.startswith(Voice.PROMPT) and v.endswith("Josman, Damso.") and "Dua Lipa" not in v
+    assert Voice.echo("Josman, Damso, Spotify", "Josman, Damso") and not Voice.echo("Mets du Josman", "Josman, Damso")
+    Voice._vocab_cache = (0.0, "")
     app = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
     i = app.index("if only_wake_word(text):")
     assert app.index("text = strip_wake_word(text)") > i and 'self.say("Oui ?")' in app[i:i + 300] \

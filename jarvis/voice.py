@@ -5,6 +5,7 @@ import ctypes
 import io
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -185,7 +186,8 @@ class Voice:
                                  data={"model": model, "language": self.cfg["language"], "temperature": "0",
                                        # vocabulaire attendu : aide Whisper sur les noms d'applis. PAS de noms d'artistes :
                                        # un nom inconnu (« Danyl ») devenait « Dua Lipa », et un son flou recopiait la liste
-                                       "prompt": f"{self._wake_hint()}{self.PROMPT}"})
+                                       # + les musiques que CETTE personne a déjà demandées (« Josman » chez qui l'écoute)
+                                       "prompt": f"{self._wake_hint()}{self.vocabulary()}"})
         r = post(self.cfg["stt_model"])
         if r.status_code in (400, 404) and "model" in r.text.lower():
             for alt in ("whisper-large-v3-turbo", "whisper-large-v3"):
@@ -201,14 +203,41 @@ class Voice:
     PROMPT = ("Jarvis, lance, mets, joue, ouvre, ferme, YouTube, YouTube Music, Spotify, Deezer, Discord, Chrome, "
               "musique suivante, volume.")
 
+    VOCAB_MAX, VOCAB_CHARS = 15, 300  # musiques déjà demandées ajoutées au vocabulaire (Whisper : ~224 tokens)
+    _vocab_cache = (0.0, "")
+
     @classmethod
-    def echo(cls, text: str) -> bool:
+    def personal_words(cls, past=None) -> str:
+        """Les dernières musiques demandées sur ce PC, pour que la transcription reconnaisse SES artistes."""
+        if past is None:
+            try:
+                from .musique import past_requests
+                past = past_requests()
+            except Exception:
+                past = []
+        out = []
+        for name in reversed(past):  # les plus récentes d'abord
+            name = " ".join(re.sub(r"[,;]+", " ", str(name)).split())[:40]
+            if name and len(", ".join(out + [name])) <= cls.VOCAB_CHARS:
+                out.append(name)
+            if len(out) >= cls.VOCAB_MAX:
+                break
+        return ", ".join(out)
+
+    def vocabulary(self) -> str:
+        t, words = Voice._vocab_cache
+        if time.time() - t > 300:  # relu au plus toutes les 5 min
+            words = self.personal_words()
+            Voice._vocab_cache = (time.time(), words)
+        return self.PROMPT + (f" {words}." if words else "")
+
+    @classmethod
+    def echo(cls, text: str, vocab: str = "") -> bool:
         """Transcription inventée : aucune lettre (« ... ») ou morceaux de la liste de vocabulaire recopiés."""
-        import re
         if not re.search(r"[^\W\d_]", text or ""):
             return True
         parts = [re.sub(r"\W+", " ", x).strip().lower() for x in re.split(r"[,;]", text)]
-        known = {re.sub(r"\W+", " ", x).strip().lower() for x in cls.PROMPT.split(",")}
+        known = {re.sub(r"\W+", " ", x).strip().lower() for x in (cls.PROMPT + "," + vocab).split(",")}
         parts = [x for x in parts if x]
         return len(parts) >= 3 and sum(x in known for x in parts) >= len(parts) - 1
 
@@ -228,7 +257,7 @@ class Voice:
                 self.rejected = True  # télé, vidéo, invité… : rien n'est transcrit ni envoyé
                 return ""
         text = self.transcribe(wav)
-        if any(h in text.lower() for h in self.HALLU) or self.echo(text):
+        if any(h in text.lower() for h in self.HALLU) or self.echo(text, Voice._vocab_cache[1]):
             log.info("transcription ignorée (bruit ou phrase inventée) : %s", text[:60])
             return ""
         return text

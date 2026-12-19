@@ -322,9 +322,9 @@ def play_music(query: str, service: str = "youtube") -> str:
 RANDOM_STYLES = ["rap français", "hits du moment", "pop", "chill", "lofi", "rnb", "afro", "rock", "électro", "années 2000"]
 
 
-def random_music(service: str = "youtube", history=None, pick=None) -> str:
-    import random
-    pick = pick or random.choice
+def past_requests(history=None) -> list:
+    """Les musiques déjà lancées sur CE PC (historique : « Je lance « X » »), sans doublon, de la plus ancienne
+    à la plus récente."""
     if history is None:
         try:
             from . import historique
@@ -334,8 +334,16 @@ def random_music(service: str = "youtube", history=None, pick=None) -> str:
     past = []
     for rep in history:
         m = re.search(r"Je lance « (.+?) »", rep or "")
-        if m and m.group(1).lower() not in (p.lower() for p in past):
-            past.append(m.group(1))
+        if m:
+            name = m.group(1).strip()
+            past = [p for p in past if p.lower() != name.lower()] + [name]  # redemandé = remonte en récent
+    return past
+
+
+def random_music(service: str = "youtube", history=None, pick=None) -> str:
+    import random
+    pick = pick or random.choice
+    past = past_requests(history)
     choices = past[-30:] if len(past) >= 3 else RANDOM_STYLES
     res = play_music(pick(choices), service)
     return ("Au hasard : " + res[0].lower() + res[1:]) if res.startswith("Je lance") else res
