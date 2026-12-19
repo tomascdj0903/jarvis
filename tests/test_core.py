@@ -3502,6 +3502,95 @@ def test_onglet_essentiel():
     print("onglet Essentiel OK")
 
 
+def test_maj_legere():
+    """Audit point 4 : paquet « code seul » quand les bibliothèques n'ont pas changé (empreinte deps.txt), et mise à
+    jour téléchargée en avance (prefetch) puis installée sans attendre."""
+    import tempfile, zipfile as _zf, hashlib, importlib.util, sys as _sys
+    from pathlib import Path
+    from jarvis import updater as U
+    spec = importlib.util.spec_from_file_location("paquet_leger", os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "installer", "paquet_leger.py"))
+    PL = importlib.util.module_from_spec(spec); spec.loader.exec_module(PL)
+    base = Path(tempfile.mkdtemp())
+
+    def make(root, code=b"v2", dll=b"lib"):
+        (root / "_internal" / "jarvis" / "web").mkdir(parents=True, exist_ok=True)
+        (root / "_internal" / "assets").mkdir(parents=True, exist_ok=True)
+        (root / "Jarvis.exe").write_bytes(b"MZ" + code)
+        (root / "_internal" / "base_library.zip").write_bytes(code)
+        (root / "_internal" / "jarvis" / "web" / "verre.css").write_bytes(code)
+        (root / "_internal" / "python311.dll").write_bytes(dll)
+        (root / "_internal" / "onnxruntime.dll").write_bytes(dll * 1000)
+    a, b, c = base / "a", base / "b", base / "c"
+    for d, code, dll in ((a, b"v1", b"lib"), (b, b"v2", b"lib"), (c, b"v2", b"lib2")):
+        make(d, code, dll)
+    assert PL.fingerprint(a) == PL.fingerprint(b) != PL.fingerprint(c), "seul le changement d'une bibliothèque compte"
+    out = base / "out"; out.mkdir()
+    fp = PL.build(b, out)
+    assert (b / "deps.txt").read_text().strip() == fp == (out / "Jarvis-Windows-code.deps").read_text().strip()
+    names = _zf.ZipFile(out / "Jarvis-Windows-code.zip").namelist()
+    assert "Jarvis/Jarvis.exe" in names and "Jarvis/_internal/jarvis/web/verre.css" in names
+    assert not any(n.endswith(".dll") for n in names), names
+    sha = (out / "Jarvis-Windows-code.zip.sha256").read_text().split()[0]
+    assert sha == hashlib.sha256((out / "Jarvis-Windows-code.zip").read_bytes()).hexdigest()
+    # PC installé en v1 avec les MÊMES bibliothèques -> paquet léger choisi
+    (a / "deps.txt").write_text(fp)
+    files = {"https://x/" + n: (out / n).read_bytes() for n in ("Jarvis-Windows-code.zip", "Jarvis-Windows-code.zip.sha256",
+                                                              "Jarvis-Windows-code.deps")}
+    files["https://x/Jarvis-Windows.zip"] = b"gros"
+    rel = {"tag_name": "v99.0.0", "body": "notes", "assets": [{"name": u.rsplit("/", 1)[1], "browser_download_url": u}
+                                                               for u in files]}
+
+    class R:
+        def __init__(self, data=None, js=None):
+            self.content, self.js, self.status_code = data or b"", js, 200
+            self.text, self.headers = (data or b"").decode("latin-1"), {"content-length": str(len(data or b""))}
+        def json(self):
+            return self.js
+        def raise_for_status(self):
+            pass
+        def iter_content(self, n):
+            yield self.content
+        def __enter__(self):
+            return self
+        def __exit__(self, *x):
+            return False
+    got = []
+
+    def get(url, **k):
+        got.append(url)
+        return R(js=rel) if url == U.API else R(files[url])
+    old = (U.requests.get, getattr(_sys, "frozen", None), _sys.executable, U.CACHE, U.native_arm64)
+    U.requests.get, _sys.frozen, _sys.executable, U.CACHE = get, True, str(a / "Jarvis.exe"), base / "cache"
+    U.native_arm64 = lambda: False
+    try:
+        tag, url, _ = U.check()
+        assert tag == "v99.0.0" and url.endswith("Jarvis-Windows-code.zip") and U.check.light, url
+        new = U.build_new(out / "Jarvis-Windows-code.zip", base / "t1", a, light=True)
+        assert (new / "Jarvis.exe").read_bytes() == b"MZv2" and (new / "_internal" / "onnxruntime.dll").exists()
+        assert (new / "deps.txt").read_text().strip() == fp
+        (a / "deps.txt").write_text("autre empreinte")  # bibliothèques différentes -> le gros zip, comme avant
+        assert U.check()[1].endswith("Jarvis-Windows.zip") and not U.check.light
+        (a / "deps.txt").write_text(fp)
+        # téléchargé en avance : le fichier est là, vérifié, et install() ne retélécharge pas
+        assert U.prefetch() and U._cached(url).exists()
+        got.clear()
+        assert U.prefetch() and not any("code.zip" == g.rsplit("-", 1)[-1] for g in got if g.endswith(".zip"))
+    finally:
+        U.requests.get, U.CACHE, U.native_arm64 = old[0], old[3], old[4]
+        _sys.executable = old[2]
+        if old[1] is None:
+            del _sys.frozen
+        else:
+            _sys.frozen = old[1]
+    for wf in ("release.yml", "check.yml"):
+        y = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", wf), encoding="utf-8").read()
+        assert "installer/paquet_leger.py dist" in y, wf
+    app = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    assert "updater.prefetch()" in app
+    print("mise à jour légère et téléchargée en avance OK")
+
+
 def test_journal_du_19():
     """Journal de Tomas du 19/12 : « dans les rapports d'erreur » / « envoie notre discussion dans le rapport » pas
     compris ; il voulait nos derniers échanges dans le rapport ; après un ordre fait sans l'IA, l'IA n'en savait rien."""
@@ -3941,5 +4030,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

@@ -80,6 +80,10 @@ def check():
         if zips:
             url = zips[0]["browser_download_url"]
             check.sha_url = sums[0]["browser_download_url"] if sums else None
+            check.light = False
+            light = None if arm else _light_asset(assets)
+            if light:  # mêmes bibliothèques qu'ici : seulement le code (quelques Mo au lieu du gros zip)
+                url, check.sha_url, check.light = light[0], light[1], True
             return tag, url, (d.get("body") or "")[:400]
     except Exception:
         check.failed = True
@@ -87,6 +91,90 @@ def check():
 
 
 check.failed = False
+check.light = False
+LIGHT_ZIP = "Jarvis-Windows-code.zip"
+
+
+def local_deps() -> str:
+    """Empreinte des bibliothèques de CE Jarvis (deps.txt écrit à la publication), '' si inconnue."""
+    try:
+        return (Path(sys.executable).parent / "deps.txt").read_text(encoding="ascii").strip()
+    except OSError:
+        return ""
+
+
+def _light_asset(assets):
+    """(url_zip, url_sha) du paquet léger si ses bibliothèques sont EXACTEMENT celles de ce PC, sinon None."""
+    if not getattr(sys, "frozen", False):
+        return None
+    mine = local_deps()
+    by = {a["name"]: a["browser_download_url"] for a in assets}
+    if not mine or not all(n in by for n in (LIGHT_ZIP, LIGHT_ZIP + ".sha256", "Jarvis-Windows-code.deps")):
+        return None
+    try:
+        theirs = requests.get(by["Jarvis-Windows-code.deps"], timeout=10).text.strip()
+    except Exception:
+        return None
+    return (by[LIGHT_ZIP], by[LIGHT_ZIP + ".sha256"]) if theirs == mine else None
+
+
+CACHE = Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "Jarvis" / "maj"
+
+
+def _cached(url) -> Path:
+    import hashlib
+    return CACHE / (hashlib.sha1(url.encode()).hexdigest()[:16] + ".zip")
+
+
+def _sha_ok(path, sha_url) -> bool:
+    if not sha_url:
+        return True
+    import hashlib
+    want = requests.get(sha_url, timeout=15).text.split()[0].strip().lower()
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest() == want
+
+
+def _download(url, dest, progress=lambda p: None):
+    part = Path(str(dest) + ".part")
+    with requests.get(url, stream=True, timeout=60) as r:
+        r.raise_for_status()
+        total = int(r.headers.get("content-length", 0)) or 1
+        done = 0
+        with open(part, "wb") as f:
+            for chunk in r.iter_content(1 << 16):
+                f.write(chunk)
+                done += len(chunk)
+                progress(done / total)
+    os.replace(part, dest)
+
+
+def prefetch() -> bool:
+    """Télécharge EN AVANCE (en arrière-plan, Jarvis ouvert) la mise à jour qui existe : au prochain démarrage,
+    l'installation est immédiate. Vérifiée par SHA-256 ; l'ancien téléchargement est effacé."""
+    if not getattr(sys, "frozen", False):
+        return False
+    info = check()
+    if not info:
+        return False
+    dest = _cached(info[1])
+    if dest.exists():
+        return True
+    CACHE.mkdir(parents=True, exist_ok=True)
+    for old in CACHE.glob("*.zip*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    _download(info[1], dest)
+    if not _sha_ok(dest, getattr(check, "sha_url", None)):
+        dest.unlink()
+        return False
+    _log(f"mise à jour {info[0]} téléchargée en avance ({'légère' if check.light else 'complète'})")
+    return True
 
 
 def install(url: str, progress=lambda p: None) -> bool:
@@ -97,32 +185,18 @@ def install(url: str, progress=lambda p: None) -> bool:
     app_dir = Path(sys.executable).parent
     tmp = Path(tempfile.mkdtemp(prefix="jarvis_upd_"))
     zpath = tmp / "jarvis.zip"
-    with requests.get(url, stream=True, timeout=60) as r:
-        r.raise_for_status()
-        total = int(r.headers.get("content-length", 0)) or 1
-        done = 0
-        with open(zpath, "wb") as f:
-            for chunk in r.iter_content(1 << 16):
-                f.write(chunk)
-                done += len(chunk)
-                progress(done / total)
-    # contrôle d'intégrité : le fichier reçu doit être exactement celui publié
     sha_url = getattr(check, "sha_url", None)
-    if sha_url:
-        import hashlib
-        want = requests.get(sha_url, timeout=15).text.split()[0].strip().lower()
-        h = hashlib.sha256()
-        with open(zpath, "rb") as f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                h.update(chunk)
-        if h.hexdigest() != want:
-            raise RuntimeError("fichier de mise à jour corrompu ou modifié (somme SHA-256 différente) — annulé")
-    with zipfile.ZipFile(zpath) as z:
-        z.extractall(tmp / "new")
-    new = tmp / "new"
-    inner = [p for p in new.iterdir() if p.is_dir()]
-    if len(inner) == 1 and (inner[0] / "Jarvis.exe").exists():
-        new = inner[0]
+    pre = _cached(url)
+    if pre.exists():  # déjà téléchargée en avance (prefetch) : rien à attendre
+        import shutil
+        shutil.move(str(pre), zpath)
+        progress(1.0)
+    else:
+        _download(url, zpath, progress)
+    # contrôle d'intégrité : le fichier reçu doit être exactement celui publié
+    if not _sha_ok(zpath, sha_url):
+        raise RuntimeError("fichier de mise à jour corrompu ou modifié (somme SHA-256 différente) — annulé")
+    new = build_new(zpath, tmp, app_dir, light=getattr(check, "light", False))
     # sécurité : le .exe téléchargé doit pouvoir tourner sur CE processeur
     m = exe_machine(new / "Jarvis.exe")
     if m == "ARM64" and not native_arm64():
@@ -136,6 +210,25 @@ def install(url: str, progress=lambda p: None) -> bool:
     except OSError:
         subprocess.Popen(args, creationflags=flags, close_fds=True)
     return True
+
+
+def build_new(zpath, tmp, app_dir, light=False) -> Path:
+    """Dossier complet de la nouvelle version. Paquet léger : copie du Jarvis actuel + le nouveau code par-dessus
+    (le nouvel exe doit pouvoir se tester lui-même avec ses bibliothèques avant de remplacer quoi que ce soit)."""
+    import shutil
+    tmp = Path(tmp)
+    with zipfile.ZipFile(zpath) as z:
+        z.extractall(tmp / "new")
+    new = tmp / "new"
+    inner = [p for p in new.iterdir() if p.is_dir()]
+    if len(inner) == 1 and (inner[0] / "Jarvis.exe").exists():
+        new = inner[0]
+    if light:
+        full = tmp / "full" / "Jarvis"
+        shutil.copytree(app_dir, full, ignore=shutil.ignore_patterns("selftest.txt"))
+        shutil.copytree(new, full, dirs_exist_ok=True)
+        new = full
+    return new
 
 
 LOG = Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "Jarvis" / "update.log"

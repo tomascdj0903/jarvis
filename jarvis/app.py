@@ -1001,7 +1001,20 @@ class Jarvis:
     def start(self):
         splash(self.root, self.ready, glass=not self.cfg.get("classic_orb"))
         threading.Thread(target=self.loop, daemon=True).start()
+        threading.Thread(target=self._prefetch_updates, daemon=True).start()
         self.tray()
+
+    def _prefetch_updates(self):
+        """Mise à jour téléchargée EN AVANCE (3 min après le démarrage, puis toutes les 6 h) : au prochain démarrage,
+        elle s'installe tout de suite (audit point 4)."""
+        time.sleep(180)
+        while True:
+            try:
+                from . import updater
+                updater.prefetch()
+            except Exception as e:
+                log.info("téléchargement en avance de la mise à jour impossible : %s", e)
+            time.sleep(6 * 3600)
 
     def run(self):
         try:

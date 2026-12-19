@@ -95,6 +95,8 @@ jobs:
             --icon assets\jarvis.ico --add-data "assets;assets" --add-data "jarvis/web;jarvis/web" --add-data "$oww;openwakeword" `
             --collect-all onnxruntime --collect-all winrt --collect-all edge_tts --collect-all sounddevice --collect-all uiautomation --collect-all vosk --collect-all webview --collect-all pythonnet --collect-all clr_loader --collect-submodules comtypes `
             --hidden-import pystray._win32 --collect-submodules jarvis run_jarvis.py
+      - name: Paquet léger (code seul) et empreinte des bibliothèques
+        run: python installer/paquet_leger.py dist\Jarvis .
       - name: Auto-test du .exe (tout est-il bien embarqué ?)
         shell: pwsh
         run: |
@@ -137,6 +139,9 @@ jobs:
             Jarvis-Setup.exe.sha256
             Jarvis-Windows.zip
             Jarvis-Windows.zip.sha256
+            Jarvis-Windows-code.zip
+            Jarvis-Windows-code.zip.sha256
+            Jarvis-Windows-code.deps
           generate_release_notes: true
 
   # Version native ARM64 (Snapdragon X) : expérimentale, ne bloque jamais la version x64

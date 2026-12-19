@@ -78,6 +78,8 @@ jobs:
             --icon assets\jarvis.ico --add-data "assets;assets" --add-data "jarvis/web;jarvis/web" --add-data "$oww;openwakeword" `
             --collect-all onnxruntime --collect-all winrt --collect-all edge_tts --collect-all sounddevice --collect-all uiautomation --collect-all vosk --collect-all webview --collect-all pythonnet --collect-all clr_loader --collect-submodules comtypes `
             --hidden-import pystray._win32 --collect-submodules jarvis run_jarvis.py
+      - name: Paquet léger (code seul) et empreinte des bibliothèques
+        run: python installer/paquet_leger.py dist\Jarvis .
       - name: Auto-test du .exe
         shell: pwsh
         run: |
