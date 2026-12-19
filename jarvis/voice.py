@@ -274,7 +274,7 @@ class Voice:
                 else:
                     log.warning("voix de secours Windows utilisée")
                     _speak_windows(chunk)  # voix Windows hors ligne
-                if path and not cached:
+                if path and not cached and os.path.basename(path).startswith("jarvis_"):  # jamais un fichier du cache
                     try:
                         os.remove(path)
                     except OSError:

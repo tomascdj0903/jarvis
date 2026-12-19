@@ -164,9 +164,9 @@ class Bot:
             with open(path, "rb") as fh:
                 self.send_file(channel, text, fh.read(), "jarvis.mp3", "audio/mpeg")
         finally:
-            if not cached:
+            import os
+            if not cached and os.path.basename(path).startswith("jarvis_"):  # jamais un fichier du cache
                 try:
-                    import os
                     os.remove(path)
                 except OSError:
                     pass

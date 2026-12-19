@@ -49,7 +49,7 @@ def tts_file(text: str, voice: str, rate="+5%"):
             files = sorted(cache.parent.glob("*.mp3"), key=lambda p: p.stat().st_mtime)
             for old in files[:-CACHE_FILES]:
                 old.unlink()
-            return str(cache), True
+            return str(cache), False  # fabriquée à l'instant (le journal ne dit « cache » que si elle y était déjà)
         except OSError:
             pass
     return path, False
