@@ -27,6 +27,7 @@ fake.READERS = {"ask_web", "look_at_screen"}
 fake.set_volume = lambda p: f"VOL{p}"; fake.set_brightness = lambda p: f"LUM{p}"
 fake.close_app = lambda n: f"CLOSE:{n}"
 fake.scroll = lambda d, n=5: f"SCROLL:{d}:{n}"
+fake.brightness = lambda d: f"LUM:{d}"
 if not hasattr(fake, "type_text"):
     fake.type_text = lambda t, submit=False: f"TYPE:{t}"
 sys.modules["jarvis.actions"] = fake; jarvis.actions = fake
@@ -942,7 +943,7 @@ def test_journal_recherche_micro():
     from jarvis import weather as WE, config as CF
     old_dir, old_post = CF.APP_DIR, WE.requests.post
     CF.APP_DIR = Path(tempfile.mkdtemp())
-    WE._skip.clear()
+    WE._skip.clear(); WE._web_cache.clear()
     seen = []
 
     class R:
@@ -973,6 +974,9 @@ def test_journal_recherche_micro():
         n = len(seen)
         seen.clear()
         assert WE.ask_web("Et la finale ?", cfg) == "L'Espagne a gagné."
+        seen.clear()
+        assert WE.ask_web("qui a gagné la coupe du monde 2026", cfg) == "L'Espagne a gagné." and not seen, \
+            "même question dans la demi-heure : réponse gardée, 0 appel"
         assert not any(m.startswith("groq/") or "gemini" in m for m, _ in seen), f"modèles indisponibles mis de côté : {seen}"
         saved = _json.loads((CF.APP_DIR / "modeles_indispo.json").read_text(encoding="utf-8"))
         assert "groq/compound" in saved and not any("gemini" in k for k in saved), "404 gardé 24 h, 429 seulement 10 min"
@@ -1045,6 +1049,23 @@ def test_rotation_ia():
         calls.clear()
         b.ask("encore")
         assert not any(h.startswith("127.0.0.1") for h, _ in calls), "Ollama en panne : pas réessayé la minute suivante"
+        # Ollama qui répond, mais lentement (PC sans carte graphique) : l'IA en ligne passe devant 30 min
+        brain._COOL.clear(); state["ollama"] = "là"
+        t = __import__("time"); real = t.time; clock = [real()]
+        def slow_post(url, json=None, **k):
+            if "11434" in url:
+                clock[0] += 20
+            return post(url, json=json, **k)
+        brain.requests.post = slow_post
+        brain.time.time = lambda: clock[0]
+        try:
+            assert b.ask("salut") == "Réponse locale."
+            assert brain._COOL.get("OllamaLent", 0) > clock[0] + 1700, "lenteur notée pour 30 min"
+            calls.clear()
+            assert b.ask("salut") == "Réponse de llama-3.3-70b-versatile.", "IA en ligne en premier après un Ollama lent"
+            assert not any(h.startswith("127.0.0.1") for h, _ in calls)
+        finally:
+            brain.time.time = real
     finally:
         brain.requests.post, brain.requests.get = old
         brain._COOL.clear()
@@ -1119,6 +1140,38 @@ def test_maj_depuis_reglages():
     web = open(os.path.join(here, "webui.py"), encoding="utf-8").read()
     assert "bring_front(hwnd)" in web and "SetForegroundWindow" in web
     print("mise à jour depuis les Réglages OK")
+
+
+def test_audit_tokens():
+    """Audit du 19/12 : consignes fixes (ni heure ni date : Groq peut réutiliser ce qu'il a déjà lu), règles d'un outil
+    envoyées seulement avec cet outil, date donnée avec la question, longues réponses passées raccourcies."""
+    import re as _re
+    from jarvis import brain
+    b = brain.Brain(dict(config.DEFAULTS, groq_api_key="x"), print, lambda q: True)
+    few = brain.pick_tools("ouvre spotify")
+    s1, s2 = b._system(few), b._system(few)
+    assert s1 == s2 and not _re.search(r"\d{1,2}:\d{2}|\d{2}/\d{2}/\d{4}", s1), "rien qui change d'une minute à l'autre"
+    assert len(s1) < 2600, f"consignes trop longues : {len(s1)} caractères (avant l'audit : ~3 560)"
+    assert "travel_time" not in s1 and "travel_time" in b._system(), "règle du trajet seulement avec l'outil trajet"
+    sent = []
+
+    class R:
+        status_code, ok, headers, text = 200, True, {}, ""
+        def json(self):
+            return {"choices": [{"message": {"content": "Salut."}}]}
+    old = brain.requests.post
+    brain.requests.post = lambda url, json=None, **k: sent.append(json) or R()
+    try:
+        b.cfg["ollama_first"] = False
+        b.history = [{"role": "user", "content": "raconte"}, {"role": "assistant", "content": "x" * 2000}]
+        b.ask("bonjour")
+        msgs = sent[-1]["messages"]
+        assert _re.match(r"\[\w+ \d{2}/\d{2}/\d{4}, \d{2}:\d{2}\] bonjour$", msgs[-1]["content"]), msgs[-1]
+        assert len(msgs[2]["content"]) <= 300, "longue réponse passée raccourcie"
+        assert b.history[-2]["content"] == "bonjour", "l'historique garde la phrase telle quelle (sans la date)"
+    finally:
+        brain.requests.post = old
+    print("audit : tokens OK (consignes", len(s1), "caractères)")
 
 
 if __name__ == "__main__":
@@ -3362,7 +3415,7 @@ def test_journal_musique_ecole():
         return R(200, {"query": {"pages": {"1": {"title": "Coupe du monde de football 2026",
                                                   "extract": "L'Espagne remporte la finale face à l'Argentine."}}}})
     BROWSER = False
-    WE._skip.clear(); WE._skip["_"] = 0  # pas de modèle mis de côté par un autre test
+    WE._skip.clear(); WE._skip["_"] = 0; WE._web_cache.clear()  # rien de gardé par un autre test
     old = (WE.requests.post, WE.requests.get, GE.keys, GE.models)
     WE.requests.post, WE.requests.get = post, get
     GE.keys = lambda k: ["AIzaTEST"]
@@ -3609,5 +3662,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

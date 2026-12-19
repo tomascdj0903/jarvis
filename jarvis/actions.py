@@ -203,6 +203,18 @@ def set_brightness(percent: int) -> str:
     return f"Luminosité réglée à {p} %."
 
 
+def brightness(direction: str, step: int = 20) -> str:
+    """« Monte / baisse la luminosité » : lit la valeur actuelle (WMI) et ajoute ou retire 20 %."""
+    r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness"],
+                       capture_output=True, text=True, creationflags=0x08000000)
+    try:
+        now = int((r.stdout or "").split()[0])
+    except (ValueError, IndexError):
+        return "Impossible de régler la luminosité de cet écran."
+    return set_brightness(now + (step if direction == "up" else -step))
+
+
 # ---------- Applications ----------
 _APPS: dict[str, str] = {}
 _ALTS: dict[str, list] = {}   # nom -> toutes les cibles trouvées (raccourci, appli Store…), essayées dans l'ordre

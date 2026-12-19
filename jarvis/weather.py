@@ -150,7 +150,34 @@ def _set_aside(model, status, text="", now=None):
         _skip[model] = now + SKIP_429_S
 
 
+# Réponses déjà trouvées : la même question dans la demi-heure = 0 appel (quota Gemini épuisé le 18/12)
+WEB_CACHE_S = 1800
+_web_cache = {}
+
+
+def _cache_key(q):
+    import unicodedata
+    t = "".join(c for c in unicodedata.normalize("NFD", q.lower()) if unicodedata.category(c) != "Mn")
+    return " ".join(re.findall(r"\w+", t))
+
+
 def ask_web(question: str, cfg) -> str:
+    import time
+    key = _cache_key(question)
+    hit = _web_cache.get(key)
+    if hit and time.time() - hit[0] < WEB_CACHE_S:
+        import logging
+        logging.getLogger("jarvis").info("recherche web : réponse gardée en mémoire (0 appel)")
+        return hit[1]
+    ans = _ask_web(question, cfg)
+    if ans and not ans.startswith("Je n'ai pas pu"):
+        _web_cache[key] = (time.time(), ans)
+        if len(_web_cache) > 200:
+            _web_cache.pop(next(iter(_web_cache)))
+    return ans
+
+
+def _ask_web(question: str, cfg) -> str:
     """Réponse à jour (actualité, sorties, prix…) : Gemini + Google Search d'abord, sinon Groq (recherche intégrée), sinon Wikipédia."""
     import logging
     log = logging.getLogger("jarvis")

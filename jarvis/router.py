@@ -162,6 +162,42 @@ AGAIN = re.compile(r"^(?:encore|encore une fois|encore un coup|encore un peu|un 
                    r"une autre page|encore une page|page suivante)$")
 
 
+def _confirmed(what, fn):
+    ask = getattr(route, "confirm", None)
+    if ask and not ask(f"Je dois {what}. Vous confirmez ?"):
+        return "Action annulée."
+    return fn()
+
+
+def _calc(expr):
+    """« Combien font 12 fois 13 » -> 156, sans IA. Seulement + - × ÷ et parenthèses (jamais de code exécuté)."""
+    import ast
+    import operator as op
+    e = f" {expr} "
+    for a, b in ((" fois ", "*"), (" x ", "*"), (" multiplie par ", "*"), (" plus ", "+"), (" moins ", "-"),
+                 (" divise par ", "/"), (" sur ", "/"), (",", ".")):
+        e = e.replace(a, b)
+    if re.search(r"[a-z]", e):
+        return None  # des mots qui restent : ce n'est pas un calcul simple, l'IA s'en charge
+    ops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.USub: op.neg}
+
+    def ev(n):
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return n.value
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.operand))
+        raise ValueError
+    try:
+        v = ev(ast.parse(e.strip(), mode="eval").body)
+    except (ValueError, SyntaxError, ZeroDivisionError):
+        return None
+    v = round(v, 4)
+    txt = (f"{int(v)}" if float(v).is_integer() else f"{v}".replace(".", ","))
+    return f"Ça fait {txt}."
+
+
 def _scroll(direction, amt=None):
     import time as _t
     n = {"un peu": 2, "un petit peu": 1, "beaucoup": 15, "d'une page": 8}.get(amt or "", 5)
@@ -303,6 +339,7 @@ RULES = [
     (r"^(ouvre|va sur) google (et |puis )?(cherche|recherche|tape|trouve)( moi)? (?P<q>.+)$",
      lambda m: actions.web_search(m.group("q"))),
     (r"^(cherche|recherche|tape)( moi)? (?P<q>.+?) sur google$", lambda m: actions.web_search(m.group("q"))),
+    (r"^(cherche|recherche|tape)( moi)? (sur|dans) (google|internet) (?P<q>.+)$", lambda m: actions.web_search(m.group("q"))),
     (r"(nouveau|nouvelle) (chat|conversation|discussion|session)( (sur|avec|dans))? (?P<ai>claude code|claude|chat ?gpt|gemini|perplexity|mistral|le chat)\b",
      _new_chat),
     # devoirs (page « Mes devoirs ») : à voix haute, ou envoyés sur Discord
@@ -405,6 +442,13 @@ RULES = [
     (r"\b(son|volume)\b\D*?\b(a|au|sur)\s*(?P<v>\d{1,3})\s*(%|pour ?cent)?(?!.*lumin)", lambda m: actions.set_volume(int(m.group("v")))),
     (r"\b(luminosite|lumiere de l'ecran)\b\D*?\b(a|au|sur)\s*(?P<v>\d{1,3})\s*(%|pour ?cent)?(?!.*(son|volume))",
      lambda m: actions.set_brightness(int(m.group("v")))),
+    (r"^(monte|augmente|mets plus de|plus de) (la )?(luminosite|lumiere)( de l'ecran)?( un peu| encore)?$",
+     lambda m: actions.brightness("up")),
+    (r"^(baisse|diminue|reduis|moins de) (la )?(luminosite|lumiere)( de l'ecran)?( un peu| encore)?$",
+     lambda m: actions.brightness("down")),
+    (r"^(range|trie|organise|nettoie) (mes |les |le dossier )?(des )?telechargements$",
+     lambda m: _confirmed("ranger vos téléchargements", lambda: _mod("dossiers").organize_downloads(config.load()))),
+    (r"^(?:combien (?:font|fait|ca fait)|calcule|ca fait combien) (?P<e>[\d ,.+\-*/x()a-z]+?)\s*\??$", lambda m: _calc(m.group("e"))),
     (r"^((monte|mets)( le (son|volume))? a fond|(son|volume) a fond|(le )?(son|volume) au max(imum)?|mets le (son|volume) au max(imum)?)$",
      lambda m: actions.set_volume(100)),
     (r"^(monte|augmente|plus fort)( un peu| encore)?( le (son|volume))?( un peu| encore)?$", lambda m: actions.volume("up", 5)),
