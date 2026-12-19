@@ -41,6 +41,16 @@ def correct_query(query: str) -> str:
     return query
 
 
+FOUND = {"title": ""}  # titre de la dernière vidéo trouvée (dit à la personne : elle voit ce qui a été compris)
+JUNK = re.compile(r"\s*[\(\[][^\)\]]*(clip|offici|video|vidéo|audio|lyric|parole|visuali|hd|4k|live)[^\)\]]*[\)\]]", re.I)
+
+
+def clean_title(title: str) -> str:
+    """« Angèle - Balance Ton Quoi [Clip Officiel] » -> « Angèle - Balance Ton Quoi »."""
+    t = " ".join(JUNK.sub("", title or "").split()).strip(" -|")
+    return t[:80]
+
+
 def _youtube_id(query: str):
     """Meilleure vidéo pour la requête : on compare les titres au lieu de prendre le 1er résultat (pub, mix…)."""
     import json, re, urllib.parse
@@ -69,6 +79,7 @@ def _youtube_id(query: str):
             pass
     if not cands:
         f = re.search(r'"videoId":"([\w-]{11})"', html)
+        FOUND["title"] = ""
         return f.group(1) if f else None
     words = [w for w in core._norm_txt(query).split() if w not in ("audio", "clip", "officiel", "de", "la", "le")]
 
@@ -76,7 +87,9 @@ def _youtube_id(query: str):
         t = core._norm_txt(c[1] + " " + c[2]).split()
         hit = sum(1 for w in words if w in t)
         return (hit, -cands.index(c))
-    return max(cands[:12], key=score)[0]
+    best = max(cands[:12], key=score)
+    FOUND["title"] = clean_title(best[1])
+    return best[0]
 
 
 def _deezer_track(query: str):
@@ -266,6 +279,7 @@ def play_music(query: str, service: str = "youtube") -> str:
             fixed = correct_query(query)
             suffix = " audio" if service == "youtube_music" else ""
             vid = None
+            FOUND["title"] = ""
             for q in dict.fromkeys((fixed, query, base)):  # corrigé, puis tel que dit, puis sans les petits mots
                 vid = _youtube_id(q + suffix)
                 if vid:
@@ -273,9 +287,10 @@ def play_music(query: str, service: str = "youtube") -> str:
                     break
             if not vid:
                 return f"Rien trouvé pour « {query} »."
+            said = FOUND["title"] or query  # le VRAI titre trouvé : « en gel balance tout quoi » -> « Angèle - Balance Ton Quoi »
             if service == "youtube_music" and _ytm_play_in_window(query):  # reste dans la fenêtre déjà ouverte
                 _autoplay(after=2)
-                return f"Je lance « {query} »."
+                return f"Je lance « {said} »."
             old = _silence_others()  # nouvel onglet : l'ancienne musique s'arrête
             host = "music.youtube.com" if service == "youtube_music" else "www.youtube.com"
             url = f"https://{host}/watch?v={vid}"
@@ -283,7 +298,7 @@ def play_music(query: str, service: str = "youtube") -> str:
             if not open_in_installed_app("youtube music" if service == "youtube_music" else "youtube", url):
                 core.open_url(url)
             _autoplay(after=3, skip=old)
-            return f"Je lance « {query} »."
+            return f"Je lance « {said} »."
         if service == "deezer":
             tid = _deezer_track(query)
             if not tid:
@@ -316,6 +331,73 @@ def play_music(query: str, service: str = "youtube") -> str:
         return f"Je lance « {query} » sur Spotify."
     except Exception as e:
         return f"Impossible de lancer la musique : {e}"
+
+
+# ---------- séries et films : « lance les Simpsons » sur Disney+ n'est pas une musique ----------
+VIDEO_SERVICES = (("disney+", "Disney+"), ("disney plus", "Disney+"), ("netflix", "Netflix"), ("prime video", "Prime Video"),
+                  ("crunchyroll", "Crunchyroll"), ("mycanal", "Canal+"), ("canal+", "Canal+"), ("paramount+", "Paramount+"),
+                  ("france.tv", "france.tv"), ("molotov", "Molotov"), ("apple tv", "Apple TV"))
+MUSIC_WORDS = re.compile(r"\b(musiques?|chansons?|sons?|titres?|morceaux?|morceau|albums?|clips?|playlists?|"
+                         r"ecouter|artistes?|rap|singles?|feat|featuring|ft)\b")
+
+
+def video_front(windows=None):
+    """(nom, hwnd) du service de séries / films ouvert DEVANT (1re fenêtre qui n'est pas Jarvis), sinon None."""
+    try:
+        wins = windows if windows is not None else core._windows()
+    except Exception:
+        return None
+    for hwnd, exe, title in wins:
+        if exe in ("jarvis.exe", "python.exe", "pythonw.exe") or not title or title in ("Program Manager",):
+            continue
+        low = title.lower()
+        return next(((name, hwnd) for key, name in VIDEO_SERVICES if key in low), None)
+    return None
+
+
+def is_music_phrase(text: str) -> bool:
+    import unicodedata
+    low = "".join(c for c in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(c) != "Mn")
+    return bool(MUSIC_WORDS.search(low))
+
+
+def watch(query: str, front=None, click=None, typer=None, opener=None):
+    """Cherche une série / un film DANS le service ouvert (Netflix : adresse de recherche ; les autres : bouton
+    « Recherche » de la page, puis le titre tapé). Renvoie la phrase à dire, ou None si aucun service n'est devant."""
+    import urllib.parse
+    front = front or video_front()
+    if not front:
+        return None
+    name, hwnd = front
+    q = re.sub(r"(?i)^(?:(?:le|la|les|l'|un|une) )?(?:films?|séries?|series?|épisodes?|episodes?|dessins? animés?|"
+               r"animés?|documentaires?|saisons?)\s+(?:(?:de|du|des)\s+|d')?", "", query.strip()) or query.strip()
+    if name == "Netflix":
+        (opener or core.open_url)("https://www.netflix.com/search?q=" + urllib.parse.quote(q))
+        return f"Je cherche « {q} » sur Netflix."
+    if os.name == "nt":
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)
+        core._force_front(hwnd)
+        time.sleep(0.5)
+    if click is None:
+        from . import uiclick
+        click = uiclick.click
+    done = None
+    for label in ("Recherche", "Rechercher", "Search"):
+        try:
+            done = click(label)
+        except Exception:
+            done = None
+        if done:
+            break
+    if not done:
+        return f"Je n'ai pas trouvé la recherche de {name} : clique sur la loupe, puis redis-moi « {q} »."
+    time.sleep(1.5)  # le champ de recherche s'ouvre
+    if os.name == "nt" and user32.GetForegroundWindow() != hwnd:
+        return f"Recherche de {name} ouverte : tape « {q} »."  # jamais de frappe dans une autre fenêtre
+    (typer or core.type_text)(q, submit=True)
+    log.info("recherche dans %s : %s", name, q)
+    return f"Je cherche « {q} » sur {name}."
 
 
 # « une musique au hasard » : d'abord ce que Jarvis a déjà lancé (vos goûts), sinon un style au hasard

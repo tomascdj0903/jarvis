@@ -20,6 +20,9 @@ fake.screenshot = lambda m="screen": f"SHOT:{m}"; fake.open_last_screenshot = la
 fake.show_images = lambda q: f"IMG:{q}"; fake.web_search = lambda q: f"WEB:{q}"
 fake.resume = lambda: "RESUME"; fake.pause_music = lambda: "PAUSE"; fake.what_is_playing = lambda: "NOWPLAYING"
 fake.random_music = lambda s="youtube": f"RANDOMMUSIC:{s}"; fake._is_playing = lambda: False
+FRONT = [None]  # service de séries / films devant (Disney+, Netflix…) pour les tests du routeur
+fake.video_front = lambda: FRONT[0]; fake.watch = lambda q, f=None: f"WATCH[{(f or FRONT[0])[0]}]:{q}"
+fake.is_music_phrase = lambda t: bool(__import__("re").search(r"\b(musiques?|chansons?|sons?|titres?|morceau|album|clip|playlist)\b", t))
 fake.WEB_APPS = {"youtube music": "", "youtube": "", "deezer": "", "netflix": ""}
 fake._find_app = lambda n: (n, "x") if n in ("spotify", "discord", "brawlhalla") else (None, None)
 fake.WEB_APPS["youtube musique"] = ""
@@ -3857,6 +3860,89 @@ def test_deux_musiques_en_meme_temps():
     print("une seule musique à la fois (nouvel onglet = l'ancienne en pause) OK")
 
 
+def test_simpsons_et_vrai_titre():
+    """Retour de Léane (19/12) : « lance les Simpsons » sur Disney+ lançait YouTube Music ; « mets en gel, balance
+    tout quoi » (= Angèle, Balance ton quoi mal entendu) était annoncé tel quel : maintenant le VRAI titre trouvé."""
+    import importlib
+    from jarvis import router as R
+    # routeur : un service de séries devant + aucun mot de musique = on cherche la série dans ce service
+    FRONT[0] = ("Disney+", 42)
+    try:
+        assert R.route("lance les Simpsons") == "WATCH[Disney+]:les simpsons", R.route("lance les Simpsons")
+        assert R.route("mets les Simpsons") == "WATCH[Disney+]:les simpsons"
+        assert R.route("mets le son de Jul").startswith("play["), R.route("mets le son de Jul")
+        assert R.route("ecoute Jul").startswith("play[")
+    finally:
+        FRONT[0] = None
+    assert R.route("lance les Simpsons").startswith("play[")  # rien devant : comme avant
+    M = importlib.import_module("jarvis.musique")
+    # quel service est devant (la 1re fenêtre qui n'est pas Jarvis, ordre Z)
+    wins = [(1, "jarvis.exe", "Jarvis"), (2, "chrome.exe", "Disney+ | Les Simpson - Google Chrome"),
+            (3, "chrome.exe", "Netflix - Google Chrome")]
+    assert M.video_front(wins) == ("Disney+", 2)
+    assert M.video_front([(5, "chrome.exe", "YouTube Music - Google Chrome"), (2, "chrome.exe", "Netflix")]) is None
+    assert M.video_front([]) is None
+    assert M.is_music_phrase("lance la musique de Tif") and M.is_music_phrase("mets le son de SDM")
+    assert not M.is_music_phrase("lance les Simpsons") and not M.is_music_phrase("lance le film Vaiana")
+    # Netflix : adresse de recherche ; Disney+ : bouton « Recherche » de la page puis le titre tapé
+    opened, typed, clicks = [], [], []
+    r = M.watch("le film Vaiana", ("Netflix", 3), opener=opened.append)
+    assert r == "Je cherche « Vaiana » sur Netflix." and opened == ["https://www.netflix.com/search?q=Vaiana"], (r, opened)
+    r = M.watch("les Simpsons", ("Disney+", 2), click=lambda t: clicks.append(t) or (t == "Recherche" and "Clic sur « RECHERCHE »"),
+                typer=lambda q, submit=False: typed.append((q, submit)))
+    assert r == "Je cherche « les Simpsons » sur Disney+." and typed == [("les Simpsons", True)] and clicks == ["Recherche"], r
+    r = M.watch("la série Bluey", ("Disney+", 2), click=lambda t: None, typer=lambda q, submit=False: 1 / 0)
+    assert "loupe" in r and "Bluey" in r, r  # bouton introuvable : jamais de frappe à l'aveugle
+    assert M.watch("x", None) is None or M.video_front() is not None
+    # l'IA (play_music) passe aussi par là
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "brain.py"), encoding="utf-8").read()
+    assert '"play_music": lambda: self._play_or_watch(a, args["query"])' in src and "a.watch(query, front)" in src
+    # le vrai titre trouvé est annoncé (elle voit ce qui a été compris)
+    assert M.clean_title("Angèle - Balance Ton Quoi [Clip Officiel]") == "Angèle - Balance Ton Quoi"
+    assert M.clean_title("Tiakola - Hélas (Official Music Video)") == "Tiakola - Hélas"
+    assert M.clean_title("Danyl - Désolé (Lyrics) | 4K") == "Danyl - Désolé | 4K".replace(" | 4K", " | 4K")
+    saved = {k: getattr(M, k) for k in ("_youtube_id", "resolve_song", "correct_query", "open_in_installed_app",
+                                         "_ytm_play_in_window", "_autoplay", "_silence_others")}
+    real_open = M.core.open_url
+    try:
+        def fake_id(q):
+            M.FOUND["title"] = "Angèle - Balance Ton Quoi"
+            return "vid1"
+        M._youtube_id, M.resolve_song, M.correct_query = fake_id, (lambda q: q), (lambda q: q)
+        M.open_in_installed_app = lambda n, u: False
+        M._ytm_play_in_window = lambda q: False
+        M._autoplay = lambda *a, **k: None
+        M._silence_others = lambda: set()
+        M.core.open_url = lambda u: None
+        assert M.play_music("en gel balance tout quoi", "youtube_music") == "Je lance « Angèle - Balance Ton Quoi »."
+        M._youtube_id = lambda q: "vid2"  # rien trouvé de mieux : la phrase telle quelle
+        assert M.play_music("Jul", "youtube") == "Je lance « Jul »."
+    finally:
+        for k, v in saved.items():
+            setattr(M, k, v)
+        M.core.open_url = real_open
+    # garde-fou : tout « actions.X » utilisé dans Jarvis existe (dans actions.py ou renvoyé vers musique / dossiers).
+    # Dans les tests, actions est un faux module : « actions.random_music » manquait sur les vrais PC depuis 2.2.50
+    import ast, re as _re
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis")
+    acts = open(os.path.join(here, "actions.py"), encoding="utf-8").read()
+    tree = ast.parse(acts)
+    known = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+    known |= {t.id for n in tree.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+    known |= {n.target.id for n in tree.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)}
+    line = acts[acts.index("_MOVED = "):acts.index("\n", acts.index("_MOVED = "))]
+    known |= set(_re.findall(r"'(\w+)'", line))
+    missing = []
+    for f in os.listdir(here):
+        if f.endswith(".py") and f != "actions.py":
+            code = open(os.path.join(here, f), encoding="utf-8").read()
+            pats = [r"\bactions\.([A-Za-z_]\w*)"] + ([r"\ba\.([A-Za-z_]\w*)\("] if f == "brain.py" else [])
+            for pat in pats:
+                missing += [f"{f}: {n}" for n in set(_re.findall(pat, code)) if n not in known and n != "py"]
+    assert not missing, missing
+    print("séries sur Disney+ / Netflix, vrai titre annoncé OK")
+
+
 def test_hasard_et_stop():
     """Journal du 19/12 : musique au hasard (vos titres déjà lancés, sinon un style), « stop » = pause seulement si
     une musique joue, clic dans une page web sur un TEXTE = vrai clic de souris (le titre était juste encadré)."""
@@ -4500,5 +4586,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

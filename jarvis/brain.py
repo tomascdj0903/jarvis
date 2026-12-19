@@ -591,6 +591,17 @@ class Brain:
             raise GroqError(f"{r.status_code} : {detail[:150]}")
         return r.json()["choices"][0]["message"]
 
+    def _play_or_watch(self, a, query):
+        """« Lance les Simpsons » avec Disney+ / Netflix devant (et aucun mot de musique) : la série, pas YouTube Music."""
+        said = next((m["content"] for m in reversed(self.history) if m.get("role") == "user"), "")
+        try:
+            front = a.video_front() if not a.is_music_phrase(f"{said} {query}") else None
+        except Exception:
+            front = None
+        if front:
+            return a.watch(query, front)
+        return a.play_music(query, self.cfg.get("music_service", "youtube"))
+
     def _run_tool(self, name, args):
         a = actions
         sensitive = (name, args.get("action")) in a.SENSITIVE or (name, None) in a.SENSITIVE
@@ -616,7 +627,7 @@ class Brain:
             "volume": lambda: a.volume(args["action"], args.get("steps", 5)),
             "set_volume": lambda: a.set_volume(args["percent"]),
             "set_brightness": lambda: a.set_brightness(args["percent"]),
-            "play_music": lambda: a.play_music(args["query"], cfg.get("music_service", "youtube")),
+            "play_music": lambda: self._play_or_watch(a, args["query"]),
             "find_files": lambda: a.find_files(args["query"], cfg),
             "open_file": lambda: fichiers.open_best(args["name"], args.get("kind") or None, self.confirm, cfg),
             "open_path": lambda: a.open_path(args["path"], cfg),

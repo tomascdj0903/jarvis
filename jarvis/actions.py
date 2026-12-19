@@ -887,7 +887,7 @@ READERS = {"ask_web", "look_at_screen", "read_screen_text", "read_clipboard", "r
 
 
 # ---------- Modules séparés (même usage qu'avant : actions.play_music, actions.open_folder…) ----------
-_MOVED = {**{n: "musique" for n in ['SONG_ASK', 'UA', 'YT_COOKIES', '_autoplay', '_browser_proxy', '_deezer_track', '_is_playing', '_page_key', '_send_char', '_shortcut_info', '_youtube_id', '_ytm_play_in_window', 'correct_query', 'installed_app_launch', 'open_in_installed_app', 'pause_music', 'play_music', 'press_play_in_browser', 'resolve_song', 'resume', 'spotify_play', 'what_is_playing']}, **{n: "dossiers" for n in ['_allowed', '_key', '_search', 'find_files', 'is_shortcut', 'open_folder', 'open_path', 'organize_downloads']}}
+_MOVED = {**{n: "musique" for n in ['SONG_ASK', 'UA', 'YT_COOKIES', '_autoplay', '_browser_proxy', '_deezer_track', '_is_playing', '_page_key', '_send_char', '_shortcut_info', '_youtube_id', '_ytm_play_in_window', 'correct_query', 'installed_app_launch', 'open_in_installed_app', 'pause_music', 'play_music', 'press_play_in_browser', 'resolve_song', 'resume', 'spotify_play', 'what_is_playing', 'random_music', 'video_front', 'is_music_phrase', 'watch', 'past_requests']}, **{n: "dossiers" for n in ['_allowed', '_key', '_search', 'find_files', 'is_shortcut', 'open_folder', 'open_path', 'organize_downloads']}}
 
 
 def __getattr__(name):

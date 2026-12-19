@@ -602,6 +602,10 @@ def _music(m):
         return actions.play_music(_q(raw), config.load().get("music_service", "youtube"))
     if m.group("verb") in ("lance", "ecoute", "cherche") and _is_app(raw):
         return None  # « lance Discord » = ouvrir l'appli
+    if m.group("verb") != "ecoute" and not actions.is_music_phrase(raw):
+        front = getattr(actions, "video_front", lambda: None)()
+        if front:  # « lance les Simpsons » avec Disney+ devant : la série, pas une musique
+            return actions.watch(raw, front)
     NOT_MUSIC = ("nouveau", "nouvelle", "chat", "conversation", "onglet", "fenetre", "page", "site", "recherche",
                  "document", "fichier", "mail", "message", "appel", "partie", "jeu", "minuteur", "rappel", "programme",
                  "logiciel", "application", "appli", "projet", "session", "film", "serie")
