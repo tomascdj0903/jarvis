@@ -3525,6 +3525,14 @@ def test_maj_legere():
     for d, code, dll in ((a, b"v1", b"lib"), (b, b"v2", b"lib"), (c, b"v2", b"lib2")):
         make(d, code, dll)
     assert PL.fingerprint(a) == PL.fingerprint(b) != PL.fingerprint(c), "seul le changement d'une bibliothèque compte"
+    (b / "_internal" / "numpy-2.4.6.dist-info").mkdir(parents=True)
+    (b / "_internal" / "numpy-2.4.6.dist-info" / "RECORD").write_text("réécrit par les tests")
+    assert PL.fingerprint(a) == PL.fingerprint(b), "RECORD (réécrit par pip) ne compte pas"
+    for wf in ("release.yml", "check.yml", "repro.yml"):
+        y = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", wf), encoding="utf-8").read()
+        assert "pip install -r requirements.txt -c installer/verrou.txt" in y, wf  # versions figées (x64)
+    verrou = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "installer", "verrou.txt"), encoding="utf-8").read()
+    assert "numpy==" in verrou and "pyinstaller==" in verrou and "pip==" not in verrou
     out = base / "out"; out.mkdir()
     fp = PL.build(b, out)
     assert (b / "deps.txt").read_text().strip() == fp == (out / "Jarvis-Windows-code.deps").read_text().strip()

@@ -29,7 +29,9 @@ def manifest(root: Path) -> list:
         if not p.is_file():
             continue
         rel = p.relative_to(root).as_posix()
-        if is_light(rel) or "__pycache__" in rel:
+        # RECORD (liste d'installation de pip) est réécrit quand les tests tournent avant la construction : seul
+        # fichier qui changeait d'un build à l'autre (mesuré le 19/12), et inutile pour faire tourner Jarvis
+        if is_light(rel) or "__pycache__" in rel or rel.endswith(".dist-info/RECORD"):
             continue
         out.append((hashlib.sha256(p.read_bytes()).hexdigest(), rel))
     return out

@@ -34,9 +34,9 @@ jobs:
       - name: Dépendances
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt -c installer/verrou.txt
           pip uninstall -y onnxruntime
-          pip install onnxruntime-directml
+          pip install onnxruntime-directml -c installer/verrou.txt
           python -c "import openwakeword.utils as u; u.download_models(['hey_jarvis','alexa','hey_mycroft'])"
       - name: Test réel de la transcription locale
         run: python tests/stt_check.py
