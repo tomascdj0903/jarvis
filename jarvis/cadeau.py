@@ -1,6 +1,6 @@
 """Cadeau : un Jarvis prêt à l'emploi pour un proche (Réglages › PC › Outils › « Préparer un cadeau »).
 
-Sur le PC de celui qui offre : un dossier « Cadeau <Prénom> » sur le Bureau, avec l'installateur, le fichier
+Sur le PC de celui qui offre : un dossier « Jarvis-<Prénom> » sur le Bureau, avec l'installateur, le fichier
 `cadeau.jarvis` (réglages + clés DU PROCHE, en clair le temps du trajet sur la clé USB) et un mode d'emploi.
 Chez le proche : l'installateur recopie `cadeau.jarvis` dans %APPDATA%\\Jarvis, Jarvis le lit au premier lancement,
 chiffre aussitôt les clés (DPAPI, comme d'habitude) et efface le fichier. Rien ne passe par GitHub ni par Claude.
@@ -61,7 +61,7 @@ def check(values: dict) -> str:
 
 def folder_for(name: str, desktop=None) -> Path:
     safe = "".join(c for c in name if c.isalnum() or c in " -_").strip() or "Jarvis"
-    return Path(desktop or config.known_folder("Desktop")) / f"Cadeau {safe}"
+    return Path(desktop or config.known_folder("Desktop")) / f"Jarvis-{safe}".replace(" ", "-")
 
 
 def _download(url: str, dest: Path, up=None):
@@ -125,7 +125,7 @@ def _removable_roots():
 
 def candidates(fresh: bool):
     """Où chercher un cadeau : la copie faite par l'installateur ; sur un Jarvis tout neuf, aussi la clé USB,
-    le Bureau et les Téléchargements (dossier « Cadeau … » compris)."""
+    le Bureau et les Téléchargements (dossier « Jarvis-… » compris)."""
     yield config.APP_DIR / FILE_NAME
     if not fresh:
         return
@@ -134,7 +134,7 @@ def candidates(fresh: bool):
         yield p / FILE_NAME
         try:
             for sub in p.iterdir():
-                if sub.is_dir() and sub.name.lower().startswith("cadeau"):
+                if sub.is_dir() and sub.name.lower().startswith(("jarvis-", "cadeau")):
                     yield sub / FILE_NAME
         except OSError:
             continue

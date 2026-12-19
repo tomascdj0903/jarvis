@@ -23,8 +23,14 @@ carousel = ('<div style="width:300px;overflow:hidden;white-space:nowrap;border:1
             '<div style="display:inline-block;width:240px">Mix rose</div>'
             '<a href="#" style="display:inline-block;width:260px" '
             'onclick="document.title=\'CLIQUE Pistolet\';return false">Pistolet Rose 2 - A COLORS SHOW</a></div>')
+# tuiles façon YouTube Music (19/12 : « SANS RÉCOMPENSE » encadré mais pas lancé) : le texte est DANS un lien au nom
+# plus long ; et une carte qui n'est pas un lien du tout (seulement un clic JavaScript)
+tiles = ('<div class="tile"><a href="#" aria-describedby="t1" onclick="document.title=\'CLIQUE Sans\';return false">'
+         '<span id="t1">SANS RÉCOMPENSE</span></a><span> Titre • OENN</span></div>'
+         '<div class="tile" onclick="document.title=\'CLIQUE Jamais\'"><span>JAMAIS RENTRÉ - CYPHER</span></div>')
 page.write_text(f"<!doctype html><html><head><meta charset=utf-8><title>Test Jarvis</title></head>"
-                f"<body><h1>Résultats</h1><div role=list>{items}</div><h2>Carrousel</h2>{carousel}</body></html>",
+                f"<body><h1>Résultats</h1><div role=list>{items}</div><h2>Carrousel</h2>{carousel}"
+                f"<h2>Réécouter</h2>{tiles}</body></html>",
                 encoding="utf-8")
 chrome = next(p for p in [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
                           r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"] if os.path.exists(p))
@@ -80,5 +86,16 @@ try:
     print("clic :", res, "| titre de la fenêtre :", buf.value)
     assert buf.value == "CLIQUE Pistolet", "le titre à moitié caché n'a pas été déclenché"
     print("ÉLÉMENT À MOITIÉ CACHÉ : OK")
+    for want, title in (("la musique sans récompense", "CLIQUE Sans"), ("jamais rentré cypher", "CLIQUE Jamais")):
+        user32.SetForegroundWindow(hwnd)
+        ctrl, sc = uiclick.find(want, hwnd=hwnd)
+        print(f"tuile « {want} », trouvé :", ctrl.Name if ctrl else None, ctrl.ControlTypeName if ctrl else "", round(sc, 2))
+        assert ctrl is not None and sc >= 0.85, "tuile introuvable"
+        res = uiclick.click_here(want, (ctrl, sc), hwnd)
+        time.sleep(1)
+        user32.GetWindowTextW(hwnd, buf, 256)
+        print("clic :", res, "| titre de la fenêtre :", buf.value)
+        assert buf.value == title, f"la tuile « {want} » n'a pas été lancée"
+    print("TUILES FAÇON YOUTUBE MUSIC : OK")
 finally:
     proc.kill()

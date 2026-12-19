@@ -156,6 +156,23 @@ def find(target: str, deadline=8.0, hwnd=None):
         if best is not None or time.time() > end:
             break
         time.sleep(0.6)
+    if best is not None and best.ControlType in (auto.ControlType.TextControl, auto.ControlType.GroupControl,
+                                                 auto.ControlType.CustomControl):
+        # un TEXTE dans un lien (tuile YouTube Music « SANS RÉCOMPENSE », 19/12) : on remonte au lien / bouton qui le
+        # contient. Sinon le « clic sans souris » sur le texte ne faisait que l'encadrer, sans lancer la musique.
+        try:
+            p = best
+            for _ in range(4):
+                p = p.GetParentControl()
+                if p is None:
+                    break
+                if p.ControlType in (auto.ControlType.HyperlinkControl, auto.ControlType.ButtonControl,
+                                     auto.ControlType.ListItemControl):
+                    if not p.IsOffscreen and p.BoundingRectangle.width() > 2:
+                        return p, best_s
+                    break
+        except Exception:
+            pass
     if best is not None and best.ControlType not in (auto.ControlType.HyperlinkControl, auto.ControlType.ButtonControl):
         # une LIGNE a été trouvée (« Armistice Jossman 3:12 ») : on vise son lien / bouton de titre
         ww = set(want.split())
@@ -253,13 +270,32 @@ def _scale(hwnd) -> float:
         return 1.0
 
 
-def _activate(ctrl):
+def is_browser(hwnd) -> bool:
+    """Fenêtre Chrome / Edge / appli web installée (YouTube Music) : classe « Chrome_WidgetWin_… »."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(128)
+        ctypes.windll.user32.GetClassNameW(hwnd, buf, 128)
+        return buf.value.startswith("Chrome_WidgetWin")
+    except Exception:
+        return False
+
+
+def mouse_first(ctrl, browser: bool) -> bool:
+    """Dans une page web, un élément qui n'est ni un lien ni un bouton (texte, carte…) : le « clic sans souris »
+    ne fait souvent que le sélectionner (vu le 19/12 : titre encadré, musique pas lancée) -> vrai clic de souris."""
+    import uiautomation as auto
+    return browser and ctrl.ControlType not in (auto.ControlType.HyperlinkControl, auto.ControlType.ButtonControl,
+                                                auto.ControlType.CheckBoxControl, auto.ControlType.TabItemControl)
+
+
+def _activate(ctrl, browser=False):
     """Déclenche l'élément SANS viser à la souris quand c'est possible (comme Entrée sur un lien) :
     marche même si l'élément est à moitié caché dans un carrousel. Sinon clic au centre de sa partie VISIBLE."""
     import uiautomation as auto
     # sans la souris d'abord (« arrière-plan », idée reprise de Freefall) : la souris ne bouge pas et l'appli
-    # n'a pas besoin d'être devant
-    for how in ("invoke", "toggle", "select", "expand", "legacy"):
+    # n'a pas besoin d'être devant ; sauf dans une page web pour un simple texte (voir mouse_first)
+    for how in (() if mouse_first(ctrl, browser) else ("invoke", "toggle", "select", "expand", "legacy")):
         try:
             if how == "invoke":
                 pat = ctrl.GetPattern(auto.PatternId.InvokePattern)
@@ -314,17 +350,23 @@ def _mouse_click(ctrl, auto):
     return "souris"
 
 
-def click_here(target: str, found=None):
+def click_here(target: str, found=None, hwnd=None):
     """(Dans le processus à part) déclenche l'élément trouvé, ou None si rien de sûr (=> vision)."""
+    import ctypes
     try:
-        ctrl, sc = found or find(target)
+        ctrl, sc = found or find(target, hwnd=hwnd)
     except Exception:
         return None
     if ctrl is None or sc < 0.85:
         return None
     name = ctrl.Name.strip()
+    win = hwnd or ctypes.windll.user32.GetForegroundWindow()
+    browser = is_browser(win)
     try:
-        how = _activate(ctrl)
+        if mouse_first(ctrl, browser) and hwnd and hwnd != ctypes.windll.user32.GetForegroundWindow():
+            ctypes.windll.user32.SetForegroundWindow(hwnd)  # vrai clic : la fenêtre doit être devant
+            time.sleep(0.3)
+        how = _activate(ctrl, browser)
     except Exception:
         return None
     return f"Clic sur « {name[:60]} »." + ("" if how != "souris" else "")
@@ -337,7 +379,7 @@ def cli(out: str, target: str):
         hwnd, target = window_for(target)
         ctrl, sc = find(target, hwnd=hwnd)
         best = f"{ctrl.Name[:60]} ({sc:.2f})" if ctrl is not None else "rien"
-        res = click_here(target, (ctrl, sc))
+        res = click_here(target, (ctrl, sc), hwnd)
     except Exception as e:
         err = str(e)[:200]
     with open(out, "w", encoding="utf-8") as f:

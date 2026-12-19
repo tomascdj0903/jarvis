@@ -16,7 +16,7 @@ from ctypes import wintypes
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ["APPDATA"] = os.path.join(os.environ.get("TEMP", "."), "jarvis_verre_test")
 os.makedirs(os.environ["APPDATA"], exist_ok=True)
-from jarvis import bienvenue, capacites, config, maj, reglages, webui  # noqa: E402
+from jarvis import accueil, bienvenue, capacites, config, maj, reglages, webui  # noqa: E402
 
 ctypes.windll.shcore.SetProcessDpiAwareness(2)  # captures en vrais pixels
 OUT = sys.argv[1] if len(sys.argv) > 1 else "captures"
@@ -176,4 +176,20 @@ assert post("capacites/essayer", {"phrase": "Quel temps fait-il demain ?"})["ok"
 post("capacites/fermer")
 assert w.closed.wait(15)
 print("CE QUE JE SAIS FAIRE OK")
+
+# 6. accueil du tout premier démarrage (cadeau de Noël) : démarrage animé puis tout ce qu'il sait faire
+tried = []
+cfg = dict(config.DEFAULTS, user_name="Nico", groq_api_key="gsk_test", address="tu")
+gift = {"name": "Nico", "message": "Profite bien de ton nouvel assistant !", "de": "Tomas"}
+w = accueil.open_window(cfg, gift, on_try=tried.append)
+h = hwnd_of(w)
+assert w.kind == "webview"
+shot(h, "verre_accueil_demarrage.png", wait=4.5)
+shot(h, "verre_accueil.png", wait=7)
+st = post("accueil/state")
+assert st["name"] == "Nico" and st["gift"]["de"] == "Tomas" and st["lines"][1] == ["Cerveau", "Groq"], st
+assert post("accueil/essayer", {"phrase": "Quelle heure est-il ?"})["ok"] and tried == ["Quelle heure est-il ?"]
+post("accueil/fermer")
+assert w.closed.wait(15)
+print("ACCUEIL DU PREMIER DÉMARRAGE OK")
 print("FENÊTRES EN VERRE OK")

@@ -49,6 +49,8 @@ DEFAULTS = {
     "send_journal_auto": True,  # à chaque erreur, le journal masqué part aussi (au plus 1 par quart d'heure)
     "ollama_first": True,  # IA locale Ollama en premier quand elle tourne sur ce PC (sinon : Groq, Gemini…)
     "ollama_ready": False,  # IA locale Ollama choisie au premier lancement (Jarvis peut démarrer sans aucune clé)
+    "accueil_vu": False,  # fenêtre d'accueil animée du tout premier démarrage déjà montrée
+    "barge_stop": True,  # « stop / arrête / tais-toi / chut » pendant que Jarvis parle le fait taire (Vosk, hors ligne)
     "barge_in": True,  # dire le mot de réveil pendant que Jarvis parle le coupe (seuil plus strict)
     "address": "auto",  # « tu » / « vous » / « auto » (selon le caractère de Jarvis)
     "install_id": "",   # poli | complice | cash

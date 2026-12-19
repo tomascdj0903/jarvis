@@ -315,6 +315,29 @@ def play_music(query: str, service: str = "youtube") -> str:
         return f"Impossible de lancer la musique : {e}"
 
 
+# « une musique au hasard » : d'abord ce que Jarvis a déjà lancé (vos goûts), sinon un style au hasard
+RANDOM_STYLES = ["rap français", "hits du moment", "pop", "chill", "lofi", "rnb", "afro", "rock", "électro", "années 2000"]
+
+
+def random_music(service: str = "youtube", history=None, pick=None) -> str:
+    import random
+    pick = pick or random.choice
+    if history is None:
+        try:
+            from . import historique
+            history = [l.get("rep", "") for l in historique._read_lines()]
+        except Exception:
+            history = []
+    past = []
+    for rep in history:
+        m = re.search(r"Je lance « (.+?) »", rep or "")
+        if m and m.group(1).lower() not in (p.lower() for p in past):
+            past.append(m.group(1))
+    choices = past[-30:] if len(past) >= 3 else RANDOM_STYLES
+    res = play_music(pick(choices), service)
+    return ("Au hasard : " + res[0].lower() + res[1:]) if res.startswith("Je lance") else res
+
+
 def _is_playing() -> bool:
     try:
         from . import media

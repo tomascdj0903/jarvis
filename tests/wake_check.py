@@ -67,3 +67,22 @@ for name in ("Ordinateur", "Vendredi", "Ok maison"):
 set_wake("Ordinateur")
 assert strip_wake_word("Ordinateur, ouvre Word") == "ouvre Word" and has_wake_word("ordinateur ouvre word")
 print("MOT DE RÉVEIL OK")
+
+# « stop » pendant que Jarvis parle (2.2.50) : vrai modèle Vosk, vraie voix Windows (anglaise sur GitHub)
+sw = wake.StopWords("en")
+print("mots d'arrêt (en) :", sw.phrases)
+
+
+def stops(pcm, spoken=""):
+    sw.reset()
+    return [sw.heard for i in range(0, len(pcm) - 1280, 1280) if sw.feed(pcm[i:i + 1280], spoken)]
+
+
+s1 = stops(say("Stop."))
+s2 = [x for neg in ("The weather is nice today.", "I bought a new commuter bike.", "Please play some music.")
+      for x in stops(say(neg))]
+s3 = stops(say("Stop."), spoken="The stop sign is red.")
+print(f"« stop » : dit = {s1}, phrases normales = {s2}, écho de Jarvis = {s3}")
+assert s1 and not s2 and not s3
+assert wake.StopWords("fr").phrases  # le modèle français connaît aussi ses mots d'arrêt
+print("STOP PENDANT LA PAROLE OK")

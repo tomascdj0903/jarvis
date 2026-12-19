@@ -563,7 +563,7 @@ def _r_open(body):
 TOOLS = {"export": lambda: export_settings(), "import": lambda: import_settings()}  # nom -> fonction() (+ app.py)
 # exporter / importer ses réglages (nouveau PC, ou les donner à un proche) : JAMAIS les clés ni les adresses
 EXPORT_SKIP = set(config.SECRETS) | {"install_id", "input_device", "discord_owner_id", "discord_owner_name",
-                                     "ollama_ready", "ollama_model", "user_name"}
+                                     "ollama_ready", "ollama_model", "user_name", "accueil_vu"}
 
 
 def export_file():

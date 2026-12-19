@@ -320,6 +320,34 @@ class Jarvis:
             log.exception("ce que je sais faire en verre")
             classic()
 
+    def _welcome(self) -> bool:
+        """Fenêtre d'accueil animée (« systèmes en route », tout ce que je sais faire) : une seule fois, pour un
+        Jarvis tout neuf ou ouvert depuis un cadeau ; jamais pour ceux qui mettent à jour."""
+        gift = getattr(self, "_gift", None)
+        if not (gift or (getattr(self, "_fresh", False) and not self.cfg.get("accueil_vu"))):
+            return False
+        self.cfg["accueil_vu"] = True
+        try:
+            config.save(self.cfg)
+        except Exception:
+            log.exception("accueil")
+        if self.cfg.get("classic_settings") or os.name != "nt":
+            self.root.after(0, self.show_help)
+            return True
+
+        def open_it():
+            from . import accueil
+            try:
+                accueil.open_window(self.cfg, gift,
+                                    on_try=lambda t: threading.Thread(target=self.handle_typed, args=(t,), daemon=True).start(),
+                                    on_fail=lambda: self.root.after(0, self.show_help))
+            except Exception:
+                log.exception("fenêtre d'accueil")
+                self.show_help()
+        self.root.after(0, open_it)
+        log.info("fenêtre d'accueil du premier démarrage%s", " (cadeau)" if gift else "")
+        return True
+
     # ----- garde-fous (idées reprises de Freefall) -----
     def _is_busy(self) -> bool:
         v = getattr(self, "voice", None)
@@ -681,6 +709,7 @@ class Jarvis:
             assistant.start_scheduler(self.say, self._notify_everywhere)
             self.ready.set()
             self.hud.notify("Micro indisponible : clic droit sur l'orbe (ou menu près de l'horloge) pour écrire à Jarvis", 30)
+            self._welcome()
             return
         try:  # au démarrage : ne remplace le modèle que s'il n'existe plus
             model = self.brain.pick_model(keep=self.cfg.get("llm_model"))
@@ -700,7 +729,10 @@ class Jarvis:
         hk = self.cfg.get("hotkey", "ctrl+alt+j").upper()
         ww = getattr(self.voice, "wake_name", "Hey Jarvis") if getattr(self, "voice", None) else "Hey Jarvis"
         gift = getattr(self, "_gift", None)
-        if gift:  # premier lancement d'un Jarvis offert : le message de Noël à la place du bonjour habituel
+        if self._welcome():  # tout premier démarrage : fenêtre d'accueil animée, lue à voix haute
+            from .accueil import speech
+            self.say(speech(self.cfg, gift, ww))
+        elif gift:  # premier lancement d'un Jarvis offert : le message de Noël à la place du bonjour habituel
             from .cadeau import greeting
             self.say(greeting(gift).replace("{wake}", ww))
         else:
@@ -1035,6 +1067,7 @@ class Jarvis:
                 os._exit(0)
         except Exception:
             log.exception("vérification de mise à jour au démarrage")
+        self._fresh = not config.has_brain(self.cfg)  # Jarvis tout neuf : fenêtre d'accueil au premier démarrage
         try:  # Jarvis offert (Réglages › PC › « Préparer un cadeau ») : déjà réglé, clés chiffrées ici
             from . import cadeau
             self._gift = cadeau.apply(self.cfg)

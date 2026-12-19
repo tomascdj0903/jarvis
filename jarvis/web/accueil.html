@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="jeton" content="{{TOKEN}}">
+<title>Bienvenue — J.A.R.V.I.S.</title>
+<link rel="icon" href="/s/icone.png">
+<link rel="stylesheet" href="/s/verre.css">
+<style>
+.app { position: relative; z-index: 1; height: 100vh; overflow: hidden; }
+/* ---- 1. démarrage ---- */
+#boot { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; transition: opacity .8s var(--ease), transform .8s var(--ease); }
+#boot.parti { opacity: 0; transform: scale(.96) translateY(-20px); pointer-events: none; }
+#boot .orbe { width: 150px; height: 150px; flex: none; animation: allume 1.6s var(--ease) both; }
+#boot .orbe .goutte { inset: 30px; }
+@keyframes allume { from { opacity: 0; transform: scale(.4); filter: blur(12px); } to { opacity: 1; transform: none; filter: none; } }
+#nom { font-size: 46px; font-weight: 800; letter-spacing: .32em; color: var(--plasma); text-shadow: 0 0 28px rgba(41, 216, 255, .55); min-height: 58px; padding-left: .32em; }
+#nom .curseur { display: inline-block; width: 3px; height: 40px; background: var(--cyan); margin-left: 6px; vertical-align: -4px; animation: clin .8s steps(1) infinite; }
+@keyframes clin { 50% { opacity: 0; } }
+#lignes { width: min(560px, 90vw); display: flex; flex-direction: column; gap: 6px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 14px; }
+.sys { display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 12px; background: var(--verre2); box-shadow: inset 0 0 0 1px var(--bord); opacity: 0; transform: translateX(-14px); transition: all .45s var(--ease); }
+.sys.vu { opacity: 1; transform: none; }
+.sys .nom { flex: 1; color: var(--gris); text-transform: uppercase; letter-spacing: .08em; font-size: 12px; }
+.sys .val { color: var(--plasma); }
+.sys .ok { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; background: rgba(41, 216, 255, .15); color: var(--cyan); }
+.sys .ok.attend { animation: tourne 1s linear infinite; background: none; box-shadow: inset 0 0 0 2px rgba(41, 216, 255, .25); border-top: 2px solid var(--cyan); }
+@keyframes tourne { to { transform: rotate(360deg); } }
+#enligne { font-size: 20px; font-weight: 800; letter-spacing: .28em; color: var(--cyan); opacity: 0; transform: scale(.9); transition: all .6s var(--ease); text-shadow: 0 0 22px rgba(41, 216, 255, .7); }
+#enligne.vu { opacity: 1; transform: none; }
+#passer { position: absolute; right: 22px; bottom: 18px; }
+/* ---- 2. bienvenue + tout ce qu'il sait faire ---- */
+#suite { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; padding: 22px 24px 18px; opacity: 0; pointer-events: none; transform: translateY(24px); transition: all .8s var(--ease); }
+#suite.vu { opacity: 1; pointer-events: auto; transform: none; }
+header { display: flex; align-items: center; gap: 18px; }
+header .orbe { width: 72px; height: 72px; flex: none; } header .orbe .goutte { inset: 14px; }
+header h1 { font-size: 26px; }
+header p { color: var(--gris); font-size: 13.5px; margin-top: 3px; }
+#cadeau { display: none; padding: 14px 18px; border-radius: 18px; background: linear-gradient(120deg, rgba(255, 181, 71, .16), rgba(41, 216, 255, .10)); box-shadow: inset 0 0 0 1px rgba(255, 181, 71, .35); }
+#cadeau.vu { display: block; animation: entre .7s var(--ease) both; }
+#cadeau b { color: var(--or); font-size: 17px; }
+#cadeau p { margin-top: 4px; color: var(--plasma); }
+#cadeau .de { color: var(--gris); font-size: 13px; margin-top: 6px; }
+.defile { flex: 1; overflow-y: auto; padding: 2px 6px 10px 2px; }
+.grille { columns: 3 280px; column-gap: 14px; }
+.carte { break-inside: avoid; margin-bottom: 14px; padding: 15px 17px; display: flex; flex-direction: column; gap: 3px; animation: entre .5s var(--ease) both; }
+.carte h2 { color: var(--or); font-size: 15px; margin-bottom: 4px; }
+.ex { border: 0; background: none; cursor: pointer; text-align: left; padding: 5px 10px; margin: 0 -10px; border-radius: 10px; color: var(--plasma); transition: background .2s; display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
+.ex:hover, .ex:focus-visible { background: var(--verre2); outline: none; }
+.ex i { font-style: normal; color: var(--cyan); opacity: 0; transition: opacity .2s; font-size: 12px; white-space: nowrap; }
+.ex:hover i, .ex:focus-visible i { opacity: 1; }
+.ex.parti i { opacity: 1; color: var(--or); }
+.pied { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 18px; border-radius: 18px; }
+.pied p { flex: 1; color: var(--gris); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="lueur c"></div><div class="lueur o"></div>
+<div class="app">
+  <section id="boot" aria-live="polite">
+    <div class="orbe" aria-hidden="true"><div class="halo"></div><div class="goutte"></div></div>
+    <div id="nom" aria-label="J.A.R.V.I.S."><span id="lettres"></span><span class="curseur"></span></div>
+    <div id="lignes"></div>
+    <div id="enligne">SYSTÈMES EN LIGNE</div>
+    <button class="btn" id="passer">Passer →</button>
+  </section>
+  <section id="suite">
+    <header>
+      <div class="orbe" aria-hidden="true"><div class="halo"></div><div class="goutte"></div></div>
+      <div><h1 id="titre">Bienvenue</h1><p id="aide"></p></div>
+    </header>
+    <div id="cadeau" role="note"><b id="noel"></b><p id="msg"></p><p class="de" id="de"></p></div>
+    <div class="defile"><div class="grille" id="grille"></div></div>
+    <div class="pied verre"><p id="stop"></p><button class="btn p" id="go">C'est parti !</button></div>
+  </section>
+</div>
+<script src="/s/commun.js"></script>
+<script>
+"use strict";
+const attends = ms => new Promise(r => setTimeout(r, ms));
+let S = null, fini = false;
+
+async function ecrit(texte) {
+  const l = $("#lettres");
+  for (const c of texte) { if (fini) return; l.textContent += c; await attends(110); }
+}
+
+async function demarrage() {
+  await attends(900);
+  await ecrit("J.A.R.V.I.S.");
+  for (const [nom, val] of S.lines) {
+    if (fini) return;
+    const el = document.createElement("div"); el.className = "sys";
+    el.innerHTML = '<span class="ok attend"></span><span class="nom"></span><span class="val"></span>';
+    el.children[1].textContent = nom;
+    $("#lignes").appendChild(el);
+    requestAnimationFrame(() => el.classList.add("vu"));
+    await attends(420);
+    el.children[0].className = "ok"; el.children[0].textContent = "✓";
+    el.children[2].textContent = val;
+  }
+  if (fini) return;
+  $("#enligne").classList.add("vu");
+  await attends(1500);
+  montreSuite();
+}
+
+function montreSuite() {
+  if (fini) return;
+  fini = true;
+  $("#boot").classList.add("parti");
+  $("#suite").classList.add("vu");
+}
+
+function dessine() {
+  $("#titre").textContent = S.name ? `Bienvenue, ${S.name}` : "Bienvenue";
+  $("#aide").textContent = S.essai ? S.aide : S.aide.split(",")[0].replace(/^Cliquez sur une phrase pour l'essayer/, "Dites « " + S.wake + " »");
+  $("#stop").textContent = S.stop;
+  if (S.gift) {
+    $("#noel").textContent = `🎄 Joyeux Noël, ${S.name} !`;
+    $("#msg").textContent = S.gift.message || "";
+    $("#de").textContent = S.gift.de ? `De la part de ${S.gift.de}` : "";
+    $("#cadeau").classList.add("vu");
+  }
+  const g = $("#grille");
+  S.domaines.forEach((d, n) => {
+    const c = document.createElement("section"); c.className = "carte verre"; c.style.animationDelay = (n * .05) + "s";
+    const h = document.createElement("h2"); h.textContent = d.titre; c.appendChild(h);
+    for (const e of d.exemples) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "ex";
+      const s = document.createElement("span"); s.textContent = "« " + e + " »";
+      const i = document.createElement("i"); i.textContent = S.essai ? "Essayer →" : "";
+      b.append(s, i);
+      if (S.essai) b.addEventListener("click", async () => {
+        const r = await api("accueil/essayer", { phrase: e.replace(/\s*\(.*\)$/, "") });
+        i.textContent = r.ok ? "✓ Envoyé" : "Un instant…"; b.classList.add("parti");
+        setTimeout(() => { i.textContent = "Essayer →"; b.classList.remove("parti"); }, 3000);
+      });
+      c.appendChild(b);
+    }
+    g.appendChild(c);
+  });
+}
+
+(async () => {
+  S = await api("accueil/state");
+  dessine();
+  demarrage();
+})().catch(e => toast(String(e.message || e), true));
+$("#passer").addEventListener("click", montreSuite);
+$("#go").addEventListener("click", () => api("accueil/fermer"));
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { if (!fini) montreSuite(); else api("accueil/fermer"); }
+});
+</script>
+<div class="toast" id="toast" role="status"></div>
+</body>
+</html>

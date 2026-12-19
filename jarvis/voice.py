@@ -37,6 +37,8 @@ class Voice:
         self.noise = 150.0          # bruit de fond mesuré en continu (calibrage automatique)
         self.stop_speech = threading.Event()
         self.load_wake()
+        self.stop_words = None  # « stop » pendant la parole : prêt quelques secondes après le démarrage
+        threading.Thread(target=self._load_stop_words, daemon=True).start()
 
     on_notice = None  # fonction(texte) : prévenir à l'écran (mot de réveil impossible…)
 
@@ -262,6 +264,7 @@ class Voice:
                 if first:
                     log.info("voix prête en %.1f s%s", time.time() - t0, " (cache)" if cached else "")
                     first = False
+                self.spoken = chunk  # « stop » que Jarvis dit lui-même (écho) n'est pas un ordre
                 if getattr(self, "on_chunk", None) and not self.stop_speech.is_set():
                     try:
                         self.on_chunk(chunk)
@@ -287,31 +290,47 @@ class Voice:
         """Seuil plus strict que le réveil normal : la voix de Jarvis dans les haut-parleurs ne doit pas le couper."""
         return max(0.6, float(self.cfg.get("wake_threshold", 0.35)) * 1.6)
 
+    def _load_stop_words(self):
+        """« stop » pendant la parole : détecteur Vosk chargé en arrière-plan (petit modèle téléchargé une fois)."""
+        from . import wake
+        self.stop_words = wake.stop_words(self.cfg)
+
     def _barge_in(self):
-        """Pendant que Jarvis parle : le mot de réveil (« Hey Jarvis ») le coupe et il écoute la suite (comme Échap
-        deux fois, mais à la voix). openWakeWord seulement (Vosk est trop lent pour ça) ; au moindre souci : rien."""
+        """Pendant que Jarvis parle : le mot de réveil (« Hey Jarvis », openWakeWord) le coupe et il écoute la suite ;
+        « stop / arrête / tais-toi / chut » (Vosk hors ligne) le coupe tout court. Au moindre souci : rien."""
         w = getattr(self, "wake", None)
-        if w is None or getattr(w, "kind", "") != "oww" or getattr(self, "stream", None) is not None:
+        oww = w is not None and getattr(w, "kind", "") == "oww"
+        stop = getattr(self, "stop_words", None)
+        if (not oww and stop is None) or getattr(self, "stream", None) is not None:
             return
         try:
-            w.reset()
+            if oww:
+                w.reset()
+            if stop is not None:
+                stop.reset()
             thr = self.barge_threshold()
             with self._open() as st:
                 time.sleep(0.4)  # le tout début de la voix (souvent le plus fort) n'est pas écouté
                 while self.speaking.is_set() and not self.stop_speech.is_set():
                     data, _ = st.read(CHUNK)
-                    if w.feed(data[:, 0]) >= thr:
+                    pcm = data[:, 0]
+                    if oww and w.feed(pcm) >= thr:
                         log.info("voix coupée par le mot de réveil")
                         self.stop_speech.set()
                         self.trigger.set()  # la boucle d'écoute repart tout de suite, sans redire le mot
                         break
+                    if stop is not None and stop.feed(pcm, getattr(self, "spoken", "")):
+                        log.info("voix coupée par « %s »", stop.heard)
+                        self.stop_speech.set()  # il se tait, sans écouter la suite
+                        break
         except Exception as e:
             log.info("écoute pendant la parole impossible : %s", e)
         finally:
-            try:
-                w.reset()
-            except Exception:
-                pass
+            for d in ((w,) if oww else ()) + ((stop,) if stop is not None else ()):
+                try:
+                    d.reset()
+                except Exception:
+                    pass
 
     def beep(self):
         """Bip en arrière-plan : on n'attend pas la fin du son pour écouter."""

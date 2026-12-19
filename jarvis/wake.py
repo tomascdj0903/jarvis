@@ -144,6 +144,82 @@ class _Vosk:
         self.rec.Reset()
 
 
+# « stop » pendant que Jarvis parle (demande de Tomas, 19/12) : sans redire le mot de réveil
+STOP_WORDS = {"fr": ["stop", "arrête", "arrête toi", "tais toi", "chut", "silence", "ça suffit", "stop jarvis"],
+              "en": ["stop", "quiet", "shut up", "enough", "stop jarvis"],
+              "es": ["stop", "para", "basta", "silencio"], "de": ["stop", "stopp", "ruhe"],
+              "it": ["stop", "basta", "silenzio"], "pt": ["stop", "para", "chega", "silêncio"]}
+STOP_CONF = 0.7  # certitude minimale de chaque mot (la voix de Jarvis dans les haut-parleurs ne doit pas le couper)
+_models = {}
+
+
+def _model(lang: str):
+    from vosk import Model, SetLogLevel
+    SetLogLevel(-1)
+    lang = lang if lang in VOSK else "fr"
+    if lang not in _models:
+        _models[lang] = Model(str(download(lang)))
+    return _models[lang]
+
+
+def _low(t: str) -> str:
+    """Minuscules, accents GARDÉS (le dictionnaire Vosk les a : « arrête »)."""
+    t = re.sub(r"[^\w' ]", " ", str(t or "").lower().replace("-", " ").replace("’", "'"))
+    return re.sub(r"\s+", " ", t).strip()
+
+
+class StopWords:
+    """Repère « stop / arrête / tais-toi / chut » dans le micro pendant que Jarvis parle (Vosk hors ligne,
+    grammaire limitée à ces mots). Seulement une phrase faite UNIQUEMENT de ces mots, bien sûre, et que Jarvis
+    n'est pas lui-même en train de dire (écho des haut-parleurs)."""
+
+    def __init__(self, lang: str, model=None):
+        from vosk import KaldiRecognizer
+        m = model or _model(lang)
+        ok = [_low(p) for p in STOP_WORDS.get(lang, ["stop"])]
+        self.phrases = sorted({p for p in ok if all(m.vosk_model_find_word(w) >= 0 for w in p.split())})
+        if not self.phrases:
+            raise ValueError("aucun mot d'arrêt dans le dictionnaire")
+        self.rec = KaldiRecognizer(m, 16000, json.dumps(self.phrases + ["[unk]"], ensure_ascii=False))  # accents tels quels
+        self.rec.SetWords(True)
+        self.heard = ""
+
+    def judge(self, items, spoken: str = "") -> bool:
+        words = [w.get("word", "") for w in items]
+        text = " ".join(words)
+        if not words or text not in self.phrases:
+            return False
+        if min(float(w.get("conf", 0)) for w in items) < STOP_CONF:
+            log.info("« %s » trop incertain pendant la parole, ignoré", text)
+            return False
+        if re.search(rf"(^| ){re.escape(text)}( |$)", _low(spoken)):
+            log.info("« %s » entendu mais Jarvis le disait lui-même : ignoré", text)
+            return False
+        self.heard = text
+        return True
+
+    def feed(self, pcm16, spoken: str = "") -> bool:
+        if not self.rec.AcceptWaveform(pcm16.tobytes()):
+            return False
+        return self.judge(json.loads(self.rec.Result()).get("result") or [], spoken)
+
+    def reset(self):
+        self.rec.Reset()
+
+
+def stop_words(cfg):
+    """Détecteur « stop » ou None (pas de Vosk sur ARM64, option `barge_stop` décochée, modèle impossible)."""
+    if not cfg.get("barge_in", True) or not cfg.get("barge_stop", True) or not vosk_available():
+        return None
+    try:
+        d = StopWords(cfg.get("language", "fr"))
+        log.info("« stop » pendant la parole : prêt (%s)", ", ".join(d.phrases))
+        return d
+    except Exception as e:
+        log.info("« stop » pendant la parole indisponible : %s", e)
+        return None
+
+
 class Detector:
     """Même usage pour tous les mots : feed(80 ms de son) -> score 0..1, reset().
     `verify` : vrai si le réveil doit être revérifié sur la transcription (mot personnalisé)."""

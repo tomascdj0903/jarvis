@@ -24,7 +24,7 @@ INFINITIVES = {"mettre": "mets", "lancer": "lance", "jouer": "joue", "ecouter": 
                "demarrer": "demarre", "fermer": "ferme", "monter": "monte", "baisser": "baisse", "couper": "coupe",
                "passer": "passe", "chercher": "cherche", "mettre en pause": "pause"}
 ALIASES = [(r"\bcloud ?code\b", "claude code"), (r"\b(cloud|clode|clod|klode) (ia|ai)\b", "claude"),
-           (r"\b(sur|avec|dans|ouvre|lance) (cloud|clode|clod|klode)$", r"\1 claude"),(r"\byoutube musique\b", "youtube music"), (r"\byou tube\b", "youtube"), (r"\bdeezeur\b", "deezer"),
+           (r"\b(sur|avec|dans|ouvre|lance) (cloud|clode|clod|klode)$", r"\1 claude"),(r"\byoutube musique\b", "youtube music"), (r"\bstopp+\b", "stop"), (r"\byou tube\b", "youtube"), (r"\bdeezeur\b", "deezer"),
            (r"\bspotifaille\b", "spotify"), (r"\bytb\b", "youtube")]
 FILLER = r"^(une |un |la |le |les |des |du |de la |de l'|l'|de )?(musique|chanson|son|sons|titre|morceau|clip|video|album|playlist)s? (de |d'|du |des )?"
 
@@ -434,8 +434,14 @@ RULES = [
      lambda m: actions.media("next")),
     (r"\b(musique|morceau|chanson|piste) precedent|\bprecedent(e)?$|\bremets? la (musique|chanson) d'avant|^(la |le )?(musique|chanson|son|morceau|titre) d'avant$",
      lambda m: actions.media("previous")),
-    (r"^(mets? (en )?|fais )?pause$|^(arrete|stoppe?|stop|coupe)( la| le)? (musique|lecture|video)( stp)?$|^stop$",
+    (r"^(stop+e?|chut+|tais toi|taisez vous|silence|ca suffit|arrete( toi)?|stop+ jarvis|jarvis stop+)( stp| merci)?$",
+     lambda m: _hush()),
+    (r"^(mets? (en )?|fais )?pause$|^(arrete|stoppe?|stop|coupe)( la| le)? (musique|lecture|video)( stp)?$",
      lambda m: actions.pause_music()),
+    # « lance une musique sur YouTube Music au hasard » (19/12 : l'IA avait seulement ouvert YouTube Music)
+    (r"^(?=.*\b(mets|lance|joue|lancer|mettre|jouer|ecoute|ecouter)\b)(?=.*\b(musiques?|sons?|morceaux?|chansons?|titres?|zik)\b)"
+     r"(?=.*\b(au hasard|aleatoire(ment)?|n'importe (laquelle|lequel|quoi)|quelconque|surprends moi)\b).*$",
+     lambda m: _random_music(m.group(0))),
     (r"^((lance|mets|reprends?|relance|demarre|remets)( la| le)? (lecture|musique|son|video)|lecture|play|reprends?|reprise|relance|remets)$",
      lambda m: actions.resume()),
     (r"\b(c'est quoi|quelle est|quel est|c est quoi) (cette|la|ce|le) (musique|chanson|son|titre|morceau)\b|\bqu'est ce qui (joue|passe)\b",
@@ -559,13 +565,28 @@ def _is_app(name: str) -> bool:
         return False
 
 
+def _hush():
+    """« Stop » / « chut » / « tais-toi » tout seul : musique en pause si elle joue, sinon Jarvis se tait juste."""
+    try:
+        if actions._is_playing():
+            return actions.pause_music()
+    except Exception:
+        pass
+    return "D'accord."
+
+
+def _random_music(t):
+    svc = next((v for k, v in SERVICES.items() if re.search(rf"\b{k}\b", t)), None)
+    return actions.random_music(svc or config.load().get("music_service", "youtube"))
+
+
 def _q(q: str) -> str:
     q = re.sub(FILLER, "", q.strip()).strip()
     return re.sub(r"^(du |de la |des |de l'|de |d')", "", q).strip()
 
 
 def _music(m):
-    raw = m.group("q").strip()
+    raw = re.sub(r" (au hasard|aleatoirement|n'importe laquelle)$", "", m.group("q").strip())  # « mets PNL au hasard »
     svc = m.group("svc")
     if svc:  # « lance PNL sur YouTube Music » : forcément de la musique
         return actions.play_music(_q(raw), SERVICES[svc])

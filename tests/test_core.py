@@ -19,6 +19,7 @@ fake.arrange_two = lambda a, pa, b, pb: f"TWO:{a}|{pa}|{b}|{pb}"
 fake.screenshot = lambda m="screen": f"SHOT:{m}"; fake.open_last_screenshot = lambda: "LASTSHOT"
 fake.show_images = lambda q: f"IMG:{q}"; fake.web_search = lambda q: f"WEB:{q}"
 fake.resume = lambda: "RESUME"; fake.pause_music = lambda: "PAUSE"; fake.what_is_playing = lambda: "NOWPLAYING"
+fake.random_music = lambda s="youtube": f"RANDOMMUSIC:{s}"; fake._is_playing = lambda: False
 fake.WEB_APPS = {"youtube music": "", "youtube": "", "deezer": "", "netflix": ""}
 fake._find_app = lambda n: (n, "x") if n in ("spotify", "discord", "brawlhalla") else (None, None)
 fake.WEB_APPS["youtube musique"] = ""
@@ -46,6 +47,13 @@ YT, YTM, DEF = "youtube", "youtube_music", "youtube"
 CASES = {
     # phrases réelles mal comprises avant 2.2.34 (tests/data/phrases_reelles.txt)
     "Stop la musique.": "PAUSE",
+    # journal du 19/12 : « au hasard » = un titre choisi par Jarvis (l'IA ouvrait seulement YouTube Music)
+    "Est-ce que tu peux me lancer une musique sur Youtube Musique au hasard ?": "RANDOMMUSIC:youtube_music",
+    "Mets une musique au hasard.": "RANDOMMUSIC:youtube",
+    "Joue un son aléatoire sur Spotify.": "RANDOMMUSIC:spotify",
+    # « Stopp. » (transcription) tout seul, sans musique qui joue : il se tait, sans appuyer sur lecture/pause
+    "Stopp.": "D'accord.",
+    "Stop.": "D'accord.",
     "La chanson d'avant.": "media:('previous',)",
     "Monte un peu le son.": "volume:('up', 5)",
     "baisse un peu le son": "volume:('down', 5)",
@@ -3435,9 +3443,30 @@ def test_couper_a_la_voix():
         v.stop_speech.clear(); v.trigger.clear()
         v.wake.kind = "vosk"
         v._barge_in()
-        assert not v.stop_speech.is_set(), "Vosk : pas d'écoute pendant la parole"
+        assert not v.stop_speech.is_set(), "mot de réveil Vosk et pas de détecteur « stop » : rien"
+        # « stop » (journal de Tomas du 19/12 : il fallait redire le mot de réveil) : il se tait SANS écouter la suite
+        said = iter([False, False, True])
+        v.stop_words = type("S", (), {"heard": "stop", "reset": lambda s: None,
+                                      "feed": lambda s, d, spoken="": next(said, False)})()
+        v.spoken = "Voici la météo"
+        v._barge_in()
+        assert v.stop_speech.is_set() and not v.trigger.is_set(), "« stop » coupe, sans réécouter"
     finally:
         VO.time.sleep = old_sleep
+    from jarvis import wake as WK
+    sw = WK.StopWords.__new__(WK.StopWords)
+    sw.phrases, sw.heard = ["arrête", "chut", "stop", "tais toi"], ""
+    w = lambda *ws, c=0.95: [{"word": x, "conf": c} for x in ws]
+    assert sw.judge(w("stop")) and sw.heard == "stop"
+    assert sw.judge(w("tais", "toi")) and sw.judge(w("arrête"))
+    assert not sw.judge(w("stop", "[unk]")), "une phrase qui ne fait pas QUE « stop » ne coupe pas"
+    assert not sw.judge(w("stop", c=0.5)), "trop incertain"
+    assert not sw.judge(w("stop"), "Le panneau STOP est rouge."), "Jarvis qui dit « stop » lui-même (écho)"
+    assert sw.judge(w("stop"), "Le panneau stoppe"), "« stoppe » n'est pas « stop »"
+    assert WK.stop_words(dict(config.DEFAULTS, barge_stop=False)) is None
+    assert config.DEFAULTS["barge_stop"] is True
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "wake.py"), encoding="utf-8").read()
+    assert "ensure_ascii=False" in src  # sinon Vosk ignore « arrête » (mesuré : « missing in vocabulary »)
     fake = type("V", (), {})()  # « Tester la voix » des Réglages : fausse voix sans _barge_in
     assert getattr(fake, "_barge_in", None) is None
     print("couper Jarvis à la voix OK")
@@ -3522,8 +3551,8 @@ def test_cadeau():
                 "voice": "fr-FR-HenriNeural", "personality": "complice", "address": "tu",
                 "groq_api_key": "gsk_cadeau", "gemini_api_key": "", "install_id": "pirate", "discord_owner_id": "1"}
         ok, msg = cadeau.prepare(vals, lambda m: None, desktop=d, download=fake_dl, cfg={"install_id": "pc-tomas"})
-        assert ok and "Cadeau Nico" in msg, msg
-        folder = Path(d) / "Cadeau Nico"
+        assert ok and "Jarvis-Nico" in msg, msg
+        folder = Path(d) / "Jarvis-Nico"
         assert (folder / "Jarvis-Setup.exe").exists() and (folder / "LISEZ-MOI.txt").exists()
         assert got == [cadeau.SETUP_URL] and cadeau.SETUP_URL.endswith("releases/latest/download/Jarvis-Setup.exe")
         data = json.loads((folder / "cadeau.jarvis").read_text(encoding="utf-8"))
@@ -3565,6 +3594,84 @@ def test_cadeau():
     reg = open(os.path.join(here, "jarvis", "reglages.py"), encoding="utf-8").read()
     assert "from . import cadeau" in reg
     print("cadeau : préparé, ouvert chez le proche, jamais chez soi OK")
+
+
+def test_hasard_et_stop():
+    """Journal du 19/12 : musique au hasard (vos titres déjà lancés, sinon un style), « stop » = pause seulement si
+    une musique joue, clic dans une page web sur un TEXTE = vrai clic de souris (le titre était juste encadré)."""
+    from jarvis import musique as MU, router as RT
+    played = []
+    old = MU.play_music
+    MU.play_music = lambda q, s="youtube": played.append((q, s)) or f"Je lance « {q} »."
+    try:
+        hist = ["Je lance « Sec ».", "Ok.", "Je lance « Limpide ».", "Je lance « sec ».", "Je lance « ODD »."]
+        r = MU.random_music("youtube_music", history=hist, pick=lambda c: c[-1])
+        assert played[-1] == ("ODD", "youtube_music") and r == "Au hasard : je lance « ODD ».", (played, r)
+        assert MU.random_music("youtube", history=hist, pick=lambda c: sorted(c)[0]) and played[-1][0] == "Limpide"
+        MU.random_music("youtube", history=["Je lance « Sec »."], pick=lambda c: c[0])
+        assert played[-1][0] == MU.RANDOM_STYLES[0], "moins de 3 titres connus : un style au hasard"
+    finally:
+        MU.play_music = old
+    fake_playing = fake._is_playing
+    fake._is_playing = lambda: True
+    try:
+        assert RT.route("Stop.") == "PAUSE" and RT.route("Stopp !") == "PAUSE"
+    finally:
+        fake._is_playing = fake_playing
+    assert RT.route("Mets PNL au hasard") == "play[youtube]:pnl", RT.route("Mets PNL au hasard")
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "uiclick.py"), encoding="utf-8").read()
+    assert "def mouse_first" in src and "GetParentControl" in src and "is_browser(win)" in src
+    ui = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_check.py"), encoding="utf-8").read()
+    assert "SANS RÉCOMPENSE" in ui and "TUILES FAÇON YOUTUBE MUSIC" in ui
+    print("musique au hasard, stop, clic sur un texte de page web OK")
+
+
+def test_accueil_premier_demarrage():
+    """Demande de Tomas (19/12) : au tout premier démarrage, fenêtre animée « systèmes en route » + tout ce que
+    Jarvis sait faire (Essayer = pour de vrai), lue à voix haute ; tout nouveau Jarvis, jamais après une mise à jour."""
+    from jarvis import accueil, capacites
+    from jarvis import app as A
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    cfg = dict(config.DEFAULTS, user_name="Nico", groq_api_key="gsk_x", address="tu", voice="fr-FR-DeniseNeural")
+    gift = {"name": "Nico", "message": "Profite bien !", "de": "Tomas"}
+    st = accueil.state(cfg, gift, "Hey Jarvis")
+    assert st["name"] == "Nico" and st["gift"] == {"message": "Profite bien !", "de": "Tomas"}
+    assert ["Cerveau", "Groq"] in st["lines"] and ["Voix", "Denise"] in st["lines"] and ["Mot de réveil", "« Hey Jarvis »"] in st["lines"]
+    assert len(st["domaines"]) == len(capacites.DOMAINES)
+    assert "Cliquez" not in st["aide"] and "Clique" in st["aide"], st["aide"]  # tutoiement appliqué
+    sp = accueil.speech(cfg, gift, "Hey Jarvis")
+    assert sp.startswith("Joyeux Noël, Nico ! Profite bien ! De la part de Tomas.") and "en ligne" in sp and "« stop »" in sp
+    assert "votre" not in sp and "dites" not in sp.lower(), sp
+    assert accueil.speech(dict(cfg, address="vous"), None, "Jarvis").startswith("Bienvenue, Nico.")
+    assert accueil.brain_name(dict(config.DEFAULTS, ollama_ready=True)) == "Ollama (sur ce PC)"
+    # une seule fois, et seulement pour un Jarvis tout neuf (ou ouvert depuis un cadeau)
+    saved = []
+    old_save = A.config.save
+    A.config.save = lambda c: saved.append(dict(c))
+    try:
+        def fake(fresh, gift=None, vu=False):
+            f = type("F", (), {})()
+            f.cfg = dict(config.DEFAULTS, accueil_vu=vu, classic_settings=True)
+            f._fresh, f._gift, f.calls = fresh, gift, []
+            f.root = type("R", (), {"after": lambda s, ms, fn: f.calls.append(fn)})()
+            f.show_help = lambda: None
+            return f
+        f = fake(True)
+        assert A.Jarvis._welcome(f) and f.cfg["accueil_vu"] and saved and f.calls
+        assert not A.Jarvis._welcome(f), "une seule fois"
+        assert not A.Jarvis._welcome(fake(False)), "mise à jour d'un Jarvis existant : rien"
+        assert A.Jarvis._welcome(fake(False, gift=gift, vu=True)), "cadeau : toujours"
+    finally:
+        A.config.save = old_save
+    app = open(os.path.join(here, "jarvis", "app.py"), encoding="utf-8").read()
+    assert app.index("self._fresh = not config.has_brain(self.cfg)") < app.index("self._gift = cadeau.apply(self.cfg)")
+    assert "speech(self.cfg, gift, ww)" in app
+    html = open(os.path.join(here, "jarvis", "web", "accueil.html"), encoding="utf-8").read()
+    for bout in ('api("accueil/state")', 'api("accueil/essayer"', 'api("accueil/fermer")', "SYSTÈMES EN LIGNE", "{{TOKEN}}",
+                 'id="passer"', "Joyeux Noël"):
+        assert bout in html, bout
+    assert "accueil_vu" in __import__("jarvis.reglages", fromlist=["x"]).EXPORT_SKIP
+    print("accueil du premier démarrage OK")
 
 
 def test_maj_legere():
@@ -4103,5 +4210,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_accueil_premier_demarrage(); test_hasard_et_stop()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
