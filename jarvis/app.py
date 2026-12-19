@@ -230,6 +230,10 @@ class Jarvis:
                     "lancé", "ouvert", "se lance", "fermé", "réglé", "lecture", "pause", "minuteur")))
         else:
             log.info("routeur local")
+            try:  # l'IA voit aussi ce que le routeur a fait (« tu as oublié la luminosité » juste après)
+                self.brain.note(text, reply)
+            except Exception:
+                pass
         self._remember_action(text, reply, typed)
         self.say(reply)
         feedback.check_reply(self.cfg, text, reply)

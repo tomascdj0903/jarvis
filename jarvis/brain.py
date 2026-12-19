@@ -404,6 +404,14 @@ class Brain:
             body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
         return requests.post(API_URL, timeout=30, headers=self._headers(), json=body)
 
+    def note(self, text, reply):
+        """Échange fait SANS l'IA (routeur local) : gardé dans la conversation pour que la phrase suivante ait le
+        contexte (19/12 : « volume et luminosité », puis « tu as oublié la luminosité » -> « combien ? »)."""
+        if text and reply:
+            self.history = (self.history + [{"role": "user", "content": str(text)},
+                                            {"role": "assistant",
+                                             "content": privacy.redact(str(reply)[:300], self.cfg)}])[-6:]
+
     def _call(self, messages, tools=True):
         """Ollama (IA locale) d'abord s'il tourne sur ce PC (option « ollama_first », choix de Tomas 18/12), puis Groq
         (chaque modèle Groq a son propre quota : on passe au suivant quand l'un est à court), puis Gemini (tous ses

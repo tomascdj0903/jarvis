@@ -175,5 +175,10 @@
  "descends": "SCROLL:down:#",
  "encore": "SCROLL:down:#",
  "remonte un peu": "SCROLL:up:#",
- "tout en haut": "SCROLL:top:#"
+ "tout en haut": "SCROLL:top:#",
+ "Mets le son au maximum et la luminosité au maximum.": "VOL### LUM###",
+ "Mets la luminosité à 50 et le volume à 30.": "LUM## VOL##",
+ "Monte le son à fond et la luminosité aussi.": "VOL### LUM###",
+ "Envoie les 5 dernières lignes et des 5 dernières lignes dans les rapports d'erreur.": "D'accord, je n'envoie rien.",
+ "Alors je veux que tu envoies notre discussion là, dans le rapport.": "D'accord, je n'envoie rien."
 }

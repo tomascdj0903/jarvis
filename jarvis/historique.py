@@ -47,6 +47,15 @@ def _read_lines():
         return []
 
 
+def last_exchanges(n=5) -> str:
+    """Les n derniers échanges « Vous : … / Jarvis : … » (secrets déjà masqués à l'enregistrement)."""
+    out = []
+    for it in _read_lines()[-n:]:
+        out.append(f"{it.get('t', '')[11:16]} Vous{SOURCES.get(it.get('src'), '')} : {it.get('req', '')}")
+        out.append(f"      Jarvis : {it.get('rep', '')}")
+    return "\n".join(out)
+
+
 def clear() -> str:
     with _lock:
         try:

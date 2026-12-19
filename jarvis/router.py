@@ -129,12 +129,14 @@ def _journal(m):
     ask = getattr(route, "confirm", None) or (lambda q: False)
     if not ask("J'envoie les dernières lignes de mon journal, sans tes secrets, pour signaler le problème ?"):
         return "D'accord, je n'envoie rien."
-    return feedback.send_journal(config.load(), "signalé à la voix")[1]
+    return feedback.send_journal(config.load(), "signalé à la voix", conversation=_mod("historique").last_exchanges(5))[1]
 
 
 # journal d'erreurs : « écris dans le journal d'erreurs que… », « regarde ton journal », « signale un bug »
 JOURNAL_ANY = re.compile(
-    r"\b(journal|logs?|rapport)( d'| des | de | d )?(erreurs?|bugs?|beugs?|problemes?)\b|"
+    r"\b(journal|logs?|rapports?)( d'| des | de | d )?(erreurs?|bugs?|beugs?|problemes?)\b|"
+    r"\b(envoie|envoies|envoyer|envoi|mets|mettre|ecris|ecrire|ajoute|note|transmets)\b.*\b(dans|au|a) (le |les |ton |mon |tes )?(rapports?|journal|journaux)\b|"
+    r"\b(envoie|envoies|envoyer|transmets|partage)\b.*\bnotre (discussion|conversation|echange)\b|"
     r"\b(signale|signaler|rapporte|remonte)( moi)? (un |une |le |la |ce |cette |l'|les |des )?(probleme|bug|beug|souci|erreur)s?\b|"
     r"^(il y a|j'ai|t'as|tu as) (un |une |encore un |encore une )?(bug|beug|probleme|erreur) avec (toi|jarvis)$|"
     r"^(envoie|envoi|transmets|partage)( moi)? (ton |mon |le )?(journal|log|logs|rapport)$|"
@@ -150,9 +152,10 @@ def _journal_cmd(text: str, t: str):
     m = re.search(r"(?:\bque\b|\bqu'|:)\s*(.+)$", text)
     msg = (m.group(1) if m else text).strip()
     ask = getattr(route, "confirm", None) or (lambda q: False)
-    if not ask("J'envoie les dernières lignes de mon journal, sans tes secrets, pour signaler le problème ?"):
+    if not ask("J'envoie mon journal et nos derniers échanges, sans tes secrets, pour signaler le problème ?"):
         return "D'accord, je n'envoie rien."
-    return feedback.send_journal(config.load(), msg)[1]
+    # nos 5 derniers échanges (déjà masqués par l'historique) : demandé par Tomas le 19/12, même sans « journal détaillé »
+    return feedback.send_journal(config.load(), msg, conversation=_mod("historique").last_exchanges(5))[1]
 
 
 # « encore » / « un peu plus » : refait le dernier défilement (idée reprise de Freefall), dans les 20 secondes
@@ -686,6 +689,15 @@ def route(text: str):
     except Exception:
         import logging
         logging.getLogger("jarvis").exception("trajet")
+    if re.search(r"\b(son|volume|luminosite|lumiere)\b", t):  # « au maximum », « à fond » = 100
+        t = re.sub(r"\b(au maximum|au maxi|au max|a fond|a donf|a cent pour cent)\b", "a 100", t)
+    multi = _multi(t)  # « mets le volume à 100 et la luminosité à 100 » : chaque ordre est fait
+    if multi is not None:
+        return multi
+    return _rules(t)
+
+
+def _rules(t):
     for pat, fn in RULES:
         m = re.search(pat, t)
         if m:
@@ -696,6 +708,47 @@ def route(text: str):
             if res is not None:
                 return res
     return None
+
+
+MULTI_VERBS = ("mets", "met", "regle", "monte", "baisse", "passe", "augmente", "diminue", "ouvre", "lance", "ferme",
+               "coupe", "remets")
+
+
+def _multi(t):
+    """Plusieurs ordres dans une phrase (journal de Tomas du 19/12 : « volume à 100 et luminosité à 100 », seul le
+    volume était fait). Découpé seulement si CHAQUE morceau est un ordre connu ; « la luminosité » reprend le verbe
+    du 1er morceau, « … aussi » reprend sa valeur. Sinon : phrase traitée en entier comme avant."""
+    sep = re.search(r",? (?:et puis|et ensuite|puis|ensuite|et) ", t)
+    if not sep:
+        return None
+    for pat, fn in RULES:  # une règle faite pour la phrase entière (« ouvre YouTube et mets PNL ») passe d'abord,
+        m = re.search(pat, t)  # sauf la musique générale « mets … » (« mets le son au max et la luminosité… »)
+        if m:
+            if m.start() <= sep.start() and m.end() >= sep.end() and not pat.startswith("^(?P<verb>mets|joue"):
+                return None
+            break
+    parts = [p.strip() for p in re.split(r",? (?:et puis|et ensuite|puis|ensuite|et) ", t) if p.strip()]
+    if len(parts) < 2 or len(parts) > 4:
+        return None
+    verb = parts[0].split()[0]
+    value = re.search(r"\b(a|au|sur) \d{1,3}\b", parts[0])
+    fixed = [parts[0]]
+    for p in parts[1:]:
+        if verb in MULTI_VERBS and re.match(r"(la|le|les|l'|du|de la|des|mon|ma|mes) ", p):
+            p = f"{verb} {p}"
+        if re.search(r"\b(aussi|pareil|egalement)$", p) and value and not re.search(r"\d", p):
+            p = re.sub(r"\s*\b(aussi|pareil|egalement)$", "", p) + " " + value.group(0)
+        fixed.append(p)
+    found = []
+    for p in fixed:
+        hit = next(((pat, fn) for pat, fn in RULES if re.search(pat, p)), None)
+        if not hit:
+            return None
+        found.append(p)
+    out = [_rules(p) for p in found]
+    if any(r is None for r in out):
+        return " ".join(r for r in out if r) or None
+    return " ".join(out)
 
 
 def looks_like_command(text: str) -> bool:

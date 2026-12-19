@@ -82,6 +82,11 @@ CASES = {
     "mets le volume à 30 %": "VOL30",
     "règle la luminosité à 20%": "LUM20",
     "Règle le son de mon ordinateur à 70 et la luminosité à 20%.": "VOL70 LUM20",
+    # journal de Tomas du 19/12 : plusieurs ordres dans une phrase, un seul était fait
+    "Mets le son au maximum et la luminosité au maximum.": "VOL100 LUM100",
+    "Mets la luminosité à 50 et le volume à 30.": "LUM50 VOL30",
+    "Monte le son à fond et la luminosité aussi.": "VOL100 LUM100",
+    "Ouvre Discord et mets le volume à 50.": "open:discord VOL50",
     # applis / sites (nom exact)
     "lance Spotify": "open:spotify",
     "lance YouTube Music": "open:youtube music",
@@ -3258,6 +3263,41 @@ def test_bienvenue_verre():
     print("« ce que je sais faire » en verre OK")
 
 
+def test_journal_du_19():
+    """Journal de Tomas du 19/12 : « dans les rapports d'erreur » / « envoie notre discussion dans le rapport » pas
+    compris ; il voulait nos derniers échanges dans le rapport ; après un ordre fait sans l'IA, l'IA n'en savait rien."""
+    import tempfile
+    from pathlib import Path
+    from jarvis import feedback as F, router as RT, historique as H, brain
+    tmp = Path(tempfile.mkdtemp())
+    old_file, H.FILE = H.FILE, tmp / "historique.jsonl"
+    sent = []
+    old_post = F.requests.post
+    F.requests.post = lambda url, json=None, **k: sent.append(json) or type("R", (), {"status_code": 201})()
+    try:
+        H.add("Mets le volume à 100 et la luminosité à 100.", "Volume réglé à 100 %. Luminosité réglée à 100 %.")
+        H.add("Tu as oublié la luminosité.", "Combien ?")
+        RT.route.confirm = lambda q: True
+        for ph in ("Envoie les 5 dernières lignes et des 5 dernières lignes dans les rapports d'erreur.",
+                   "Alors je veux que tu envoies notre discussion là, dans le rapport.",
+                   "Est-ce que tu peux envoyer des erreurs dans le journal d'erreur ?"):
+            assert RT.route(ph).startswith("Journal envoyé"), ph
+        d = sent[0]["detail"]
+        assert d.startswith("== nos derniers échanges ==") and "Tu as oublié la luminosité." in d and "Combien ?" in d, d[:300]
+        assert len(d) <= 11000
+    finally:
+        F.requests.post = old_post
+        H.FILE = old_file
+        RT.route.confirm = None
+    b = brain.Brain(dict(config.DEFAULTS, groq_api_key="g"), print, lambda q: True)
+    b.note("Mets le volume à 100.", "Volume réglé à 100 %.")
+    assert b.history[-2]["content"] == "Mets le volume à 100." and b.history[-1]["role"] == "assistant"
+    for i in range(10):
+        b.note(f"q{i}", "r")
+    assert len(b.history) == 6
+    print("journal du 19/12 (plusieurs ordres, rapport, contexte) OK")
+
+
 def test_journal_musique_ecole():
     """Journal du 18/12 (Tomas) : « mets ça dans le journal des erreurs » lançait une musique YouTube, « écris dans le
     journal d'erreurs » tapait le texte, l'adresse de l'école enregistrée n'était pas trouvée, « combien de dossiers
@@ -3279,7 +3319,7 @@ def test_journal_musique_ecole():
                                encoding="utf-8")
     sent = []
     old_send = F.send_journal
-    F.send_journal = lambda cfg, msg="": sent.append(msg) or (True, "Journal envoyé, merci !")
+    F.send_journal = lambda cfg, msg="", conversation="": sent.append(msg) or (True, "Journal envoyé, merci !")
     try:
         RT.route.confirm = lambda q: True
         for ph in ("mets ça dans le journal des erreurs", "écris dans le journal d'erreurs que la musique se lance toute seule",
@@ -3662,5 +3702,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

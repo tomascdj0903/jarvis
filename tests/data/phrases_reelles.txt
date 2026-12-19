@@ -178,3 +178,8 @@ descends
 encore
 remonte un peu
 tout en haut
+Mets le son au maximum et la luminosité au maximum.
+Mets la luminosité à 50 et le volume à 30.
+Monte le son à fond et la luminosité aussi.
+Envoie les 5 dernières lignes et des 5 dernières lignes dans les rapports d'erreur.
+Alors je veux que tu envoies notre discussion là, dans le rapport.

@@ -241,11 +241,14 @@ def journal_text(limit=11000) -> str:
     return text[-limit:]
 
 
-def send_journal(cfg, message="") -> tuple[bool, str]:
-    """Envoie le journal masqué tout de suite (demandé par l'utilisateur, donc même si l'envoi automatique est coupé)."""
+def send_journal(cfg, message="", conversation="") -> tuple[bool, str]:
+    """Envoie le journal masqué tout de suite (demandé par l'utilisateur, donc même si l'envoi automatique est coupé).
+    conversation : nos derniers échanges, mis EN TÊTE (lisibles même si « journal détaillé » est décoché)."""
+    conv = mask(conversation or "")[:3000]
+    detail = (f"== nos derniers échanges ==\n{conv}\n" if conv else "") + journal_text(11000 - len(conv) - 40)
     body = {"install_id": _install_id(cfg), "version": __version__, "kind": "journal",
             "signature": "journal:" + datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "phrase": mask(message)[:300] or "(pas de message)", "detail": journal_text(), "occurrences": 1}
+            "phrase": mask(message)[:300] or "(pas de message)", "detail": detail, "occurrences": 1}
     try:
         r = requests.post(URL, json=body, timeout=15,
                           headers={"apikey": KEY, "Authorization": f"Bearer {KEY}", "Prefer": "return=minimal"})
