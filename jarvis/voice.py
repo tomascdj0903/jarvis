@@ -249,6 +249,9 @@ class Voice:
             finally:
                 ready.put(None)
         threading.Thread(target=produce, daemon=True).start()
+        barge = getattr(self, "_barge_in", None)  # absent des fausses voix de « Tester la voix »
+        if barge and self.cfg.get("barge_in", True):
+            threading.Thread(target=barge, daemon=True).start()
         try:
             first = True
             while True:
@@ -279,6 +282,36 @@ class Voice:
         finally:
             self.speaking.clear()
             self.on_state("idle")
+
+    def barge_threshold(self):
+        """Seuil plus strict que le réveil normal : la voix de Jarvis dans les haut-parleurs ne doit pas le couper."""
+        return max(0.6, float(self.cfg.get("wake_threshold", 0.35)) * 1.6)
+
+    def _barge_in(self):
+        """Pendant que Jarvis parle : le mot de réveil (« Hey Jarvis ») le coupe et il écoute la suite (comme Échap
+        deux fois, mais à la voix). openWakeWord seulement (Vosk est trop lent pour ça) ; au moindre souci : rien."""
+        w = getattr(self, "wake", None)
+        if w is None or getattr(w, "kind", "") != "oww" or getattr(self, "stream", None) is not None:
+            return
+        try:
+            w.reset()
+            thr = self.barge_threshold()
+            with self._open() as st:
+                time.sleep(0.4)  # le tout début de la voix (souvent le plus fort) n'est pas écouté
+                while self.speaking.is_set() and not self.stop_speech.is_set():
+                    data, _ = st.read(CHUNK)
+                    if w.feed(data[:, 0]) >= thr:
+                        log.info("voix coupée par le mot de réveil")
+                        self.stop_speech.set()
+                        self.trigger.set()  # la boucle d'écoute repart tout de suite, sans redire le mot
+                        break
+        except Exception as e:
+            log.info("écoute pendant la parole impossible : %s", e)
+        finally:
+            try:
+                w.reset()
+            except Exception:
+                pass
 
     def beep(self):
         """Bip en arrière-plan : on n'attend pas la fin du son pour écouter."""
