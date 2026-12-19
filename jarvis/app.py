@@ -224,6 +224,11 @@ class Jarvis:
         if reply is None:
             from .repliques import strip_filler
             reply = strip_filler(self.brain.ask(text))  # jamais de « Que puis-je faire d'autre ? »
+            try:  # « je n'ai pas compris » : 2 phrases proches que Jarvis sait faire
+                from .capacites import with_suggestions
+                reply = with_suggestions(text, reply)
+            except Exception:
+                pass
             # une question ou une discussion appelle souvent une suite : on réécoute brièvement
             follow_up = not typed and self.cfg.get("conversation_mode", True) and (
                 reply.rstrip().endswith("?") or not any(k in reply.lower() for k in (

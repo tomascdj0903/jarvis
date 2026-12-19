@@ -112,3 +112,34 @@ def show(root):
     from .settings import front_then_normal
     front_then_normal(w)  # devant à l'ouverture, puis fenêtre normale
     return w
+
+
+UNCLEAR = __import__("re").compile(r"(?i)\b(pas compris|pas saisi|pas bien compris|reformuler|répéter ta|répéter votre|"
+                                   r"je ne vois pas ce que|je ne sais pas ce que (tu|vous) veu)")
+_STOP = {"le", "la", "les", "un", "une", "des", "de", "du", "à", "a", "au", "et", "est", "ce", "ça", "ca", "mon", "ma",
+         "mes", "je", "tu", "il", "me", "moi", "que", "qui", "en", "sur", "dans", "pour", "pas", "ne", "y"}
+
+
+def suggestions(text, n=2) -> list:
+    """Exemples de « Ce que je sais faire » les plus proches de la phrase (mots en commun, puis ressemblance)."""
+    import difflib
+    import re
+    words = {w for w in re.findall(r"[a-zà-ÿ']+", text.lower()) if w not in _STOP and len(w) > 2}
+    scored = []
+    for _, ex in DOMAINES:
+        for e in ex:
+            ew = {w for w in re.findall(r"[a-zà-ÿ']+", e.lower()) if w not in _STOP and len(w) > 2}
+            common = sum(1 for w in words for x in ew if w[:5] == x[:5])
+            scored.append((common, difflib.SequenceMatcher(None, text.lower(), e.lower()).ratio(), e))
+    scored.sort(reverse=True)
+    return [re.sub(r"\s*\(.*?\)", "", e) for c, r, e in scored[:n] if c > 0 or r > 0.45]
+
+
+def with_suggestions(text, reply) -> str:
+    """Réponse « pas compris » de l'IA : on propose 2 phrases que Jarvis sait faire (audit point 5)."""
+    if not reply or not UNCLEAR.search(reply) or "Par exemple" in reply:
+        return reply
+    ex = suggestions(text)
+    if not ex:
+        return reply + " Dites « aide » pour voir ce que je sais faire."
+    return reply.rstrip() + " Par exemple : " + " ou ".join(f"« {e} »" for e in ex) + "."

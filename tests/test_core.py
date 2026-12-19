@@ -3393,6 +3393,19 @@ def test_export_reglages():
     print("export / import des réglages (sans clés) OK")
 
 
+def test_propositions_incompris():
+    """Audit point 5 : quand l'IA répond « pas compris », Jarvis propose 2 phrases proches qu'il sait faire."""
+    from jarvis.capacites import with_suggestions as W
+    r = W("Envoie un truc à Léa sur Discord", "Je n'ai pas compris ce que tu veux.")
+    assert "Par exemple : « " in r and "Discord" in r, r
+    assert "(" not in W("Mets la lumière de l'écran plus forte", "J'ai pas compris.")
+    assert W("blablabla zorg", "Pas compris.").endswith("« aide » pour voir ce que je sais faire.")
+    assert W("ouvre discord", "Discord ouvert.") == "Discord ouvert."
+    app = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    assert "reply = with_suggestions(text, reply)" in app
+    print("propositions quand Jarvis ne comprend pas OK")
+
+
 def test_journal_du_19():
     """Journal de Tomas du 19/12 : « dans les rapports d'erreur » / « envoie notre discussion dans le rapport » pas
     compris ; il voulait nos derniers échanges dans le rapport ; après un ordre fait sans l'IA, l'IA n'en savait rien."""
@@ -3832,5 +3845,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
