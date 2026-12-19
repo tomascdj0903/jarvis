@@ -282,6 +282,26 @@ class Brain:
         self.history = []
         self.on_status = None  # l'orbe : « réfléchit » (l'IA) / « action » (un outil tourne)
         self.tools = TOOLS     # outils envoyés à l'IA pour la demande en cours (voir pick_tools)
+        try:  # musique mal entendue : l'IA propose des hypothèses, vérifiées dans le catalogue YouTube (musique.py)
+            from . import musique
+            musique.HYPOTHESES["fn"] = self.hypotheses
+        except Exception:
+            pass
+
+    HYPO_PROMPT = ("Une demande de musique a été transcrite depuis la voix et a pu être MAL ENTENDUE (sons proches, "
+                   "noms d'artistes déformés). Donne jusqu'à 4 choses que la personne a pu vraiment dire : des artistes "
+                   "et titres qui EXISTENT, au format « Artiste - Titre » ou l'artiste seul, du plus probable au moins "
+                   "probable. Une par ligne, sans numéro, sans rien d'autre.")
+
+    def hypotheses(self, heard: str) -> list:
+        """« mets en gel, balance tout quoi » -> ["Angèle - Balance ton quoi", …] (une seule petite requête, sans outil)."""
+        msg = self._call([{"role": "system", "content": self.HYPO_PROMPT}, {"role": "user", "content": heard}], tools=False)
+        out = []
+        for line in (msg.get("content") or "").splitlines():
+            line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip("«»\"' ")
+            if 1 < len(line) <= 80:
+                out.append(line)
+        return out[:4]
 
     # ce que l'orbe affiche pendant qu'un outil tourne
     STATUS = {"open_app": "ouvre l'appli", "close_app": "ferme l'appli", "play_music": "lance la musique",

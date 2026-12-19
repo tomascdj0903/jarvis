@@ -41,7 +41,7 @@ def correct_query(query: str) -> str:
     return query
 
 
-FOUND = {"title": ""}  # titre de la dernière vidéo trouvée (dit à la personne : elle voit ce qui a été compris)
+FOUND = {"title": "", "owner": ""}  # titre de la dernière vidéo trouvée (dit à la personne : elle voit ce qui a été compris)
 JUNK = re.compile(r"\s*[\(\[][^\)\]]*(clip|offici|video|vidéo|audio|lyric|parole|visuali|hd|4k|live)[^\)\]]*[\)\]]", re.I)
 
 
@@ -52,7 +52,14 @@ def clean_title(title: str) -> str:
 
 
 def _youtube_id(query: str):
-    """Meilleure vidéo pour la requête : on compare les titres au lieu de prendre le 1er résultat (pub, mix…)."""
+    """Meilleure vidéo pour la requête (id), et son titre dans FOUND."""
+    vid, title, owner = _youtube_search(query)
+    FOUND["title"], FOUND["owner"] = clean_title(title), owner
+    return vid
+
+
+def _youtube_search(query: str):
+    """(id, titre, chaîne) de la meilleure vidéo : on compare les titres au lieu de prendre le 1er résultat (pub, mix…)."""
     import json, re, urllib.parse
     import requests
     html = requests.get("https://www.youtube.com/results?search_query=" + urllib.parse.quote(query),
@@ -79,8 +86,7 @@ def _youtube_id(query: str):
             pass
     if not cands:
         f = re.search(r'"videoId":"([\w-]{11})"', html)
-        FOUND["title"] = ""
-        return f.group(1) if f else None
+        return (f.group(1) if f else None), "", ""
     words = [w for w in core._norm_txt(query).split() if w not in ("audio", "clip", "officiel", "de", "la", "le")]
 
     def score(c):
@@ -88,8 +94,74 @@ def _youtube_id(query: str):
         hit = sum(1 for w in words if w in t)
         return (hit, -cands.index(c))
     best = max(cands[:12], key=score)
-    FOUND["title"] = clean_title(best[1])
-    return best[0]
+    return best[0], best[1], best[2]
+
+
+# ---------- vérification par le catalogue (idée de Tomas, 19/12) ----------
+# Quand le titre trouvé ressemble mal à ce qui a été entendu (« mets en gel, balance tout quoi »), l'IA propose ce que
+# la personne a pu vouloir dire, chaque hypothèse est cherchée sur YouTube EN MÊME TEMPS, et on garde celle qui
+# correspond le mieux à un VRAI morceau. Le juge, c'est le catalogue, pas l'IA.
+HYPOTHESES = {"fn": None}  # fonction(entendu) -> [hypothèses], fournie par brain.Brain
+SURE = 0.6  # au moins 60 % des mots entendus dans le titre trouvé : pas de doute, rien de plus
+_STOP = {"de", "du", "des", "la", "le", "les", "l", "d", "un", "une", "et", "feat", "ft", "audio", "clip", "officiel",
+         "musique", "chanson", "son", "titre", "mets", "lance", "joue", "moi", "the"}
+
+
+def _words(text: str):
+    import unicodedata
+    low = "".join(c for c in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(c) != "Mn")
+    return re.sub(r"[^a-z0-9]+", " ", low).split()
+
+
+def match_score(heard: str, title: str, owner: str = "") -> float:
+    """Part des mots entendus qu'on retrouve dans le titre + la chaîne de la vidéo (0 à 1)."""
+    words = [w for w in _words(heard) if w not in _STOP]
+    found = set(_words(f"{title} {owner}"))
+    return sum(1 for w in words if w in found) / len(words) if words else 1.0
+
+
+def sounds_like(heard: str, title: str) -> float:
+    """Ressemblance des sons entre ce qui a été entendu et un vrai titre (0 à 1), espaces et accents ignorés :
+    « en gel balance tout quoi » ~ « Angèle - Balance Ton Quoi »."""
+    import difflib
+    a = "".join(w for w in _words(heard) if w not in ("mets", "lance", "joue", "moi"))
+    b = "".join(_words(clean_title(title)))
+    return difflib.SequenceMatcher(None, a, b).ratio() if a and b else 0.0
+
+
+def best_hypothesis(heard: str, score_now: float, search=None, propose=None):
+    """La meilleure hypothèse vérifiée dans le catalogue : (requête, id, titre, chaîne, score) ou None."""
+    import concurrent.futures as cf
+    propose = propose or HYPOTHESES["fn"]
+    if not propose:
+        return None
+    try:
+        hyps = [h.strip() for h in propose(heard) if h and h.strip()][:4]
+    except Exception as e:
+        log.warning("hypothèses musique : %s", e)
+        return None
+    hyps = [h for h in dict.fromkeys(hyps) if h.lower() != heard.lower()]
+    if not hyps:
+        return None
+    search = search or _youtube_search
+    with cf.ThreadPoolExecutor(max_workers=len(hyps)) as ex:  # toutes cherchées en même temps (~1 s)
+        found = list(ex.map(lambda h: (h, *_safe(search, h)), hyps))
+    # un VRAI morceau trouvé pour l'hypothèse (le titre colle à l'hypothèse), et qui SONNE comme ce qui a été entendu
+    scored = [(match_score(h, t, o), sounds_like(heard, t), h, v, t, o) for h, v, t, o in found if v]
+    scored = [x for x in scored if x[0] >= SURE]
+    if not scored:
+        return None
+    m, snd, h, v, t, o = max(scored, key=lambda x: (x[1], x[0]))
+    log.info("musique : « %s » douteux (%.0f %%), hypothèses %s -> « %s » (ressemblance %.0f %%)", heard,
+             score_now * 100, [x[2] for x in scored], h, snd * 100)
+    return (h, v, t, o, m) if snd >= 0.5 else None
+
+
+def _safe(search, h):
+    try:
+        return search(h)
+    except Exception:
+        return None, "", ""
 
 
 def _deezer_track(query: str):
@@ -285,6 +357,13 @@ def play_music(query: str, service: str = "youtube") -> str:
                 if vid:
                     query = q
                     break
+            if FOUND["title"]:  # le titre trouvé ressemble mal à ce qui a été entendu : on vérifie d'autres hypothèses
+                now = match_score(query, FOUND["title"], FOUND.get("owner", ""))
+                if now < SURE:
+                    better = best_hypothesis(query, now)
+                    if better:
+                        query, vid, title, owner, _ = better
+                        FOUND["title"], FOUND["owner"] = clean_title(title), owner
             if not vid:
                 return f"Rien trouvé pour « {query} »."
             said = FOUND["title"] or query  # le VRAI titre trouvé : « en gel balance tout quoi » -> « Angèle - Balance Ton Quoi »
@@ -361,7 +440,21 @@ def is_music_phrase(text: str) -> bool:
     return bool(MUSIC_WORDS.search(low))
 
 
-def watch(query: str, front=None, click=None, typer=None, opener=None):
+def _bring_front(hwnd) -> bool:
+    if os.name != "nt":
+        return True
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)
+    core._force_front(hwnd)
+    time.sleep(0.5)
+    return user32.GetForegroundWindow() == hwnd
+
+
+def _is_front(hwnd) -> bool:
+    return os.name != "nt" or user32.GetForegroundWindow() == hwnd
+
+
+def watch(query: str, front=None, click=None, typer=None, opener=None, focus=None, is_front=None):
     """Cherche une série / un film DANS le service ouvert (Netflix : adresse de recherche ; les autres : bouton
     « Recherche » de la page, puis le titre tapé). Renvoie la phrase à dire, ou None si aucun service n'est devant."""
     import urllib.parse
@@ -374,11 +467,7 @@ def watch(query: str, front=None, click=None, typer=None, opener=None):
     if name == "Netflix":
         (opener or core.open_url)("https://www.netflix.com/search?q=" + urllib.parse.quote(q))
         return f"Je cherche « {q} » sur Netflix."
-    if os.name == "nt":
-        if user32.IsIconic(hwnd):
-            user32.ShowWindow(hwnd, 9)
-        core._force_front(hwnd)
-        time.sleep(0.5)
+    (focus or _bring_front)(hwnd)
     if click is None:
         from . import uiclick
         click = uiclick.click
@@ -393,7 +482,7 @@ def watch(query: str, front=None, click=None, typer=None, opener=None):
     if not done:
         return f"Je n'ai pas trouvé la recherche de {name} : clique sur la loupe, puis redis-moi « {q} »."
     time.sleep(1.5)  # le champ de recherche s'ouvre
-    if os.name == "nt" and user32.GetForegroundWindow() != hwnd:
+    if not (is_front or _is_front)(hwnd):
         return f"Recherche de {name} ouverte : tape « {q} »."  # jamais de frappe dans une autre fenêtre
     (typer or core.type_text)(q, submit=True)
     log.info("recherche dans %s : %s", name, q)

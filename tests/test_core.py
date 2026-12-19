@@ -3889,11 +3889,15 @@ def test_simpsons_et_vrai_titre():
     r = M.watch("le film Vaiana", ("Netflix", 3), opener=opened.append)
     assert r == "Je cherche « Vaiana » sur Netflix." and opened == ["https://www.netflix.com/search?q=Vaiana"], (r, opened)
     r = M.watch("les Simpsons", ("Disney+", 2), click=lambda t: clicks.append(t) or (t == "Recherche" and "Clic sur « RECHERCHE »"),
-                typer=lambda q, submit=False: typed.append((q, submit)))
+                typer=lambda q, submit=False: typed.append((q, submit)), focus=lambda h: True, is_front=lambda h: True)
     assert r == "Je cherche « les Simpsons » sur Disney+." and typed == [("les Simpsons", True)] and clicks == ["Recherche"], r
-    r = M.watch("la série Bluey", ("Disney+", 2), click=lambda t: None, typer=lambda q, submit=False: 1 / 0)
+    r = M.watch("la série Bluey", ("Disney+", 2), click=lambda t: None, typer=lambda q, submit=False: 1 / 0,
+                focus=lambda h: True)
     assert "loupe" in r and "Bluey" in r, r  # bouton introuvable : jamais de frappe à l'aveugle
-    assert M.watch("x", None) is None or M.video_front() is not None
+    # la fenêtre a changé entre-temps : jamais de frappe dans une autre fenêtre
+    r = M.watch("Bluey", ("Disney+", 2), click=lambda t: "ok", typer=lambda q, submit=False: 1 / 0,
+                focus=lambda h: True, is_front=lambda h: False)
+    assert "tape « Bluey »" in r, r
     # l'IA (play_music) passe aussi par là
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "brain.py"), encoding="utf-8").read()
     assert '"play_music": lambda: self._play_or_watch(a, args["query"])' in src and "a.watch(query, front)" in src
@@ -3941,6 +3945,61 @@ def test_simpsons_et_vrai_titre():
                 missing += [f"{f}: {n}" for n in set(_re.findall(pat, code)) if n not in known and n != "py"]
     assert not missing, missing
     print("séries sur Disney+ / Netflix, vrai titre annoncé OK")
+
+
+def test_verification_catalogue():
+    """Idée de Tomas (19/12) : plusieurs hypothèses, la plus probable gagne. Le juge = le VRAI catalogue (YouTube) :
+    « mets en gel, balance tout quoi » -> l'IA propose, chaque hypothèse est cherchée en même temps, on garde celle qui
+    colle à un vrai morceau. Seulement quand Jarvis doute (titre trouvé qui ressemble mal à ce qui a été entendu)."""
+    import importlib
+    M = importlib.import_module("jarvis.musique")
+    assert M.match_score("Danyl Désolé", "Danyl - Désolé", "Danyl") == 1.0
+    assert M.match_score("en gel balance tout quoi", "Engel - Le grand balancier", "Engel") < M.SURE
+    assert M.match_score("Angèle Balance ton quoi", "Angèle - Balance Ton Quoi", "Angèle") == 1.0
+    catalog = {"en gel balance tout quoi": ("v0", "Engel - Le grand balancier", "Engel TV"),
+               "Angèle - Balance ton quoi": ("v1", "Angèle - Balance Ton Quoi [Clip Officiel]", "Angèle"),
+               "Angel - Balance": ("v2", "Angel Balance Remix", "DJ X"),
+               "Tif et SDM - Hélas": ("v3", "Tiakola - Hélas", "Tiakola")}
+    search = lambda q: catalog.get(q, (None, "", ""))
+    got = M.best_hypothesis("en gel balance tout quoi", 0.2, search=search,
+                            propose=lambda h: ["Angel - Balance", "Angèle - Balance ton quoi", "Tif et SDM - Hélas"])
+    assert got and got[0] == "Angèle - Balance ton quoi" and got[1] == "v1", got
+    # aucune hypothèse ne colle mieux : on garde ce qu'on avait (pas de choix au hasard)
+    assert M.best_hypothesis("xyz", 0.5, search=search, propose=lambda h: ["Angel - Balance"]) is None
+    assert M.best_hypothesis("xyz", 0.2, search=search, propose=None) is None or M.HYPOTHESES["fn"] is not None
+    assert M.best_hypothesis("xyz", 0.2, search=search, propose=lambda h: 1 / 0) is None  # IA en panne : on continue
+    # dans play_music : seulement quand le premier titre trouvé ressemble mal (sinon : aucune requête de plus)
+    saved = {k: getattr(M, k) for k in ("_youtube_search", "resolve_song", "correct_query", "open_in_installed_app",
+                                         "_ytm_play_in_window", "_autoplay", "_silence_others")}
+    real_open, real_fn = M.core.open_url, M.HYPOTHESES["fn"]
+    asked = []
+    try:
+        M._youtube_search = search
+        M.resolve_song = M.correct_query = lambda q: q
+        M.open_in_installed_app = lambda n, u: False
+        M._ytm_play_in_window = lambda q: False
+        M._autoplay = lambda *a, **k: None
+        M._silence_others = lambda: set()
+        M.core.open_url = lambda u: None
+        M.HYPOTHESES["fn"] = lambda h: asked.append(h) or ["Angèle - Balance ton quoi"]
+        assert M.play_music("en gel balance tout quoi", "youtube") == "Je lance « Angèle - Balance Ton Quoi »."
+        assert asked == ["en gel balance tout quoi"]
+        catalog["Danyl"] = ("v9", "Danyl - Désolé", "Danyl")
+        asked.clear()
+        assert M.play_music("Danyl", "youtube") == "Je lance « Danyl - Désolé »." and asked == []  # sûr : pas d'IA
+    finally:
+        for k, v in saved.items():
+            setattr(M, k, v)
+        M.core.open_url, M.HYPOTHESES["fn"] = real_open, real_fn
+    # l'IA propose avec une petite requête sans outil ; réponse nettoyée (puces, numéros, guillemets)
+    import types as _ty
+    from jarvis import brain as B
+    fakeb = _ty.SimpleNamespace(HYPO_PROMPT=B.Brain.HYPO_PROMPT,
+                                _call=lambda m, tools=True: {"content": "1. Angèle - Balance ton quoi\n- « Angèle »\n\n• Tif - Hélas\nx"})
+    assert B.Brain.hypotheses(fakeb, "en gel") == ["Angèle - Balance ton quoi", "Angèle", "Tif - Hélas"]
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "brain.py"), encoding="utf-8").read()
+    assert 'musique.HYPOTHESES["fn"] = self.hypotheses' in src
+    print("vérification par le catalogue (hypothèses de la musique mal entendue) OK")
 
 
 def test_hasard_et_stop():
@@ -4586,5 +4645,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
