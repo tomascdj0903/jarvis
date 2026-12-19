@@ -1,0 +1,47 @@
+name: Reproductibilité du paquet léger
+
+# Deux constructions identiques en parallèle : la liste des bibliothèques (deps.lst) doit être la même, sinon les
+# mises à jour légères (code seul) ne servent jamais. Lancé seulement quand ce fichier ou paquet_leger.py change.
+on:
+  push:
+    branches-ignore: [main]
+    paths: [".github/workflows/repro.yml", "installer/paquet_leger.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        essai: [a, b]
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+      - name: Dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip uninstall -y onnxruntime
+          pip install onnxruntime-directml
+          python -c "import openwakeword.utils as u; u.download_models(['hey_jarvis','alexa','hey_mycroft'])"
+      - name: Construire Jarvis.exe
+        shell: pwsh
+        run: |
+          $oww = (python -c "import openwakeword,os;print(os.path.dirname(openwakeword.__file__))").Trim()
+          pyinstaller --noconfirm --clean --windowed --name Jarvis `
+            --icon assets\jarvis.ico --add-data "assets;assets" --add-data "jarvis/web;jarvis/web" --add-data "$oww;openwakeword" `
+            --collect-all onnxruntime --collect-all winrt --collect-all edge_tts --collect-all sounddevice --collect-all uiautomation --collect-all vosk --collect-all webview --collect-all pythonnet --collect-all clr_loader --collect-submodules comtypes `
+            --hidden-import pystray._win32 --collect-submodules jarvis run_jarvis.py
+      - name: Liste des bibliothèques
+        shell: pwsh
+        run: |
+          python installer/paquet_leger.py dist\Jarvis .
+          Get-Content dist\Jarvis\deps.lst | ForEach-Object { "LST " + $_ }
