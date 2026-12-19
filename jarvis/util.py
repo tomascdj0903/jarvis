@@ -65,6 +65,16 @@ def has_wake_word(text: str) -> bool:
 
 
 def strip_wake_word(text: str) -> str:
+    return _strip_wake(text) or text
+
+
+def only_wake_word(text: str) -> bool:
+    """La phrase n'est QUE le mot de réveil (« Et Jarvis. », « Hey Jarvis ? ») : rien à demander à l'IA."""
+    import re
+    return bool(re.sub(r"\W", "", text or "")) and not re.sub(r"\W", "", _strip_wake(text))
+
+
+def _strip_wake(text: str) -> str:
     import re
     t = re.sub(r"^\W*((hey|hé|he|eh|et|ok|okay|dis|salut|j['’]ai|j['’]|ai|chez|e)\W*)?\w*(jarvis|jervis|jarvi|service)\w*\W*", "", text,
                flags=re.I).strip()
@@ -77,7 +87,7 @@ def strip_wake_word(text: str) -> str:
             if _dist(last, core) <= (2 if len(core) >= 6 else 1 if len(core) >= 4 else 0):
                 t = " ".join(words[k:]).strip()
                 break
-    return t or text
+    return t
 
 
 def _privacy(text: str, cfg) -> str:

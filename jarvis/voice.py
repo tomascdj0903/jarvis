@@ -183,10 +183,9 @@ class Voice:
                                  headers={"Authorization": f"Bearer {self.cfg['groq_api_key'].strip()}"},
                                  files={"file": ("cmd.wav", wav, "audio/wav")},
                                  data={"model": model, "language": self.cfg["language"], "temperature": "0",
-                                       # vocabulaire attendu : aide Whisper sur les noms d'applis et d'artistes
-                                       "prompt": f"{self._wake_hint()}Jarvis, lance, mets, joue, ouvre, ferme, YouTube, YouTube Music, "
-                                                 "Spotify, Deezer, Discord, Chrome, PNL, Ninho, Jul, SCH, Stromae, "
-                                                 "Aya Nakamura, Dua Lipa, The Weeknd, musique suivante, volume."})
+                                       # vocabulaire attendu : aide Whisper sur les noms d'applis. PAS de noms d'artistes :
+                                       # un nom inconnu (« Danyl ») devenait « Dua Lipa », et un son flou recopiait la liste
+                                       "prompt": f"{self._wake_hint()}{self.PROMPT}"})
         r = post(self.cfg["stt_model"])
         if r.status_code in (400, 404) and "model" in r.text.lower():
             for alt in ("whisper-large-v3-turbo", "whisper-large-v3"):
@@ -198,6 +197,20 @@ class Voice:
         if r.status_code >= 400:
             raise RuntimeError(f"Transcription {r.status_code} : {r.text[:150]}")
         return r.json().get("text", "").strip()
+
+    PROMPT = ("Jarvis, lance, mets, joue, ouvre, ferme, YouTube, YouTube Music, Spotify, Deezer, Discord, Chrome, "
+              "musique suivante, volume.")
+
+    @classmethod
+    def echo(cls, text: str) -> bool:
+        """Transcription inventée : aucune lettre (« ... ») ou morceaux de la liste de vocabulaire recopiés."""
+        import re
+        if not re.search(r"[^\W\d_]", text or ""):
+            return True
+        parts = [re.sub(r"\W+", " ", x).strip().lower() for x in re.split(r"[,;]", text)]
+        known = {re.sub(r"\W+", " ", x).strip().lower() for x in cls.PROMPT.split(",")}
+        parts = [x for x in parts if x]
+        return len(parts) >= 3 and sum(x in known for x in parts) >= len(parts) - 1
 
     HALLU = ("sous-titrage", "sous titrage", "radio-canada", "radio canada", "amara.org", "merci d'avoir regardé",
              "sous-titres réalisés", "abonnez-vous", "st' 501", "sous-titres par", "♪")
@@ -215,7 +228,8 @@ class Voice:
                 self.rejected = True  # télé, vidéo, invité… : rien n'est transcrit ni envoyé
                 return ""
         text = self.transcribe(wav)
-        if any(h in text.lower() for h in self.HALLU):
+        if any(h in text.lower() for h in self.HALLU) or self.echo(text):
+            log.info("transcription ignorée (bruit ou phrase inventée) : %s", text[:60])
             return ""
         return text
 

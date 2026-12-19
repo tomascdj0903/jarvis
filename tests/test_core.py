@@ -3752,6 +3752,39 @@ def test_cadeau_wetransfer():
     print("cadeau envoyé par WeTransfer (zip ou dézippé) trouvé OK")
 
 
+def test_test_de_leane():
+    """Journal du 19/12 (test chez Léane) : « Et Jarvis. » envoyé à l'IA (« Je n'ai rien pu faire »), « ... »
+    noté comme incompris, et « Dua Lipa » lancé alors qu'elle n'avait rien demandé (la musique de Danyl tournait :
+    nom d'artiste recopié depuis le vocabulaire donné à la transcription)."""
+    import types as _ty
+    from jarvis import util
+    if "sounddevice" not in sys.modules:  # machine de test sans carte son
+        sys.modules["sounddevice"] = _ty.ModuleType("sounddevice")
+    from jarvis.voice import Voice
+    for t in ("Et Jarvis.", "Hey Jarvis ?", "Jarvis", "Hé Jarvis !", "J'ai Jarvis."):
+        assert util.only_wake_word(t), t
+    for t in ("Jarvis, ouvre YouTube", "Ouvre YouTube", "", "...", "Et Jarvis, mets du Danyl"):
+        assert not util.only_wake_word(t), t
+    assert util.strip_wake_word("Et Jarvis.") == "Et Jarvis."  # inchangé pour les autres usages
+    assert util.strip_wake_word("Hey Jarvis, ouvre Discord") == "ouvre Discord"
+    # plus aucun nom d'artiste dans le vocabulaire envoyé à la transcription
+    for nom in ("Dua Lipa", "Stromae", "Ninho", "Aya Nakamura", "The Weeknd", "Jul", "PNL"):
+        assert nom not in Voice.PROMPT, nom
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "voice.py"), encoding="utf-8").read()
+    assert '"prompt": f"{self._wake_hint()}{self.PROMPT}"' in src and "Dua Lipa" not in src.split("PROMPT = (")[1][:300]
+    # transcription inventée : rien que de la ponctuation, ou la liste recopiée
+    for t in ("...", " . ", "…", "Lance, mets, joue, ouvre, ferme.", "YouTube, Spotify, Deezer, Discord"):
+        assert Voice.echo(t), t
+    for t in ("Ouvre YouTube", "Mets la musique de Danyl", "Lance Spotify et mets le volume à 30", "Oui", "1, 2, 3 soleil"):
+        assert not Voice.echo(t), t
+    assert "or self.echo(text)" in src
+    app = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    i = app.index("if only_wake_word(text):")
+    assert app.index("text = strip_wake_word(text)") > i and 'self.say("Oui ?")' in app[i:i + 300] \
+        and "follow_up = True" in app[i:i + 300]
+    print("test de Léane : mot de réveil seul, « ... », plus de Dua Lipa inventé OK")
+
+
 def test_hasard_et_stop():
     """Journal du 19/12 : musique au hasard (vos titres déjà lancés, sinon un style), « stop » = pause seulement si
     une musique joue, clic dans une page web sur un TEXTE = vrai clic de souris (le titre était juste encadré)."""
@@ -4395,5 +4428,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
