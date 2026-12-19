@@ -3359,6 +3359,40 @@ def test_cerveau_guides():
     print("guides des 3 cerveaux (Groq, Gemini, Ollama) OK")
 
 
+def test_export_reglages():
+    """Audit point 5 : exporter / importer ses réglages (nouveau PC, un proche) SANS clés ni adresses."""
+    import tempfile, json as _j
+    from pathlib import Path
+    from jarvis import reglages as RG
+    tmp = Path(tempfile.mkdtemp()) / "Jarvis-reglages.json"
+    old_file, old_save = RG.export_file, config.save
+    saved = []
+    RG.export_file, config.save = (lambda: tmp), (lambda c: saved.append(dict(c)))
+    try:
+        cfg = dict(config.DEFAULTS, groq_api_key="gsk_secret", home_address="12 rue X", voice="fr-FR-HenriNeural",
+                   personality="cash", user_name="Tomas", _discord_code="123456")
+        assert "Documents" in RG.export_settings(cfg)
+        data = _j.loads(tmp.read_text(encoding="utf-8"))["values"]
+        assert data["voice"] == "fr-FR-HenriNeural" and data["personality"] == "cash"
+        assert not any(k in data for k in ("groq_api_key", "home_address", "user_name", "_discord_code", "install_id"))
+        assert "gsk_secret" not in tmp.read_text(encoding="utf-8") and "12 rue" not in tmp.read_text(encoding="utf-8")
+        data.update(groq_api_key="gsk_pirate", voice="fr-FR-DeniseNeural", inconnu=1, wake_threshold="pas un nombre")
+        tmp.write_text(_j.dumps({"values": data}), encoding="utf-8")
+        other = dict(config.DEFAULTS, groq_api_key="gsk_mienne")
+        msg = RG.import_settings(other)
+        assert "importés" in msg and other["voice"] == "fr-FR-DeniseNeural" and other["groq_api_key"] == "gsk_mienne"
+        assert "inconnu" not in other and other["wake_threshold"] == config.DEFAULTS["wake_threshold"] and saved
+        tmp.unlink()
+        assert RG.import_settings(other).startswith("Impossible")
+        assert {"export", "import"} <= set(RG.TOOLS)
+        page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "web", "reglages.html"),
+                    encoding="utf-8").read()
+        assert 'data-outil="export"' in page and 'data-outil="import"' in page
+    finally:
+        RG.export_file, config.save = old_file, old_save
+    print("export / import des réglages (sans clés) OK")
+
+
 def test_journal_du_19():
     """Journal de Tomas du 19/12 : « dans les rapports d'erreur » / « envoie notre discussion dans le rapport » pas
     compris ; il voulait nos derniers échanges dans le rapport ; après un ordre fait sans l'IA, l'IA n'en savait rien."""
@@ -3798,5 +3832,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

@@ -6,6 +6,7 @@ import socket
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 import requests
 
@@ -556,7 +557,40 @@ def _r_open(body):
 
 
 # outils de l'onglet PC (avant dans le menu de l'icône) : fonctions fournies par app.py
-TOOLS = {}  # nom -> fonction()
+TOOLS = {"export": lambda: export_settings(), "import": lambda: import_settings()}  # nom -> fonction() (+ app.py)
+# exporter / importer ses réglages (nouveau PC, ou les donner à un proche) : JAMAIS les clés ni les adresses
+EXPORT_SKIP = set(config.SECRETS) | {"install_id", "input_device", "discord_owner_id", "discord_owner_name",
+                                     "ollama_ready", "ollama_model", "user_name"}
+
+
+def export_file():
+    return Path(config.known_folder("Documents") or Path.home()) / "Jarvis-reglages.json"
+
+
+def export_settings(cfg=None):
+    import json
+    cfg = cfg if cfg is not None else (ctx.cfg or config.load())
+    data = {k: v for k, v in cfg.items() if k in config.DEFAULTS and k not in EXPORT_SKIP and not k.startswith("_")}
+    f = export_file()
+    f.write_text(json.dumps({"jarvis_reglages": 1, "values": data}, ensure_ascii=False, indent=1), encoding="utf-8")
+    return f"Réglages exportés (sans clés ni adresses) dans Documents › {f.name}."
+
+
+def import_settings(cfg=None):
+    import json
+    cfg = cfg if cfg is not None else (ctx.cfg or config.load())
+    f = export_file()
+    try:
+        data = json.loads(f.read_text(encoding="utf-8")).get("values", {})
+    except (OSError, ValueError, AttributeError):
+        return f"Impossible : mettez le fichier {f.name} dans Documents, puis réessayez."
+    keep = {k: v for k, v in data.items() if k in config.DEFAULTS and k not in EXPORT_SKIP
+            and (config.DEFAULTS[k] is None or isinstance(v, type(config.DEFAULTS[k])))}
+    cfg.update(keep)
+    config.save(cfg)
+    return f"{len(keep)} réglages importés. Fermez et rouvrez les Réglages pour les voir."
+
+
 TOOL_MSG = {"update": "Recherche d'une mise à jour…", "rescan": "Réindexation des applications lancée.",
             "macros": "Fichier des macros ouvert.", "journal": "Journal ouvert.", "rollback": "", "uninstall": ""}
 
