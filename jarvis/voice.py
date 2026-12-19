@@ -203,31 +203,63 @@ class Voice:
     PROMPT = ("Jarvis, lance, mets, joue, ouvre, ferme, YouTube, YouTube Music, Spotify, Deezer, Discord, Chrome, "
               "musique suivante, volume.")
 
-    VOCAB_MAX, VOCAB_CHARS = 15, 300  # musiques déjà demandées ajoutées au vocabulaire (Whisper : ~224 tokens)
+    VOCAB_MAX, VOCAB_CHARS = 20, 300  # SES mots ajoutés au vocabulaire (Whisper : ~224 tokens), voir personal_words
     _vocab_cache = (0.0, "")
 
     @classmethod
-    def personal_words(cls, past=None) -> str:
-        """Les dernières musiques demandées sur ce PC, pour que la transcription reconnaisse SES artistes."""
+    def personal_words(cls, past=None, cfg=None, apps=None) -> str:
+        """SES mots, pour que la transcription les reconnaisse : les dernières musiques demandées sur ce PC (ses
+        artistes), ses applis les plus utilisées, les noms de ses lieux (« chez Mamie », jamais l'adresse), son prénom.
+        Les musiques passent d'abord (10), puis le reste, puis encore des musiques s'il reste de la place."""
         if past is None:
             try:
                 from .musique import past_requests
                 past = past_requests()
             except Exception:
                 past = []
+        if apps is None:
+            apps = cls.used_apps() if cfg is not None else []
+        own = list(apps)[:5]
+        if cfg:
+            try:
+                from . import trajet
+                own += [name for name, _addr in trajet.others(cfg).values()][:4]
+            except Exception:
+                pass
+            name = str(cfg.get("user_name") or "").strip()
+            if name and name.lower() not in ("monsieur", "madame"):
+                own.append(name)
+        music = list(reversed(past))  # les plus récentes d'abord
         out = []
-        for name in reversed(past):  # les plus récentes d'abord
-            name = " ".join(re.sub(r"[,;]+", " ", str(name)).split())[:40]
-            if name and len(", ".join(out + [name])) <= cls.VOCAB_CHARS:
-                out.append(name)
+        for item in music[:10] + own + music[10:]:
+            item = " ".join(re.sub(r"[,;]+", " ", str(item)).split())[:40]
+            if not item or item.lower() in (x.lower() for x in out):
+                continue
+            if len(", ".join(out + [item])) <= cls.VOCAB_CHARS:
+                out.append(item)
             if len(out) >= cls.VOCAB_MAX:
                 break
         return ", ".join(out)
 
+    COMMON_APPS = {"chrome", "explorer", "jarvis", "edge", "msedge", "firefox", "discord", "spotify", "youtube",
+                   "youtube music", "deezer", "explorateur", "explorateur de fichiers", "windows"}
+
+    @classmethod
+    def used_apps(cls) -> list:
+        """Les applis les plus utilisées ces 14 jours (temps d'écran), sauf celles déjà dans PROMPT ou très connues."""
+        try:
+            import datetime as dt
+            from . import usage
+            today = dt.date.today()
+            tot = usage.totals([today - dt.timedelta(days=i) for i in range(14)])
+            return [a for a, sec in tot.items() if sec >= 600 and a.lower() not in cls.COMMON_APPS][:5]
+        except Exception:
+            return []
+
     def vocabulary(self) -> str:
         t, words = Voice._vocab_cache
         if time.time() - t > 300:  # relu au plus toutes les 5 min
-            words = self.personal_words()
+            words = self.personal_words(cfg=getattr(self, "cfg", None))
             Voice._vocab_cache = (time.time(), words)
         return self.PROMPT + (f" {words}." if words else "")
 

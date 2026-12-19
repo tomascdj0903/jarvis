@@ -3793,7 +3793,7 @@ def test_test_de_leane():
     w = Voice.personal_words(many)
     assert len(w.split(", ")) <= Voice.VOCAB_MAX and len(w) <= Voice.VOCAB_CHARS and w.startswith("Artiste numéro 39")
     assert Voice.personal_words(["A, B; C"]) == "A B C"  # pas de virgule parasite
-    fake = type("V", (), {"PROMPT": Voice.PROMPT, "personal_words": staticmethod(lambda: "Josman, Damso")})()
+    fake = type("V", (), {"PROMPT": Voice.PROMPT, "personal_words": staticmethod(lambda **k: "Josman, Damso")})()
     Voice._vocab_cache = (0.0, "")
     v = Voice.vocabulary(fake)
     assert v.startswith(Voice.PROMPT) and v.endswith("Josman, Damso.") and "Dua Lipa" not in v
@@ -3994,12 +3994,100 @@ def test_verification_catalogue():
     # l'IA propose avec une petite requête sans outil ; réponse nettoyée (puces, numéros, guillemets)
     import types as _ty
     from jarvis import brain as B
-    fakeb = _ty.SimpleNamespace(HYPO_PROMPT=B.Brain.HYPO_PROMPT,
+    fakeb = _ty.SimpleNamespace(HYPO_PROMPT=B.Brain.HYPO_PROMPT, HYPO_DOMAINS=B.Brain.HYPO_DOMAINS,
                                 _call=lambda m, tools=True: {"content": "1. Angèle - Balance ton quoi\n- « Angèle »\n\n• Tif - Hélas\nx"})
     assert B.Brain.hypotheses(fakeb, "en gel") == ["Angèle - Balance ton quoi", "Angèle", "Tif - Hélas"]
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "brain.py"), encoding="utf-8").read()
     assert 'musique.HYPOTHESES["fn"] = self.hypotheses' in src
     print("vérification par le catalogue (hypothèses de la musique mal entendue) OK")
+
+
+def test_sons_proches():
+    """Demande de Tomas (19/12) : « plusieurs hypothèses, le réel tranche » pas seulement pour la musique. Applis,
+    clics à l'écran, fichiers : un nom MAL ENTENDU est comparé par sa PRONONCIATION aux vrais noms (applis installées,
+    boutons à l'écran, fichiers du PC), puis l'IA propose quelques noms, gardés SEULEMENT s'ils existent vraiment.
+    Et la transcription connaît SES mots (musiques, applis, lieux, prénom)."""
+    import importlib
+    from jarvis import sons as S
+    assert S.closest("dis corde", ["discord", "spotify", "steam"])[0] == "discord"
+    assert S.closest("crome", ["chrome", "steam"])[0] == "chrome"
+    assert S.closest("note", ["onenote", "notepad", "notion"])[0] is None  # pas un autre logiciel au hasard
+    assert S.sounds_like("photo shop", "Photoshop") == 1.0 and S.same_word("fotos", "photos")
+    assert not S.same_word("envoyer", "supprimer")
+    # hypothèses : seules celles qui EXISTENT sont gardées, l'IA en panne ne casse rien
+    assert S.verified("x", "appli", lambda h: h == "B" and "b", propose=lambda h, d: ["A", "B"]) == ("B", "b")
+    assert S.verified("x", "appli", lambda h: None, propose=lambda h, d: ["A"]) == (None, None)
+    assert S.verified("x", "appli", lambda h: 1, propose=lambda h, d: 1 / 0) == (None, None)
+    # 1. applis (vrai actions.py)
+    del sys.modules["jarvis.actions"]; sys.modules.pop("jarvis.musique", None); sys.modules.pop("jarvis.dossiers", None)
+    A = importlib.import_module("jarvis.actions")
+    real_fn = S.HYPOTHESES["fn"]
+    try:
+        A._APPS.clear(); A._ALTS.clear()
+        A._APPS.update({"discord": "C:/x/Discord.lnk", "microsoft teams": "C:/x/Teams.lnk", "onenote": "C:/x/On.lnk"})
+        launched = []
+        A._launch_app = lambda k, t: launched.append(k)
+        A._verify_launch = lambda k, b: True
+        A._hwnds = lambda: set()
+        A.focus_app = lambda k: None
+        A.switch_window = A.open_bookmark = lambda n: None
+        S.HYPOTHESES["fn"] = None
+        assert A.open_app("dis corde") == "discord ouvert." and launched == ["discord"]
+        assert "introuvable" in A.open_app("bidule")  # sons trop différents, pas d'IA : rien d'inventé
+        asked = []
+        S.HYPOTHESES["fn"] = lambda h, d: asked.append((h, d)) or ["Zoom", "Teams"]
+        launched.clear()
+        assert A.open_app("le truc des appels vidéo") == "microsoft teams ouvert." and launched == ["microsoft teams"]
+        assert asked == [("le truc des appels video", "appli")] or asked[0][1] == "appli", asked
+        S.HYPOTHESES["fn"] = lambda h, d: ["Zoom", "Skype"]  # rien d'installé : on le dit, sans lancer autre chose
+        launched.clear()
+        assert "introuvable" in A.open_app("zoum zoum") and launched == []
+    finally:
+        S.HYPOTHESES["fn"] = real_fn
+        A._APPS.clear(); A._ALTS.clear()
+        sys.modules["jarvis.actions"] = fake; jarvis.actions = fake
+    # 2. clics à l'écran : le nom du bouton est aussi comparé par les sons
+    from jarvis import uiclick as U
+    assert U._score(U._norm("you tube"), "YouTube") >= 0.85
+    assert U._score(U._norm("fotos"), "Photos") >= 0.85
+    assert U._score(U._norm("envoyer"), "Supprimer") < 0.6  # jamais un autre bouton
+    # 3. fichiers : même prononciation = presque pareil, et hypothèses vérifiées dans l'index
+    from jarvis import fichiers as F
+    assert F._word_score("rapor", "rapport") >= 0.9 and F._word_score("fotos", "photos") >= 0.9
+    real_find, real_open_hit, real_scan = F.find, F.open_hit, dict(F._state)
+    hit = {"path": "C:/u/Documents/Mémoire de stage.docx", "name": "Mémoire de stage.docx", "dir": False,
+           "mtime": 0, "score": 1.0}
+    opened = []
+    try:
+        F._state.update(scanning=False, count=10)
+        F.find = lambda q, kind=None, **k: [hit] if "stage" in q.lower() else []
+        F.open_hit = lambda h, confirm=None, cfg=None: opened.append(h["name"]) or f"J'ouvre {h['name']}."
+        S.HYPOTHESES["fn"] = lambda h, d: ["mémoire de stage"] if d == "fichier" else []
+        assert F.open_best("mes mois de stache") == "J'ouvre Mémoire de stage.docx." and opened
+        assert F.open_best("mes mois de stache", miss=False) is None  # le routeur laisse l'IA : pas de 2e requête
+        S.HYPOTHESES["fn"] = None
+        assert F.open_best("bidule truc").startswith("Je ne trouve aucun fichier")
+    finally:
+        F.find, F.open_hit = real_find, real_open_hit
+        F._state.clear(); F._state.update(real_scan); S.HYPOTHESES["fn"] = real_fn
+    # 4. vocabulaire perso : musiques d'abord, puis applis, lieux (jamais l'adresse), prénom
+    sys.modules.setdefault("sounddevice", type(sys)("sounddevice"))
+    from jarvis.voice import Voice
+    w = Voice.personal_words(["Damso"], cfg={"user_name": "Léane", "other_places": "chez Mamie = 3 rue des Lilas"},
+                             apps=["Photoshop"])
+    assert w == "Damso, Photoshop, chez Mamie, Léane", w
+    assert "Lilas" not in w and "Monsieur" not in Voice.personal_words([], cfg={"user_name": "Monsieur"}, apps=[])
+    # l'IA : une consigne par domaine, même petite requête sans outil
+    import types as _ty
+    from jarvis import brain as B
+    seen = []
+    fakeb = _ty.SimpleNamespace(HYPO_PROMPT=B.Brain.HYPO_PROMPT, HYPO_DOMAINS=B.Brain.HYPO_DOMAINS,
+                                _call=lambda m, tools=True: seen.append((m, tools)) or {"content": "Discord\nDiscourse"})
+    assert B.Brain.hypotheses(fakeb, "dis corde", "appli") == ["Discord", "Discourse"]
+    assert "application" in seen[0][0][0]["content"] and seen[0][1] is False
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "brain.py"), encoding="utf-8").read()
+    assert 'sons.HYPOTHESES["fn"] = self.hypotheses' in src
+    print("sons proches + hypothèses vérifiées (applis, clics, fichiers, vocabulaire perso) OK")
 
 
 def test_hasard_et_stop():
@@ -4645,5 +4733,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

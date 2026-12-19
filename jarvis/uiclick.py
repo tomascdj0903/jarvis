@@ -5,6 +5,11 @@ import re
 import time
 import unicodedata
 
+try:
+    from .sons import same_word, sounds_like
+except ImportError:  # lancé comme simple fichier
+    from jarvis.sons import same_word, sounds_like
+
 FILLER = r"^(toi |moi |sur |la |le |les |l'|un |une |ce |cette |cet )*"
 KINDS = r"(video|bouton|lien|profil|onglet|icone|menu|image|photo|case|option|element|titre|chaine|playlist|dossier|fichier|article|message|conversation|contact|musique|chanson|son|morceau|album|artiste|clip|son)s?"
 STOP = {"de", "du", "des", "la", "le", "les", "un", "une", "et", "a", "en", "d'", "l'", "sur", "par"}
@@ -40,8 +45,14 @@ def _score(want, name):
     if not w or not n:
         return 0.0
     words = set(n.split())
-    hit = sum(1 for x in w if x in words or (len(x) >= 4 and any(y.startswith(x[:4]) for y in words)))
+    hit = sum(1 if x in words or (len(x) >= 4 and any(y.startswith(x[:4]) for y in words)) else
+              0.5 if any(same_word(x, y) for y in words) else 0  # même son, autre orthographe : à moitié
+              for x in w)  # (« tomas » épelé n'est pas « Thomas Martin »)
     s = hit / len(w)
+    if s < 1 and len(n) <= 40:  # nom mal entendu ou coupé (« you tube » = « YouTube ») : on compare les SONS
+        near = sounds_like(want, n)
+        if near >= 0.85:
+            s = max(s, near - 0.1)
     if n == want:
         s += 1.0
     elif n.startswith(want):

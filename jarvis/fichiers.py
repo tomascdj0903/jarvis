@@ -13,6 +13,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+from . import sons
 from .config import APP_DIR
 
 log = logging.getLogger("jarvis")
@@ -298,6 +299,8 @@ def _word_score(q: str, w: str) -> float:
         return 0.9   # « rap » -> « rapport »
     if len(w) >= 4 and q.startswith(w):
         return 0.85  # « rapports » -> « rapport »
+    if sons.same_word(q, w):
+        return 0.9   # même prononciation : « fotos » -> « photos », « rapor » -> « rapport »
     r = difflib.SequenceMatcher(None, q, w).ratio()
     return r * 0.95 if r >= 0.7 else 0.0  # « stade » ≈ « stage »
 
@@ -417,7 +420,10 @@ def open_best(query: str, kind: str = None, confirm=None, cfg=None, miss=True):
             return None
         if _state["scanning"] and not _state["count"]:
             return "J'apprends encore les fichiers du PC (première analyse), réessayez dans quelques minutes."
-        return f"Je ne trouve aucun fichier qui ressemble à « {query} »."
+        # nom MAL ENTENDU : l'IA propose quelques noms, gardés seulement s'ils existent VRAIMENT sur le PC
+        hits = sons.verified(query, "fichier", lambda h: [x for x in find(h, kind) if x["score"] >= 0.9])[1] or []
+        if not hits:
+            return f"Je ne trouve aucun fichier qui ressemble à « {query} »."
     top = hits[0]
     close = [h for h in hits if top["score"] - h["score"] < 0.02]  # vraie égalité (même nom en pdf et en docx)
     if len(close) > 1:

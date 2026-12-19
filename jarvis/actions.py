@@ -293,6 +293,26 @@ def _find_app(name: str):
     return None, None
 
 
+def _sounds_app(n: str):
+    """« dis corde » -> « discord » (installé). D'abord les sons proches parmi les applis installées (sans IA),
+    puis les noms proposés par l'IA, gardés SEULEMENT s'ils sont installés. None si rien de sûr."""
+    from . import sons
+    names = list(_APPS)
+    key, score = sons.closest(n, names, 0.8)
+    if key:
+        log.info("appli : « %s » sonne comme « %s » (%.2f)", n, key, score)
+        return key
+
+    def installed(h):
+        h = h.lower().strip()
+        if len(h) < 3:
+            return None
+        if h in _APPS:
+            return h
+        return _find_app(h)[0] or sons.closest(h, names, 0.9)[0]
+    return sons.verified(n, "appli", installed)[1]
+
+
 def _sim(a: str, b: str) -> float:
     """Proportion des mots de « a » présents dans « b » (accents et ponctuation ignorés)."""
     wa = [w for w in _norm_txt(a).split() if len(w) > 1]
@@ -455,7 +475,14 @@ def open_app(name: str) -> str:
         return f"{key} affiché."
     if not target:
         # 4. fenêtre déjà ouverte (onglet actif, document…), 5. favori du navigateur
-        return switch_window(n) or open_bookmark(n) or f"Application « {name} » introuvable."
+        found = switch_window(n) or open_bookmark(n)
+        if found:
+            return found
+        # 6. nom MAL ENTENDU (« dis corde ») : appli installée qui sonne pareil, sinon hypothèses de l'IA vérifiées
+        heard = _sounds_app(n)
+        if heard and heard != n:
+            return open_app(heard)
+        return f"Application « {name} » introuvable."
     before = _hwnds()
     try:
         _launch_app(key, target)

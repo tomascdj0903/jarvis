@@ -282,9 +282,10 @@ class Brain:
         self.history = []
         self.on_status = None  # l'orbe : « réfléchit » (l'IA) / « action » (un outil tourne)
         self.tools = TOOLS     # outils envoyés à l'IA pour la demande en cours (voir pick_tools)
-        try:  # musique mal entendue : l'IA propose des hypothèses, vérifiées dans le catalogue YouTube (musique.py)
-            from . import musique
+        try:  # nom mal entendu : l'IA propose des hypothèses, vérifiées dans le RÉEL (catalogue YouTube, applis
+            from . import musique, sons  # installées, éléments à l'écran, fichiers du PC) : musique.py, sons.py
             musique.HYPOTHESES["fn"] = self.hypotheses
+            sons.HYPOTHESES["fn"] = self.hypotheses
         except Exception:
             pass
 
@@ -292,10 +293,21 @@ class Brain:
                    "noms d'artistes déformés). Donne jusqu'à 4 choses que la personne a pu vraiment dire : des artistes "
                    "et titres qui EXISTENT, au format « Artiste - Titre » ou l'artiste seul, du plus probable au moins "
                    "probable. Une par ligne, sans numéro, sans rien d'autre.")
+    HYPO_DOMAINS = {  # même idée pour les autres domaines : ce qui est proposé est ensuite VÉRIFIÉ sur le PC
+        "appli": "un nom d'application ou de logiciel pour Windows (ex. « dis corde » -> Discord)",
+        "clic": "le texte d'un bouton, d'un lien ou d'un onglet affiché à l'écran",
+        "fichier": "un nom de fichier ou de dossier sur l'ordinateur (quelques mots, sans extension)",
+    }
 
-    def hypotheses(self, heard: str) -> list:
-        """« mets en gel, balance tout quoi » -> ["Angèle - Balance ton quoi", …] (une seule petite requête, sans outil)."""
-        msg = self._call([{"role": "system", "content": self.HYPO_PROMPT}, {"role": "user", "content": heard}], tools=False)
+    def hypotheses(self, heard: str, domain: str = "musique") -> list:
+        """« mets en gel, balance tout quoi » -> ["Angèle - Balance ton quoi", …] (une seule petite requête, sans outil).
+        domain = appli / clic / fichier : « ouvre dis corde » -> ["Discord", …]."""
+        what = self.HYPO_DOMAINS.get(domain)
+        prompt = self.HYPO_PROMPT if not what else (
+            f"Un nom a été transcrit depuis la voix et a pu être MAL ENTENDU (sons proches, mots coupés ou collés). "
+            f"Il s'agit de {what}. Donne jusqu'à 4 noms que la personne a pu vraiment dire, du plus probable au moins "
+            f"probable, en gardant la langue d'origine du nom. Un par ligne, sans numéro, sans rien d'autre.")
+        msg = self._call([{"role": "system", "content": prompt}, {"role": "user", "content": heard}], tools=False)
         out = []
         for line in (msg.get("content") or "").splitlines():
             line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip("«»\"' ")
