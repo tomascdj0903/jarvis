@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 # ce qui change à chaque version (le reste = bibliothèques, identiques tant que requirements.txt ne bouge pas)
-LIGHT_FILES = {"Jarvis.exe", "deps.txt", "_internal/base_library.zip"}
+LIGHT_FILES = {"Jarvis.exe", "deps.txt", "deps.lst", "_internal/base_library.zip"}
 LIGHT_DIRS = ("_internal/jarvis/", "_internal/assets/")
 
 
@@ -22,15 +22,23 @@ def is_light(rel: str) -> bool:
     return rel in LIGHT_FILES or rel.startswith(LIGHT_DIRS)
 
 
-def fingerprint(root: Path) -> str:
-    h = hashlib.sha256()
+def manifest(root: Path) -> list:
+    """[(empreinte, chemin)] de chaque bibliothèque (deps.lst : sert à trouver un fichier qui change à chaque build)."""
+    out = []
     for p in sorted(root.rglob("*")):
         if not p.is_file():
             continue
         rel = p.relative_to(root).as_posix()
         if is_light(rel) or "__pycache__" in rel:
             continue
-        h.update(rel.encode() + b"\0" + hashlib.sha256(p.read_bytes()).hexdigest().encode() + b"\n")
+        out.append((hashlib.sha256(p.read_bytes()).hexdigest(), rel))
+    return out
+
+
+def fingerprint(root: Path) -> str:
+    h = hashlib.sha256()
+    for sha, rel in manifest(root):
+        h.update(rel.encode() + b"\0" + sha.encode() + b"\n")
     return h.hexdigest()
 
 
@@ -38,6 +46,7 @@ def build(root: Path, out: Path):
     root, out = Path(root), Path(out)
     fp = fingerprint(root)
     (root / "deps.txt").write_text(fp + "\n", encoding="ascii")
+    (root / "deps.lst").write_text("".join(f"{sha}  {rel}\n" for sha, rel in manifest(root)), encoding="utf-8")
     z = out / "Jarvis-Windows-code.zip"
     n = 0
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
