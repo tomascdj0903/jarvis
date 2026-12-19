@@ -39,6 +39,11 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .lb { font-size: 11px; font-weight: 700; letter-spacing: 1.1px; color: var(--cyan); margin-top: 6px; display: flex; align-items: center; }
 .ligne { display: flex; gap: 8px; align-items: center; }
 .ligne.outils { flex-wrap: wrap; margin-top: 10px; }
+.essentiel { display: grid; gap: 8px; margin-top: 6px; }
+.essentiel .es { display: flex; gap: 14px; align-items: center; padding: 10px 14px; border-radius: 14px; background: rgba(3, 6, 12, .4); border: 1px solid var(--bord); }
+.essentiel .es > span { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: rgba(255, 181, 71, .16); color: var(--or); }
+.essentiel .es.ok > span { background: rgba(74, 222, 128, .18); color: var(--ok); }
+.essentiel .es div { flex: 1; min-width: 0; } .essentiel .es b { display: block; } .essentiel .es small { color: var(--gris); }
 .ligne > .champ, .ligne > select, .ligne > .mdp { flex: 1; min-width: 0; }
 .mdp { position: relative; }
 .mdp .champ { padding-right: 44px; }
@@ -100,6 +105,7 @@ header { flex-wrap: wrap; }
       <h1 id="titre">Réglages</h1>
       <nav class="onglets" role="tablist" id="onglets">
         <span class="curseur" id="curseur"></span>
+        <button class="onglet" role="tab" data-p="essentiel">Essentiel</button>
         <button class="onglet" role="tab" data-p="general">Général</button>
         <button class="onglet" role="tab" data-p="voix">Voix</button>
         <button class="onglet" role="tab" data-p="ia">IA</button>
@@ -111,6 +117,14 @@ header { flex-wrap: wrap; }
     </header>
 
     <div class="defile" id="defile">
+      <!-- ============ ESSENTIEL : l'état en un coup d'œil, un bouton par chose à régler ============ -->
+      <section class="page" id="p-essentiel" role="tabpanel">
+        <div class="carte verre large">
+          <h2>L'essentiel</h2><p class="sous">Tout ce qui compte, en un coup d'œil. Un bouton vous emmène au bon endroit.</p>
+          <div class="essentiel" id="essentiel"></div>
+        </div>
+      </section>
+
       <!-- ============ GÉNÉRAL ============ -->
       <section class="page" id="p-general" role="tabpanel">
         <div class="carte verre">

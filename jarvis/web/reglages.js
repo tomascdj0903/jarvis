@@ -197,7 +197,9 @@ async function demarrer() {
   $("#st-discord").textContent = ETAT.discord.msg;
   $("#st-discord").className = "st " + (ETAT.discord.tone === "ok" ? "ok" : ETAT.discord.tone === "err" ? "err" : "");
   const voulu = new URLSearchParams(location.search).get("onglet");
-  onglet(voulu && $(`.onglet[data-p="${voulu}"]`) ? voulu : (v.groq_api_key ? "general" : "ia"));
+  essentiel();
+  const cerveauOk = v.groq_api_key || v.gemini_api_key || v.openrouter_api_key || ETAT.ollama_ready;
+  onglet(voulu && $(`.onglet[data-p="${voulu}"]`) ? voulu : (cerveauOk ? "essentiel" : "ia"));
   niveau();
 }
 
@@ -264,3 +266,31 @@ $("#guide-ia").addEventListener("click", () => {
     },
   });
 });
+
+
+// ---- onglet « Essentiel » : l'état de chaque chose importante + un bouton vers le bon onglet ----
+function essentiel() {
+  const v = ETAT.values, nomVoix = (ETAT.lists.voice.find(x => x[0] === v.voice) || [0, v.voice])[1];
+  const cerveaux = [v.groq_api_key && "Groq", v.gemini_api_key && "Gemini", v.openrouter_api_key && "OpenRouter",
+    ETAT.ollama_ready && "Ollama (sur ce PC)"].filter(Boolean);
+  const micro = (ETAT.mics.find(m => String(m[0]) === String(v.input_device)) || [0, "Micro par défaut de Windows"])[1];
+  const lignes = [
+    [cerveaux.length > 0, "Cerveau", cerveaux.join(" + ") || "Aucun : suivez le guide pas à pas", "ia", "Régler"],
+    [true, "Mot de réveil", "« " + (v.wake_word || "Hey Jarvis") + " »", "voix", "Changer"],
+    [true, "Micro", micro, "voix", "Tester"],
+    [true, "Voix de Jarvis", nomVoix, "voix", "Écouter"],
+    [ETAT.voice_learned, "N'obéir qu'à moi", ETAT.voice_learned ? "Voix apprise" : "Pas encore apprise (facultatif)", "voix", "Apprendre"],
+    [ETAT.discord.tone === "ok", "Téléphone (Discord)", ETAT.discord.msg, "telephone", "Relier"],
+    [!!(v.mail_address || v.agenda_url), "Mails et agenda", v.mail_address || v.agenda_url ? "Reliés" : "Pas encore reliés (facultatif)", "services", "Relier"],
+  ];
+  const z = $("#essentiel"); z.innerHTML = "";
+  for (const [ok, titre, detail, page, bouton] of lignes) {
+    const d = document.createElement("div"); d.className = "es" + (ok ? " ok" : "");
+    const s = document.createElement("span"); s.textContent = ok ? "✓" : "!";
+    const t = document.createElement("div"), b = document.createElement("b"), sm = document.createElement("small");
+    b.textContent = titre; sm.textContent = detail; t.append(b, sm);
+    const btn = document.createElement("button"); btn.type = "button"; btn.className = "btn"; btn.textContent = bouton;
+    btn.addEventListener("click", () => onglet(page));
+    d.append(s, t, btn); z.appendChild(d);
+  }
+}

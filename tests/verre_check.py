@@ -73,7 +73,7 @@ real_save = config.save
 config.save = lambda c: saved.append(dict(c))
 
 # 1. une fenêtre par onglet, chacune capturée
-for i, tab in enumerate(["general", "voix", "ia", "services", "telephone", "prive", "pc"]):
+for i, tab in enumerate(["essentiel", "general", "voix", "ia", "services", "telephone", "prive", "pc"]):
     res = []
     w = reglages.open_window(cfg, on_done=res.append, on_fail=lambda: res.append("ÉCHEC"), onglet=tab)
     h = hwnd_of(w)
@@ -92,7 +92,7 @@ for i, tab in enumerate(["general", "voix", "ia", "services", "telephone", "priv
         post("reglages/cancel")
         assert w.closed.wait(15) and res == [False], res
     assert not saved
-print("onglets : 7 captures OK")
+print("onglets : 8 captures OK")
 
 # 2. « Enregistrer » comme le ferait la page : config écrite, fenêtre fermée, Jarvis prévenu
 res = []

@@ -213,7 +213,8 @@ def state(cfg, first_run=False):
     return {"values": v, "version": __version__, "first_run": first_run,
             "lists": {k: [list(x) for x in lst] for k, lst in CHOICE_KEYS.items()},
             "mics": mics, "wakes": list(wake.CHOICES), "aide": AIDE,
-            "voice_learned": voice_ok, "stt_ready": stt_ok, "discord": discord_status(cfg)}
+            "voice_learned": voice_ok, "stt_ready": stt_ok, "discord": discord_status(cfg),
+            "ollama_ready": bool(cfg.get("ollama_ready"))}
 
 
 def apply_values(cfg, v):
