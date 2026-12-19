@@ -32,6 +32,8 @@ jobs:
           pip uninstall -y onnxruntime
           pip install onnxruntime-directml
           python -c "import openwakeword.utils as u; u.download_models(['hey_jarvis','alexa','hey_mycroft'])"
+          pip freeze --all | ForEach-Object { "FRZ " + $_ }
+        shell: pwsh
       - name: Construire Jarvis.exe
         shell: pwsh
         run: |

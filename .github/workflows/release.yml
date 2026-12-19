@@ -96,7 +96,10 @@ jobs:
             --collect-all onnxruntime --collect-all winrt --collect-all edge_tts --collect-all sounddevice --collect-all uiautomation --collect-all vosk --collect-all webview --collect-all pythonnet --collect-all clr_loader --collect-submodules comtypes `
             --hidden-import pystray._win32 --collect-submodules jarvis run_jarvis.py
       - name: Paquet léger (code seul) et empreinte des bibliothèques
-        run: python installer/paquet_leger.py dist\Jarvis .
+        shell: pwsh
+        run: |
+          python installer/paquet_leger.py dist\Jarvis .
+          Get-Content dist\Jarvis\deps.lst | ForEach-Object { "LST " + $_ }
       - name: Auto-test du .exe (tout est-il bien embarqué ?)
         shell: pwsh
         run: |
