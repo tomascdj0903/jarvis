@@ -252,9 +252,10 @@ def play_music(query: str, service: str = "youtube") -> str:
     if re.search(r"\b(titres? (que j'ai )?likes?|playlist (des )?likes?|mes likes|j'aime|titres aimes|coups? de coeur)\b",
                  query.lower()) and service in ("youtube", "youtube_music"):
         url = "https://music.youtube.com/watch?list=LM" if service == "youtube_music" else "https://www.youtube.com/playlist?list=LL"
+        old = _silence_others()
         if not open_in_installed_app("youtube music" if service == "youtube_music" else "youtube", url):
             core.open_url(url)
-        _autoplay(after=3)
+        _autoplay(after=3, skip=old)
         return "Je lance vos titres likés."
     query = resolve_song(query)
     try:
@@ -275,22 +276,24 @@ def play_music(query: str, service: str = "youtube") -> str:
             if service == "youtube_music" and _ytm_play_in_window(query):  # reste dans la fenêtre déjà ouverte
                 _autoplay(after=2)
                 return f"Je lance « {query} »."
+            old = _silence_others()  # nouvel onglet : l'ancienne musique s'arrête
             host = "music.youtube.com" if service == "youtube_music" else "www.youtube.com"
             url = f"https://{host}/watch?v={vid}"
             # appli installée (YouTube Music / YouTube installés depuis Chrome ou Edge) : on reste dedans
             if not open_in_installed_app("youtube music" if service == "youtube_music" else "youtube", url):
                 core.open_url(url)
-            _autoplay(after=3)
+            _autoplay(after=3, skip=old)
             return f"Je lance « {query} »."
         if service == "deezer":
             tid = _deezer_track(query)
             if not tid:
                 return f"Rien trouvé pour « {query} » sur Deezer."
+            old = _silence_others()
             try:
                 os.startfile(f"deezer://www.deezer.com/track/{tid}")
             except OSError:
                 core.open_url(f"https://www.deezer.com/track/{tid}")
-            _autoplay(after=4)
+            _autoplay(after=4, skip=old)
             return f"Je lance « {query} » sur Deezer."
         # Spotify : recherche dans l'appli, puis Entrée sur le meilleur résultat
         os.startfile(f"spotify:search:{query}")
@@ -369,8 +372,19 @@ def press_play_in_browser() -> bool:
     return True
 
 
-def _autoplay(after=3, keywords=None):
-    """Après ouverture : premier plan, puis lecture si rien ne joue (vérifie ensuite que ça joue)."""
+def _silence_others() -> set:
+    """Avant une NOUVELLE musique : pause de celle qui joue (sinon, dans le navigateur, un 2e onglet s'ouvre et les
+    deux jouent en même temps). Renvoie les titres mis en pause, à ne pas relancer ensuite."""
+    try:
+        from . import media
+        return media.pause_all()
+    except Exception:
+        return set()
+
+
+def _autoplay(after=3, keywords=None, skip=()):
+    """Après ouverture : premier plan, puis lecture si rien ne joue (vérifie ensuite que ça joue).
+    skip : titres de l'ancienne musique, jamais relancés."""
     import threading
 
     def run():
@@ -380,7 +394,8 @@ def _autoplay(after=3, keywords=None):
                 return
             try:
                 from . import media
-                media.ensure_playing(timeout=1.5) if keywords is None else media.ensure_playing(keywords=keywords, timeout=1.5)
+                media.ensure_playing(timeout=1.5, skip=skip) if keywords is None else \
+                    media.ensure_playing(keywords=keywords, timeout=1.5, skip=skip)
             except Exception:
                 pass
             time.sleep(1.6)

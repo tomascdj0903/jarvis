@@ -3785,6 +3785,60 @@ def test_test_de_leane():
     print("test de Léane : mot de réveil seul, « ... », plus de Dua Lipa inventé OK")
 
 
+def test_deux_musiques_en_meme_temps():
+    """Test chez Léane (19/12) : YouTube Music dans Chrome (pas d'appli). « Lance Danyl » puis « lance Angèle,
+    Balance ton quoi » = 2e onglet, et les DEUX jouaient. Avant une nouvelle musique, ce qui joue est mis en pause,
+    et l'ancien titre n'est jamais relancé par la lecture automatique."""
+    import importlib, time as _t
+    M = importlib.import_module("jarvis.musique")
+    media = importlib.import_module("jarvis.media")
+    order = []
+    saved = {k: getattr(M, k) for k in ("_youtube_id", "resolve_song", "correct_query", "open_in_installed_app",
+                                         "_ytm_play_in_window", "_autoplay")}
+    real_open, real_pause_all = M.core.open_url, media.pause_all
+    try:
+        M._youtube_id = lambda q: "abc123"
+        M.resolve_song = M.correct_query = lambda q: q
+        M.open_in_installed_app = lambda name, url: False  # pas d'appli : le navigateur (nouvel onglet)
+        M._ytm_play_in_window = lambda q: False
+        media.pause_all = lambda: order.append("pause") or {"Danyl - Titre"}
+        M.core.open_url = lambda url: order.append("ouvre " + url)
+        M._autoplay = lambda after=3, keywords=None, skip=(): order.append(("auto", set(skip)))
+        r = M.play_music("Angèle Balance ton quoi", "youtube_music")
+        assert r.startswith("Je lance"), r
+        assert order[0] == "pause" and order[1].startswith("ouvre https://music.youtube.com/watch?v=abc123"), order
+        assert order[2] == ("auto", {"Danyl - Titre"}), order
+        order.clear()
+        M.play_music("Danyl", "youtube")
+        assert order[0] == "pause" and "www.youtube.com" in order[1], order
+    finally:
+        for k, v in saved.items():
+            setattr(M, k, v)
+        M.core.open_url, media.pause_all = real_open, real_pause_all
+    # la relance automatique ne touche jamais l'ancienne musique mise en pause
+    played = []
+
+    class S:
+        def __init__(self, n):
+            self.n = n
+
+        async def try_play_async(self):
+            played.append(self.n)
+    real_sessions = media.sessions
+    try:
+        media.sessions = lambda: [("chrome", "Danyl - Titre", "", False, S("danyl")),
+                                  ("chrome", "Balance ton quoi", "", False, S("angele"))]
+        media.ensure_playing(timeout=2, skip={"Danyl - Titre"})
+        for _ in range(40):
+            if played:
+                break
+            _t.sleep(0.05)
+        assert played == ["angele"], played
+    finally:
+        media.sessions = real_sessions
+    print("une seule musique à la fois (nouvel onglet = l'ancienne en pause) OK")
+
+
 def test_hasard_et_stop():
     """Journal du 19/12 : musique au hasard (vos titres déjà lancés, sinon un style), « stop » = pause seulement si
     une musique joue, clic dans une page web sur un TEXTE = vrai clic de souris (le titre était juste encadré)."""
@@ -4428,5 +4482,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

@@ -41,16 +41,30 @@ def now_playing() -> str:
     return ""
 
 
+def pause_all() -> set:
+    """Met en pause TOUT ce qui joue (onglets YouTube du navigateur compris). Renvoie les titres mis en pause."""
+    paused = set()
+    try:
+        for app, title, _, playing, s in sessions():
+            if playing:
+                asyncio.run(_await(s.try_pause_async()))
+                paused.add(title)
+    except Exception:
+        pass
+    return paused
+
+
 def ensure_playing(keywords=("chrome", "msedge", "firefox", "opera", "brave", "spotify", "deezer"),
-                   timeout=12.0, after: float = 0.0):
-    """Attend qu'un lecteur apparaisse puis lance la lecture s'il est en pause (en arrière-plan)."""
+                   timeout=12.0, after: float = 0.0, skip=()):
+    """Attend qu'un lecteur apparaisse puis lance la lecture s'il est en pause (en arrière-plan).
+    skip : titres à ne JAMAIS relancer (l'ancienne musique mise en pause pour la nouvelle)."""
     def run():
         t0 = time.time()
         time.sleep(after)
         while time.time() - t0 < timeout:
             try:
                 for app, title, _, playing, s in sessions():
-                    if any(k in app.lower() for k in keywords) and title:
+                    if any(k in app.lower() for k in keywords) and title and title not in skip:
                         if not playing:
                             asyncio.run(_await(s.try_play_async()))
                         return
