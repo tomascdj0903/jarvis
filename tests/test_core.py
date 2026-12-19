@@ -3443,6 +3443,50 @@ def test_couper_a_la_voix():
     print("couper Jarvis à la voix OK")
 
 
+def test_rien_n_a_disparu():
+    """Audit point 7 (piège de la 2.2.35 : une méthode effacée par un remplacement de texte) : chaque fonction et
+    méthode de la version publiée (origin/main) existe encore, ou est listée dans tests/data/retires.txt."""
+    import ast, subprocess
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+
+    def names(src):
+        out = set()
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            return out
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out.add(node.name)
+            elif isinstance(node, ast.ClassDef):
+                out |= {f"{node.name}.{n.name}" for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        return out
+
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=root, capture_output=True, text=True, encoding="utf-8")
+    ls = git("ls-tree", "--name-only", "origin/main", "jarvis/")
+    if ls.returncode != 0:
+        print("rien n'a disparu : origin/main absent, test sauté")
+        return
+    before = {}
+    for path in ls.stdout.split():
+        if path.endswith(".py"):
+            before[path] = names(git("show", f"origin/main:{path}").stdout)
+    now_all = set()
+    for f in os.listdir(os.path.join(root, "jarvis")):
+        if f.endswith(".py"):
+            now_all |= names(open(os.path.join(root, "jarvis", f), encoding="utf-8").read())
+    bare = {n.split(".")[-1] for n in now_all}
+    retires = set()
+    p = os.path.join(root, "tests", "data", "retires.txt")
+    if os.path.exists(p):
+        retires = {l.split("#")[0].strip() for l in open(p, encoding="utf-8") if l.split("#")[0].strip()}
+    gone = sorted(f"{path}:{n}" for path, ns in before.items() for n in ns
+                  if n not in now_all and n.split(".")[-1] not in bare and n not in retires)
+    assert not gone, "fonctions disparues (les remettre, ou les lister dans tests/data/retires.txt) : " + ", ".join(gone)
+    print(f"rien n'a disparu OK ({sum(len(v) for v in before.values())} fonctions comparées)")
+
+
 def test_journal_du_19():
     """Journal de Tomas du 19/12 : « dans les rapports d'erreur » / « envoie notre discussion dans le rapport » pas
     compris ; il voulait nos derniers échanges dans le rapport ; après un ordre fait sans l'IA, l'IA n'en savait rien."""
@@ -3882,5 +3926,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

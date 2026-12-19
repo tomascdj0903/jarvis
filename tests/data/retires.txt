@@ -1,0 +1,1 @@
+# Fonctions retirées EXPRÈS (une par ligne : nom ou Classe.méthode), vérifiées par test_rien_n_a_disparu.

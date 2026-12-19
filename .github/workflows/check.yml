@@ -29,6 +29,7 @@ jobs:
       - name: Tests unitaires
         run: |
           pip install requests numpy pillow icalendar recurring-ical-events tzdata
+          git fetch --depth=1 origin main:refs/remotes/origin/main  # test « rien n'a disparu » : comparé à la version publiée
           python tests/test_core.py
       - name: Dépendances
         run: |
