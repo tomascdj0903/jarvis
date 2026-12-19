@@ -180,6 +180,7 @@ async function demarrer() {
   $("#version").textContent = "v" + ETAT.version;
   if (ETAT.first_run) { $("#titre").textContent = "Bienvenue"; $("#enregistrer").textContent = "Terminer"; document.title = "J.A.R.V.I.S. — Bienvenue"; }
   $$("select[data-list]").forEach(s => remplirListe(s, ETAT.lists[s.dataset.list], v[s.dataset.k]));
+  $$("select[data-cliste]").forEach(s => remplirListe(s, ETAT.lists[s.dataset.cliste], s.dataset.cliste === "personality" ? "complice" : v[s.dataset.c]));
   remplirListe($("#f-micro"), [["", "Micro par défaut de Windows"], ...ETAT.mics], v.input_device == null ? "" : v.input_device);
   $$("[data-k]").forEach(el => {
     const k = el.dataset.k;
@@ -238,6 +239,21 @@ $("#f-micro").addEventListener("change", () => api("reglages/mic", { input_devic
 $("#enregistrer").addEventListener("click", enregistrer);
 $("#annuler").addEventListener("click", () => api("reglages/cancel"));
 $("#reverif").addEventListener("click", verifier);
+// ---- « Préparer un cadeau » : ces champs ne touchent JAMAIS aux réglages de ce PC (data-c, pas data-k) ----
+async function cadeau() {
+  const b = $("#c-creer"), st = $("#st-cadeau"), v = {};
+  $$("[data-c]").forEach(el => { v[el.dataset.c] = el.value; });
+  b.disabled = true; st.className = "st busy"; st.textContent = "Préparation…";
+  try {
+    const r = await api("cadeau/preparer", { values: v });
+    if (!r.job) { st.className = "st err"; st.textContent = r.msg; return; }
+    const fin = await suivre(r.job, s => { if (!s.done && s.msg) st.textContent = s.msg; });
+    st.className = "st " + (fin.ok ? "ok" : "err"); st.textContent = fin.msg;
+    if (fin.ok) toast("Cadeau prêt !");
+  } catch (e) { st.className = "st err"; st.textContent = String(e.message || e); }
+  finally { b.disabled = false; }
+}
+$("#c-creer").addEventListener("click", cadeau);
 document.addEventListener("keydown", e => {
   if (e.key === "Enter" && e.ctrlKey) enregistrer();
 });

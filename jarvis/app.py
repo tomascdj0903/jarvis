@@ -698,8 +698,13 @@ class Jarvis:
         self.ready.set()
         threading.Thread(target=self.hotkey_thread, daemon=True).start()
         hk = self.cfg.get("hotkey", "ctrl+alt+j").upper()
-        self.say(f"Systèmes en ligne. À votre service, {self.cfg['user_name']}.")
         ww = getattr(self.voice, "wake_name", "Hey Jarvis") if getattr(self, "voice", None) else "Hey Jarvis"
+        gift = getattr(self, "_gift", None)
+        if gift:  # premier lancement d'un Jarvis offert : le message de Noël à la place du bonjour habituel
+            from .cadeau import greeting
+            self.say(greeting(gift).replace("{wake}", ww))
+        else:
+            self.say(f"Systèmes en ligne. À votre service, {self.cfg['user_name']}.")
         self.hud.notify(f"Dites « {ww} », appuyez sur {hk} ou cliquez sur l'orbe. Cliquez sur cette bulle pour écrire.", 10)
         self._voice_tip()
         fails, announced, follow_up = 0, False, False
@@ -1030,6 +1035,11 @@ class Jarvis:
                 os._exit(0)
         except Exception:
             log.exception("vérification de mise à jour au démarrage")
+        try:  # Jarvis offert (Réglages › PC › « Préparer un cadeau ») : déjà réglé, clés chiffrées ici
+            from . import cadeau
+            self._gift = cadeau.apply(self.cfg)
+        except Exception:
+            log.exception("cadeau")
         if not config.has_brain(self.cfg):  # ni clé Groq / Gemini, ni IA locale : premier lancement guidé
             self.first_launch()
         else:

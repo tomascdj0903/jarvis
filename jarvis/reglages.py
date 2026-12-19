@@ -35,6 +35,8 @@ AIDE = {
                 "→ copiez la clé (gsk_…) ici, puis « Tester ». Chaque personne a SA clé : elle reste chiffrée sur ce PC.",
     "CLÉS DE SECOURS": "Facultatif. Si Groq est saturé (trop de questions dans la minute), Jarvis passe tout seul sur "
                        "Gemini (gratuit, compte Google). Recommandé : ça évite les « je n'arrive pas à réfléchir ».",
+    "CADEAU": "Pour offrir Jarvis : remplis avec SES infos à lui (son prénom, SA clé créée avec son compte). Le "
+              "dossier créé sur le Bureau va sur une clé USB ; chez lui, tout est réglé dès l'installation.",
     "COMMENT DOIS-JE": "Le nom que Jarvis utilise pour vous parler : votre prénom, « Monsieur », « Boss »…",
     "VOTRE VILLE": "Pour la météo. Laissez vide : Jarvis devine la ville d'après la connexion internet.",
     "LANGUE": "La langue dans laquelle Jarvis vous répond.",
@@ -674,3 +676,4 @@ def open_window(cfg, first_run=False, on_done=None, on_fail=None, onglet=None):
 
 
 from . import cerveau  # noqa: E402,F401  (routes « cerveau/* » des guides Groq / Gemini / Ollama)
+from . import cadeau  # noqa: E402,F401  (route « cadeau/preparer » : Jarvis préconfiguré pour un proche)

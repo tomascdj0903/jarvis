@@ -358,6 +358,30 @@ header { flex-wrap: wrap; }
             <button class="btn g" data-outil="uninstall">Désinstaller Jarvis…</button>
           </div>
         </div>
+        <div class="carte verre large" id="carte-cadeau">
+          <div class="titre"><h2>Préparer un cadeau</h2></div>
+          <p class="sous">Un Jarvis déjà réglé pour un proche : il installe, et c'est prêt, rien à remplir. Ses clés restent dans le dossier créé sur ce PC, jamais en ligne.</p>
+          <label class="lb" data-label="CADEAU : SON PRÉNOM" for="c-nom"></label>
+          <input class="champ" id="c-nom" data-c="user_name" placeholder="Ex. : Nico">
+          <label class="lb" data-label="CADEAU : DE LA PART DE" for="c-de"></label>
+          <input class="champ" id="c-de" data-c="de" placeholder="Ton prénom">
+          <label class="lb" data-label="CADEAU : MESSAGE DE NOËL (DIT PAR JARVIS AU PREMIER LANCEMENT)" for="c-msg"></label>
+          <textarea id="c-msg" data-c="message" maxlength="400" placeholder="Ex. : Profite bien de ton nouvel assistant !"></textarea>
+          <label class="lb" data-label="CADEAU : MOT DE RÉVEIL" for="c-reveil"></label>
+          <input class="champ" id="c-reveil" data-c="wake_word" value="Hey Jarvis">
+          <label class="lb" data-label="CADEAU : VOIX" for="c-voix"></label>
+          <select id="c-voix" data-c="voice" data-cliste="voice"></select>
+          <label class="lb" data-label="CADEAU : CARACTÈRE" for="c-perso"></label>
+          <select id="c-perso" data-c="personality" data-cliste="personality"></select>
+          <label class="lb" data-label="CADEAU : TUTOIEMENT OU VOUVOIEMENT" for="c-tu"></label>
+          <select id="c-tu" data-c="address" data-cliste="address"></select>
+          <label class="lb" data-label="CADEAU : SA CLÉ GROQ (SON COMPTE, PAS LE TIEN)" for="c-groq"></label>
+          <div class="mdp"><input class="champ" id="c-groq" data-c="groq_api_key" type="password" placeholder="gsk_…"></div>
+          <label class="lb" data-label="CADEAU : SA CLÉ GEMINI (FACULTATIF)" for="c-gemini"></label>
+          <div class="mdp"><input class="champ" id="c-gemini" data-c="gemini_api_key" type="password" placeholder="AIza…"></div>
+          <div class="ligne"><button class="btn o" id="c-creer">Créer le cadeau sur le Bureau</button></div>
+          <p class="st" id="st-cadeau">Crée un dossier « Cadeau + prénom » avec l'installateur et un mode d'emploi.</p>
+        </div>
       </section>
     </div>
   </main>

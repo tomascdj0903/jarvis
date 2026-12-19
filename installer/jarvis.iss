@@ -49,6 +49,8 @@ Name: "startup"; Description: "Démarrer Jarvis avec Windows (recommandé)"; Gro
 
 [Files]
 Source: "..\dist\Jarvis\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Jarvis offert : « cadeau.jarvis » posé à côté de l'installateur (clé USB) -> lu puis effacé au 1er lancement
+Source: "{src}\cadeau.jarvis"; DestDir: "{userappdata}\Jarvis"; Flags: external skipifsourcedoesntexist
 
 [Icons]
 Name: "{userprograms}\Jarvis"; Filename: "{app}\Jarvis.exe"; WorkingDir: "{app}"; Comment: "Assistant vocal J.A.R.V.I.S."

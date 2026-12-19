@@ -3502,6 +3502,71 @@ def test_onglet_essentiel():
     print("onglet Essentiel OK")
 
 
+def test_cadeau():
+    """Jarvis offert (demande de Tomas, Noël 2026) : dossier cadeau sur le Bureau, ouvert au 1er lancement chez le
+    proche (clés chiffrées par config.save), jamais sur le PC qui l'a préparé, champs qui ne touchent pas à ses réglages."""
+    import json, tempfile, re as _re
+    from pathlib import Path
+    from jarvis import cadeau, config
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    # ce qu'il manque est dit clairement
+    assert "prénom" in cadeau.check({"groq_api_key": "gsk_x"})
+    assert "clé" in cadeau.check({"user_name": "Nico"})
+    assert "gsk_" in cadeau.check({"user_name": "Nico", "groq_api_key": "abc"})
+    assert cadeau.check({"user_name": "Nico", "gemini_api_key": "AIza1"}) == ""
+    with tempfile.TemporaryDirectory() as d:
+        got = []
+        def fake_dl(url, dest, up=None):
+            got.append(url); up and up("Téléchargement de l'installateur… 100 %"); Path(dest).write_bytes(b"MZ")
+        vals = {"user_name": " Nico ", "de": "Tomas", "message": "Profite bien !", "wake_word": "Hey Jarvis",
+                "voice": "fr-FR-HenriNeural", "personality": "complice", "address": "tu",
+                "groq_api_key": "gsk_cadeau", "gemini_api_key": "", "install_id": "pirate", "discord_owner_id": "1"}
+        ok, msg = cadeau.prepare(vals, lambda m: None, desktop=d, download=fake_dl, cfg={"install_id": "pc-tomas"})
+        assert ok and "Cadeau Nico" in msg, msg
+        folder = Path(d) / "Cadeau Nico"
+        assert (folder / "Jarvis-Setup.exe").exists() and (folder / "LISEZ-MOI.txt").exists()
+        assert got == [cadeau.SETUP_URL] and cadeau.SETUP_URL.endswith("releases/latest/download/Jarvis-Setup.exe")
+        data = json.loads((folder / "cadeau.jarvis").read_text(encoding="utf-8"))
+        assert data["values"]["user_name"] == "Nico" and data["source"] == "pc-tomas"
+        assert "install_id" not in data["values"] and "discord_owner_id" not in data["values"]  # seulement FIELDS
+        assert "gemini_api_key" not in data["values"]  # vide = pas mis
+        # le PC qui a préparé le cadeau ne l'ouvre JAMAIS (même s'il traîne sur son Bureau)
+        mine = {"install_id": "pc-tomas", "groq_api_key": "gsk_tomas", "user_name": "Tomas"}
+        assert cadeau.apply(mine, paths=[folder / "cadeau.jarvis"], save=lambda c: 1 / 0) is None
+        assert mine["user_name"] == "Tomas" and (folder / "cadeau.jarvis").exists()
+        # chez Nico : réglé d'un coup, sauvé (donc chiffré par config.save), fichier effacé
+        saved = []
+        nico = dict(config.DEFAULTS, install_id="")
+        gift = cadeau.apply(nico, paths=[folder / "cadeau.jarvis"], save=lambda c: saved.append(dict(c)))
+        assert gift == {"name": "Nico", "message": "Profite bien !", "de": "Tomas"}, gift
+        assert nico["groq_api_key"] == "gsk_cadeau" and nico["address"] == "tu" and config.has_brain(nico)
+        assert saved and saved[0]["groq_api_key"] == "gsk_cadeau"
+        assert not (folder / "cadeau.jarvis").exists()
+        g = cadeau.greeting(gift).replace("{wake}", "Hey Jarvis")
+        assert g.startswith("Joyeux Noël, Nico !") and "Profite bien !" in g and "De la part de Tomas" in g
+        # un fichier abîmé ou étranger est ignoré
+        bad = Path(d) / "cadeau.jarvis"; bad.write_text('{"values": {"user_name": "X"}}', encoding="utf-8")
+        assert cadeau.apply(dict(config.DEFAULTS), paths=[bad], save=lambda c: 1 / 0) is None
+    # Bureau / clé USB regardés seulement sur un Jarvis tout neuf ; la copie de l'installateur toujours
+    assert list(cadeau.candidates(False)) == [config.APP_DIR / cadeau.FILE_NAME]
+    # l'installateur recopie le cadeau posé à côté de lui
+    iss = open(os.path.join(here, "installer", "jarvis.iss"), encoding="utf-8-sig").read()
+    assert '"{src}\\cadeau.jarvis"' in iss and "skipifsourcedoesntexist" in iss and "external" in iss
+    # Jarvis l'ouvre AVANT le premier lancement guidé, et dit le message de Noël au lieu du bonjour habituel
+    app = open(os.path.join(here, "jarvis", "app.py"), encoding="utf-8").read()
+    assert app.index("cadeau.apply(self.cfg)") < app.index("self.first_launch()\n        else:")
+    assert "greeting(gift)" in app
+    # la carte des Réglages : champs data-c (jamais data-k = ne touchent pas aux réglages de celui qui offre)
+    html = open(os.path.join(here, "jarvis", "web", "reglages.html"), encoding="utf-8").read()
+    card = html[html.index('id="carte-cadeau"'):html.index('id="st-cadeau"')]
+    assert "data-k=" not in card and card.count("data-c=") >= 8
+    js = open(os.path.join(here, "jarvis", "web", "reglages.js"), encoding="utf-8").read()
+    assert 'api("cadeau/preparer"' in js and "data-cliste" in js
+    reg = open(os.path.join(here, "jarvis", "reglages.py"), encoding="utf-8").read()
+    assert "from . import cadeau" in reg
+    print("cadeau : préparé, ouvert chez le proche, jamais chez soi OK")
+
+
 def test_maj_legere():
     """Audit point 4 : paquet « code seul » quand les bibliothèques n'ont pas changé (empreinte deps.txt), et mise à
     jour téléchargée en avance (prefetch) puis installée sans attendre."""
@@ -4038,5 +4103,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

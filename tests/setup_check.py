@@ -117,6 +117,21 @@ time.sleep(2)
 assert running.poll() is not None, "l'ancien Jarvis n'a pas été fermé"
 assert (APP / "Jarvis.exe").exists() and reg()["DisplayVersion"] == __version__
 
+# 4 bis. Jarvis offert : « cadeau.jarvis » posé à côté de l'installateur (clé USB) est recopié dans %APPDATA%\Jarvis
+import shutil
+import tempfile
+gift_dir = Path(tempfile.mkdtemp()) / "Cadeau Test"
+gift_dir.mkdir()
+shutil.copy2(SETUP, gift_dir / "Jarvis-Setup.exe")
+gift = '{"jarvis_cadeau": 1, "values": {"user_name": "Test"}, "message": "", "de": "", "source": "ci"}'
+(gift_dir / "cadeau.jarvis").write_text(gift, encoding="utf-8")
+copied = APPDATA / "Jarvis" / "cadeau.jarvis"
+r = subprocess.run([str(gift_dir / "Jarvis-Setup.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=600)
+assert r.returncode == 0, r.returncode
+assert copied.exists() and copied.read_text(encoding="utf-8") == gift, "cadeau.jarvis non recopié par l'installateur"
+copied.unlink()
+print("4 bis. cadeau posé à côté de l'installateur : recopié pour Jarvis OK")
+
 # 5. désinstallation (comme depuis « Applications installées ») : programme, raccourcis et entrée retirés,
 #    réglages GARDÉS (réponse par défaut « Non » : on peut réinstaller sans tout refaire)
 r = subprocess.run([str(APP / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=300)
