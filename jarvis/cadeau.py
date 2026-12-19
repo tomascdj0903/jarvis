@@ -16,10 +16,15 @@ log = logging.getLogger("jarvis")
 
 FILE_NAME = "cadeau.jarvis"
 SETUP_URL = "https://github.com/tomascdj0903/jarvis/releases/latest/download/Jarvis-Setup.exe"
-# ce qu'un cadeau peut régler (rien d'autre n'est accepté à l'ouverture)
-FIELDS = ("user_name", "wake_word", "voice", "personality", "address", "home_city",
-          "groq_api_key", "gemini_api_key", "openrouter_api_key")
 KEYS = ("groq_api_key", "gemini_api_key", "openrouter_api_key")
+DRAFT_FILE = "cadeau_brouillon.json"  # mode cadeau des Réglages : le cadeau en cours, clés chiffrées (DPAPI)
+# réglages conseillés pour quelqu'un qui découvre Jarvis (choix de Tomas : « seulement les importants activés »)
+RECOMMENDED = {"language": "fr", "address": "auto", "personality": "complice", "voice": "fr-FR-HenriNeural",
+               "music_service": "youtube", "stt_engine": "auto", "wake_word": "Hey Jarvis", "wake_threshold": 0.35,
+               "_autostart": True, "show_idle_orb": True, "conversation_mode": True, "duck_music": True,
+               "morning_briefing": False, "calm_ui": False, "ollama_first": True, "discord_push": True,
+               "devoirs_push": True, "devoirs_time": "17:30", "pause_when_locked": True, "send_reports": True,
+               "send_journal_auto": True, "track_usage": False, "index_files": True, "log_utterances": False}
 LISEZ_MOI = """Jarvis — cadeau pour {name}
 =============================
 
@@ -27,17 +32,37 @@ LISEZ_MOI = """Jarvis — cadeau pour {name}
 2. Sur le PC de {name}, branche la clé et double-clique sur « Jarvis-Setup.exe ».
 3. Jarvis se lance tout seul, déjà réglé : il n'y a rien à remplir.
 
+Ce qui se fait sur son PC, avec lui (Réglages) : choisir son micro (onglet Voix, s'il n'utilise pas celui
+de Windows), « Apprendre ma voix »{discord}.
+
 Le fichier « cadeau.jarvis » contient les clés de {name} : il est effacé tout seul après l'installation.
 Pense à l'effacer aussi de la clé USB et de ce PC une fois le cadeau donné.
 """
 
 
+def _lists():
+    from . import reglages
+    return reglages.TEXT_KEYS, reglages.CHOICE_KEYS, reglages.BOOL_KEYS
+
+
 def _clean(values: dict) -> dict:
+    """Seulement les réglages qu'un cadeau peut faire, du bon type (tout l'écran Réglages sauf le micro de ce PC,
+    le téléphone déjà relié et l'identifiant du PC)."""
+    text, choices, bools = _lists()
     out = {}
-    for k in FIELDS:
+    for k in text:
         v = values.get(k)
         if isinstance(v, str) and v.strip():
             out[k] = v.strip()
+    for k, lst in choices.items():
+        if values.get(k) in [c for c, _ in lst]:
+            out[k] = values[k]
+    for k in bools:
+        if isinstance(values.get(k), bool):
+            out[k] = values[k]
+    t = values.get("wake_threshold")
+    if isinstance(t, (int, float)) and not isinstance(t, bool) and 0.05 <= t <= 0.9:
+        out["wake_threshold"] = float(t)
     return out
 
 
@@ -99,7 +124,9 @@ def prepare(values: dict, up=None, desktop=None, download=_download, cfg=None):
         log.warning("cadeau : installateur non téléchargé : %s", e)
         return False, f"Impossible de télécharger l'installateur ({e}). Vérifie internet et réessaie."
     (dest / FILE_NAME).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    (dest / "LISEZ-MOI.txt").write_text(LISEZ_MOI.format(name=name), encoding="utf-8")
+    discord = ", et relier son téléphone (onglet Téléphone, « Relier mon téléphone »)" \
+        if data["values"].get("discord_token") else ""
+    (dest / "LISEZ-MOI.txt").write_text(LISEZ_MOI.format(name=name, discord=discord), encoding="utf-8")
     log.info("cadeau préparé pour %s (%d réglages)", name, len(data["values"]))
     if os.name == "nt":
         try:
@@ -190,17 +217,128 @@ def greeting(gift: dict) -> str:
     return text + " Je suis Jarvis, à ton service. Dis « " + "{wake}" + " » quand tu as besoin de moi."
 
 
+# ---------- mode cadeau des Réglages : brouillon gardé sur CE PC (clés chiffrées) ----------
+def _draft_path() -> Path:
+    return config.APP_DIR / DRAFT_FILE
+
+
+def load_draft(cfg=None) -> dict:
+    """Le cadeau en cours : {"values", "message", "de", "saved"}. Sans brouillon : les réglages conseillés."""
+    me = str((cfg or {}).get("user_name") or "").strip()
+    draft = {"values": dict(RECOMMENDED), "message": "", "de": "" if me in ("", "Monsieur") else me, "saved": False}
+    try:
+        data = json.loads(_draft_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return draft
+    if not isinstance(data, dict) or not isinstance(data.get("values"), dict):
+        return draft
+    vals = dict(data["values"])
+    for k in config.SECRETS:
+        if isinstance(vals.get(k), str) and vals[k]:
+            try:
+                vals[k] = config._unprotect(vals[k])
+            except Exception:  # brouillon d'un autre compte / PC : illisible
+                vals[k] = ""
+    draft["values"].update(_clean(vals))
+    draft["message"] = str(data.get("message") or "")[:400]
+    draft["de"] = str(data.get("de") or "")[:40]
+    draft["saved"] = True
+    return draft
+
+
+def save_draft(values: dict, message: str = "", de: str = ""):
+    vals = _clean(values)
+    if os.name == "nt":
+        for k in config.SECRETS:
+            if vals.get(k):
+                vals[k] = config._protect(vals[k])
+    data = {"jarvis_brouillon": 1, "values": vals, "message": str(message or "")[:400], "de": str(de or "")[:40]}
+    _draft_path().write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def forget_draft():
+    try:
+        _draft_path().unlink()
+    except OSError:
+        pass
+
+
+def from_page(v: dict) -> dict:
+    """Valeurs de la page Réglages (mode cadeau) -> réglages du cadeau (jamais le micro de ce PC)."""
+    from . import reglages
+    new = reglages.parse_values(v)
+    new["user_name"] = str(v.get("user_name") or "").strip()  # pas de « Monsieur » : son prénom est obligatoire
+    new.pop("input_device", None)
+    return _clean(new)
+
+
+def gift_state(cfg=None) -> dict:
+    """Ce que la page Réglages affiche en mode cadeau : le brouillon, et rien de ce PC (micro, voix apprise, Discord)."""
+    from . import reglages
+    d = load_draft(cfg)
+    tmp = dict(config.DEFAULTS)
+    for k in ("allowed_folders", "install_id"):
+        tmp.pop(k, None)
+    tmp.update(d["values"])
+    tmp["user_name"] = d["values"].get("user_name", "")  # pas le « Monsieur » par défaut : son prénom à lui
+    st = reglages.state(tmp)
+    st["values"]["input_device"] = None
+    st.update(mics=[], voice_learned=False, stt_ready=False, ollama_ready=False, first_run=False,
+              discord={"msg": "Sur son PC, il reliera son téléphone avec un code (Réglages › Téléphone).", "tone": "info"},
+              gift={"message": d["message"], "de": d["de"], "saved": d["saved"]})
+    return st
+
+
+def draft_summary(cfg=None) -> str:
+    """Une ligne pour la carte « Préparer un cadeau » (onglet PC)."""
+    if not _draft_path().exists():
+        return ""
+    d = load_draft(cfg)
+    name = d["values"].get("user_name") or "un proche"
+    return f"Brouillon en cours : le Jarvis de {name}."
+
+
 def _register():
     from . import reglages, webui
 
+    def _real_cfg():
+        return reglages.ctx.cfg if reglages.ctx.cfg is not None else config.load()
+
+    @webui.route("cadeau/state")
+    def _r_state(body):
+        reglages.ctx.discord_app = None  # jamais le bot de celui qui offre pour « Inviter le bot »
+        return gift_state(_real_cfg())
+
+    @webui.route("cadeau/resume")
+    def _r_resume(body):
+        return {"msg": draft_summary(_real_cfg())}
+
+    @webui.route("cadeau/sauver")
+    def _r_sauver(body):
+        save_draft(from_page(body.get("values") or {}), body.get("message", ""), body.get("de", ""))
+        log.info("cadeau : brouillon enregistré")
+        return {"ok": True, "msg": "Brouillon enregistré ✓ (chiffré sur ce PC)."}
+
+    @webui.route("cadeau/effacer")
+    def _r_effacer(body):
+        forget_draft()
+        reglages.ctx.discord_app = None
+        return {"ok": True}
+
+    @webui.route("cadeau/quitter")
+    def _r_quitter(body):
+        reglages.ctx.discord_app = None
+        return {"ok": True}
+
     @webui.route("cadeau/preparer")
     def _r_preparer(body):
-        v = body.get("values") or {}
+        vals = from_page(body.get("values") or {})
+        save_draft(vals, body.get("message", ""), body.get("de", ""))  # rien n'est perdu, même si c'est incomplet
+        v = dict(vals, message=body.get("message", ""), de=body.get("de", ""))
         err = check(v)
         if err:
             return {"ok": False, "msg": err}
-
-        cfg = reglages.ctx.cfg if reglages.ctx.cfg is not None else config.load()
+        cfg = _real_cfg()
         if not cfg.get("install_id"):  # marque « préparé ici » : ce PC n'ouvrira jamais son propre cadeau
             from .feedback import _install_id
             _install_id(cfg)

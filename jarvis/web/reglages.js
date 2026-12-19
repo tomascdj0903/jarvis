@@ -2,6 +2,9 @@
 "use strict";
 let ETAT = null;
 let enCours = false;
+// mode cadeau (Réglages › PC › « Préparer un cadeau ») : même page, mais tout va dans le brouillon du cadeau
+const CADEAU = new URLSearchParams(location.search).get("cadeau") === "1";
+let INITIAL = "";
 
 const SENS = ["", "très peu sensible", "peu sensible", "peu sensible", "un peu moins", "normale", "normale",
   "un peu plus", "sensible", "très sensible", "au maximum"];
@@ -155,6 +158,7 @@ async function niveau() {
 
 async function enregistrer() {
   if (enCours) return;
+  if (CADEAU) return brouillon();
   const b = $("#enregistrer"), st = $("#st-save");
   enCours = true; b.disabled = true; st.className = "st busy"; st.textContent = "Enregistrement…";
   try {
@@ -174,13 +178,12 @@ async function enregistrer() {
 }
 
 async function demarrer() {
-  ETAT = await api("reglages/state");
+  ETAT = await api(CADEAU ? "cadeau/state" : "reglages/state");
   if (ETAT.error) { toast("Réglages déjà fermés.", true); return; }
   const v = ETAT.values;
   $("#version").textContent = "v" + ETAT.version;
   if (ETAT.first_run) { $("#titre").textContent = "Bienvenue"; $("#enregistrer").textContent = "Terminer"; document.title = "J.A.R.V.I.S. — Bienvenue"; }
   $$("select[data-list]").forEach(s => remplirListe(s, ETAT.lists[s.dataset.list], v[s.dataset.k]));
-  $$("select[data-cliste]").forEach(s => remplirListe(s, ETAT.lists[s.dataset.cliste], s.dataset.cliste === "personality" ? "complice" : v[s.dataset.c]));
   remplirListe($("#f-micro"), [["", "Micro par défaut de Windows"], ...ETAT.mics], v.input_device == null ? "" : v.input_device);
   $$("[data-k]").forEach(el => {
     const k = el.dataset.k;
@@ -198,17 +201,21 @@ async function demarrer() {
   $("#st-discord").textContent = ETAT.discord.msg;
   $("#st-discord").className = "st " + (ETAT.discord.tone === "ok" ? "ok" : ETAT.discord.tone === "err" ? "err" : "");
   const voulu = new URLSearchParams(location.search).get("onglet");
+  if (CADEAU) { modeCadeau(); INITIAL = JSON.stringify(donneesCadeau()); return; }
   essentiel();
   const cerveauOk = v.groq_api_key || v.gemini_api_key || v.openrouter_api_key || ETAT.ollama_ready;
   onglet(voulu && $(`.onglet[data-p="${voulu}"]`) ? voulu : (cerveauOk ? "essentiel" : "ia"));
   niveau();
+  INITIAL = JSON.stringify(valeurs());
+  $("#c-ouvrir").disabled = !!ETAT.first_run;
+  api("cadeau/resume").then(r => { if (r.msg) $("#st-cadeau-pc").textContent = r.msg; }).catch(() => {});
 }
 
 // ---- branchements ----
 const nb = $("#niveau"); for (let i = 0; i < NB; i++) nb.appendChild(document.createElement("i"));
 $$(".onglet").forEach(o => o.addEventListener("click", () => onglet(o.dataset.p)));
 $("#onglets").addEventListener("keydown", e => {
-  const l = $$(".onglet"), i = l.findIndex(o => o.getAttribute("aria-selected") === "true");
+  const l = $$(".onglet").filter(o => o.offsetParent !== null), i = l.findIndex(o => o.getAttribute("aria-selected") === "true");
   if (e.key === "ArrowRight") onglet(l[(i + 1) % l.length].dataset.p, true);
   if (e.key === "ArrowLeft") onglet(l[(i - 1 + l.length) % l.length].dataset.p, true);
 });
@@ -237,23 +244,98 @@ $("#f-reveil").addEventListener("input", () => { marquePuces(); etatOrbe(); });
 $("#f-sens").addEventListener("input", curseurSens);
 $("#f-micro").addEventListener("change", () => api("reglages/mic", { input_device: $("#f-micro").value === "" ? null : +$("#f-micro").value }));
 $("#enregistrer").addEventListener("click", enregistrer);
-$("#annuler").addEventListener("click", () => api("reglages/cancel"));
+$("#annuler").addEventListener("click", async () => {
+  if (!CADEAU) return api("reglages/cancel");
+  clearTimeout(_autoT);
+  if (JSON.stringify(donneesCadeau()) !== INITIAL) await api("cadeau/sauver", donneesCadeau());  // rien n'est perdu
+  await api("cadeau/quitter");
+  allerA(false);
+});
 $("#reverif").addEventListener("click", verifier);
-// ---- « Préparer un cadeau » : ces champs ne touchent JAMAIS aux réglages de ce PC (data-c, pas data-k) ----
-async function cadeau() {
-  const b = $("#c-creer"), st = $("#st-cadeau"), v = {};
-  $$("[data-c]").forEach(el => { v[el.dataset.c] = el.value; });
+// ---- mode cadeau : les Réglages servent à préparer le Jarvis d'un proche, sans toucher à ceux de ce PC ----
+function allerA(cadeau) {
+  const u = new URL(location.href);
+  u.searchParams.delete("onglet");
+  if (cadeau) u.searchParams.set("cadeau", "1"); else u.searchParams.delete("cadeau");
+  location.href = u.toString();
+}
+$("#c-ouvrir").addEventListener("click", () => {
+  if (JSON.stringify(valeurs()) !== INITIAL) {  // ne jamais perdre ce que l'on vient de changer chez soi
+    toast("Enregistre d'abord tes changements (ou « Annuler »), puis rouvre les Réglages pour préparer le cadeau.", true, 6000);
+    return;
+  }
+  allerA(true);
+});
+function modeCadeau() {
+  document.body.classList.add("cadeau");
+  $("#bandeau-cadeau").hidden = false;
+  $("#titre").textContent = "Mode cadeau";
+  document.title = "J.A.R.V.I.S. — Mode cadeau";
+  $("#enregistrer").textContent = "Enregistrer le brouillon";
+  $("#annuler").textContent = "Quitter le mode cadeau";
+  $("#etat1").textContent = "Mode cadeau";
+  $("#etat2").textContent = "Rien ici ne change ton Jarvis.";
+  $("#c-msg").value = ETAT.gift.message || "";
+  $("#c-de").value = ETAT.gift.de || "";
+  const nom = () => { $("#bc-nom").textContent = $("#f-nom").value.trim() || "ton proche"; };
+  $("#f-nom").placeholder = "Son prénom (obligatoire)";
+  $("#f-nom").addEventListener("input", nom); nom();
+  $("#st-cadeau").textContent = ETAT.gift.saved ? "Brouillon repris." : "Réglages conseillés : seuls les importants sont activés.";
+  onglet("general");
+}
+function donneesCadeau() {
+  return { values: valeurs(), message: $("#c-msg").value, de: $("#c-de").value };
+}
+async function brouillon() {
+  const b = $("#enregistrer"), st = $("#st-save");
+  enCours = true; b.disabled = true;
+  try {
+    const r = await api("cadeau/sauver", donneesCadeau());
+    st.className = "st " + (r.ok ? "ok" : "err"); st.textContent = r.msg;
+    if (r.ok) INITIAL = JSON.stringify(donneesCadeau());
+  } catch (e) { st.className = "st err"; st.textContent = String(e.message || e); }
+  finally { enCours = false; b.disabled = false; }
+}
+async function creerCadeau() {
+  const b = $("#c-creer"), st = $("#st-cadeau");
   b.disabled = true; st.className = "st busy"; st.textContent = "Préparation…";
   try {
-    const r = await api("cadeau/preparer", { values: v });
-    if (!r.job) { st.className = "st err"; st.textContent = r.msg; return; }
+    const r = await api("cadeau/preparer", donneesCadeau());
+    if (!r.job) {
+      st.className = "st err"; st.textContent = r.msg;
+      if (/prénom/.test(r.msg)) { onglet("general"); $("#f-nom").focus(); }
+      else if (/clé/i.test(r.msg)) { onglet("ia"); $("#f-groq").focus(); }
+      return;
+    }
+    INITIAL = JSON.stringify(donneesCadeau());
     const fin = await suivre(r.job, s => { if (!s.done && s.msg) st.textContent = s.msg; });
     st.className = "st " + (fin.ok ? "ok" : "err"); st.textContent = fin.msg;
     if (fin.ok) toast("Cadeau prêt !");
   } catch (e) { st.className = "st err"; st.textContent = String(e.message || e); }
   finally { b.disabled = false; }
 }
-$("#c-creer").addEventListener("click", cadeau);
+$("#c-creer").addEventListener("click", creerCadeau);
+// enregistré tout seul à chaque changement (la croix de la fenêtre ne fait rien perdre)
+let _autoT = 0;
+function autoBrouillon(e) {
+  if (!CADEAU || !ETAT || e.target.closest("#c-effacer, #c-creer, #annuler, #enregistrer")) return;
+  clearTimeout(_autoT);
+  _autoT = setTimeout(() => api("cadeau/sauver", donneesCadeau()).catch(() => {}), 1000);
+}
+["input", "change", "click"].forEach(t => document.addEventListener(t, autoBrouillon, true));  // capture : les interrupteurs arrêtent le clic
+let _effacerT = 0;
+$("#c-effacer").addEventListener("click", async () => {
+  const b = $("#c-effacer");
+  if (!b.dataset.sur) {  // 2 clics : le brouillon contient ses clés
+    b.dataset.sur = "1"; b.textContent = "Sûr ? Clique encore";
+    clearTimeout(_effacerT);
+    _effacerT = setTimeout(() => { delete b.dataset.sur; b.textContent = "Effacer le brouillon"; }, 4000);
+    return;
+  }
+  clearTimeout(_autoT);
+  await api("cadeau/effacer");
+  location.reload();
+});
 document.addEventListener("keydown", e => {
   if (e.key === "Enter" && e.ctrlKey) enregistrer();
 });

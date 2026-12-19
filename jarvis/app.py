@@ -1071,6 +1071,8 @@ class Jarvis:
         try:  # Jarvis offert (Réglages › PC › « Préparer un cadeau ») : déjà réglé, clés chiffrées ici
             from . import cadeau
             self._gift = cadeau.apply(self.cfg)
+            if self._gift and os.name == "nt":  # pas de premier lancement guidé : « lancer au démarrage » réglé ici
+                set_autostart(self.cfg.get("_autostart", True))
         except Exception:
             log.exception("cadeau")
         if not config.has_brain(self.cfg):  # ni clé Groq / Gemini, ni IA locale : premier lancement guidé

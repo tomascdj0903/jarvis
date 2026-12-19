@@ -224,6 +224,12 @@ def apply_values(cfg, v):
     if not config.has_brain(dict(cfg, **{k: v[k] for k in ("groq_api_key", "gemini_api_key", "openrouter_api_key")
                                           if k in v})):
         return "Il faut au moins un cerveau : une clé Groq ou Gemini, ou Ollama sur ce PC (bouton « Guide »)."
+    cfg.update(parse_values(v))
+    return None
+
+
+def parse_values(v):
+    """Les valeurs de la page, vérifiées et converties (aussi pour le mode cadeau). Renvoie un dict."""
     new = {k: str(v.get(k, "") or "").strip() for k in TEXT_KEYS if k in v}
     new["user_name"] = new.get("user_name") or "Monsieur"
     new["mail_password"] = re.sub(r"\s+", "", str(v.get("mail_password", "")))
@@ -240,8 +246,7 @@ def apply_values(cfg, v):
     if "input_device" in v:
         d = v["input_device"]
         new["input_device"] = None if d in (None, "", -1, "-1") else int(d)
-    cfg.update(new)
-    return None
+    return new
 
 
 def discord_status(cfg, token=None):

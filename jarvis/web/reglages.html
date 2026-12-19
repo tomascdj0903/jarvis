@@ -73,6 +73,12 @@ input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.12); }
 .credit { color: var(--gris2); font-size: 12px; }
 .credit a { color: var(--gris); }
 header { flex-wrap: wrap; }
+.cadeau-bandeau { border-color: rgba(255, 181, 71, .45); box-shadow: 0 0 40px rgba(255, 181, 71, .12); padding: 14px 20px; gap: 6px; animation: entre .5s var(--ease) both; }
+.cadeau-bandeau h2 { color: var(--or); }
+.cadeau-champs { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+.cadeau-bandeau .ligne .st { margin: 0; }
+body.cadeau [data-pc] { display: none !important; }
+.cadeau-bandeau[hidden] { display: none; }
 @media (max-width: 1120px) {
   aside { width: 240px; padding: 22px 18px 18px; }
   .orbe { width: 170px; height: 170px; } .orbe .goutte { inset: 30px; }
@@ -92,7 +98,7 @@ header { flex-wrap: wrap; }
     </div>
     <div class="orbe" id="orbe" aria-hidden="true"><div class="halo"></div><div class="goutte"></div></div>
     <p class="etat" id="etat"><strong id="etat1">Je t'écoute régler.</strong><span id="etat2">Parle : l'orbe réagit à ton micro.</span></p>
-    <div class="niveau" id="niveau" aria-hidden="true"></div>
+    <div class="niveau" id="niveau" aria-hidden="true" data-pc></div>
     <div class="pied">
       <p class="st" id="st-save" role="status"></p>
       <button class="btn p" id="enregistrer">Enregistrer</button>
@@ -105,20 +111,32 @@ header { flex-wrap: wrap; }
       <h1 id="titre">Réglages</h1>
       <nav class="onglets" role="tablist" id="onglets">
         <span class="curseur" id="curseur"></span>
-        <button class="onglet" role="tab" data-p="essentiel">Essentiel</button>
+        <button class="onglet" role="tab" data-p="essentiel" data-pc>Essentiel</button>
         <button class="onglet" role="tab" data-p="general">Général</button>
         <button class="onglet" role="tab" data-p="voix">Voix</button>
         <button class="onglet" role="tab" data-p="ia">IA</button>
         <button class="onglet" role="tab" data-p="services">Services</button>
         <button class="onglet" role="tab" data-p="telephone">Téléphone</button>
         <button class="onglet" role="tab" data-p="prive">Vie privée</button>
-        <button class="onglet" role="tab" data-p="pc">PC</button>
+        <button class="onglet" role="tab" data-p="pc" data-pc>PC</button>
       </nav>
     </header>
 
+    <div class="carte verre cadeau-bandeau" id="bandeau-cadeau" hidden>
+      <div class="titre"><h2>🎁 Tu prépares le Jarvis de <span id="bc-nom">ton proche</span></h2><span class="sous">Rien ici ne change TON Jarvis.</span></div>
+      <p class="sous">Mets SES infos à lui : son prénom (Général), SES clés créées avec SON compte (IA), ses adresses (Services)… Le micro et « Apprendre ma voix » se feront sur son PC.</p>
+      <div class="cadeau-champs">
+        <div><label class="lb" data-label="CADEAU : MESSAGE DE NOËL (DIT PAR JARVIS AU PREMIER LANCEMENT)" for="c-msg"></label>
+          <input class="champ" id="c-msg" maxlength="400" placeholder="Ex. : Profite bien de ton nouvel assistant !"></div>
+        <div><label class="lb" data-label="CADEAU : DE LA PART DE" for="c-de"></label>
+          <input class="champ" id="c-de" maxlength="40" placeholder="Ton prénom"></div>
+      </div>
+      <div class="ligne"><button class="btn o" id="c-creer">Créer le dossier cadeau sur le Bureau</button><button class="btn g" id="c-effacer">Effacer le brouillon</button><p class="st" id="st-cadeau"></p></div>
+    </div>
+
     <div class="defile" id="defile">
       <!-- ============ ESSENTIEL : l'état en un coup d'œil, un bouton par chose à régler ============ -->
-      <section class="page" id="p-essentiel" role="tabpanel">
+      <section class="page" id="p-essentiel" role="tabpanel" data-pc>
         <div class="carte verre large">
           <h2>L'essentiel</h2><p class="sous">Tout ce qui compte, en un coup d'œil. Un bouton vous emmène au bon endroit.</p>
           <div class="essentiel" id="essentiel"></div>
@@ -168,7 +186,7 @@ header { flex-wrap: wrap; }
           <input type="range" min="1" max="10" step="1" data-k="sens" id="f-sens" aria-label="Sensibilité du mot de réveil">
           <div class="bornes"><span>Moins de faux réveils</span><span>Entend de plus loin</span></div>
         </div>
-        <div class="carte verre">
+        <div class="carte verre" data-pc>
           <h2>Micro</h2><p class="sous">Parlez : la barre et l'orbe doivent bouger.</p>
           <select id="f-micro" data-k="input_device" aria-label="Micro"></select>
           <div class="ligne"><button class="btn" data-act="test_mic" data-st="micro">Tester ce micro</button></div>
@@ -182,7 +200,7 @@ header { flex-wrap: wrap; }
           <label class="lb" data-label="OÙ LANCER « METS DU DUA LIPA »" for="f-musique"></label>
           <select id="f-musique" data-k="music_service" data-list="music_service"></select>
         </div>
-        <div class="carte verre">
+        <div class="carte verre" data-pc>
           <h2>Votre voix</h2><p class="sous">Jarvis peut n'obéir qu'à vous.</p>
           <label class="lb" data-label="RECONNAÎTRE MA VOIX — TÉLÉ, VIDÉOS ET INVITÉS IGNORÉS"></label>
           <div class="ligne"><button class="btn" data-act="learn_voice" data-st="vid">Apprendre ma voix</button><button class="btn g" data-act="forget_voice" data-st="vid">Oublier ma voix</button></div>
@@ -192,7 +210,7 @@ header { flex-wrap: wrap; }
           <h2>Transcription</h2><p class="sous">Comprendre sans internet, si besoin.</p>
           <label class="lb" data-label="TRANSCRIPTION DE LA VOIX" for="f-stt"></label>
           <select id="f-stt" data-k="stt_engine" data-list="stt_engine"></select>
-          <div class="ligne"><button class="btn" data-act="setup_stt" data-st="stt">Installer / tester la transcription locale</button></div>
+          <div class="ligne" data-pc><button class="btn" data-act="setup_stt" data-st="stt">Installer / tester la transcription locale</button></div>
           <p class="st" id="st-stt"></p>
         </div>
       </section>
@@ -201,7 +219,7 @@ header { flex-wrap: wrap; }
       <section class="page" id="p-ia" role="tabpanel">
         <div class="carte verre large">
           <div class="titre"><h2>Intelligence artificielle</h2><span class="sous">Les clés restent chiffrées sur ce PC.</span></div>
-          <div class="inter"><span>Pas encore de clé, ou envie d'une IA sur ce PC ? Guide pas à pas pour Groq, Gemini et Ollama.</span><button class="btn p" id="guide-ia">Guide pas à pas</button></div>
+          <div class="inter" data-pc><span>Pas encore de clé, ou envie d'une IA sur ce PC ? Guide pas à pas pour Groq, Gemini et Ollama.</span><button class="btn p" id="guide-ia">Guide pas à pas</button></div>
           <div id="cerveau-reglages" hidden></div>
           <label class="lb" data-label="CLÉ GROQ (GRATUITE, RECOMMANDÉE)" for="f-groq"></label>
           <div class="ligne"><div class="mdp"><input class="champ" type="password" id="f-groq" data-k="groq_api_key" placeholder="gsk_…" spellcheck="false"></div><button class="btn o" data-open="groq">Obtenir</button><button class="btn" data-act="test_key" data-st="groq">Tester</button></div>
@@ -274,7 +292,7 @@ header { flex-wrap: wrap; }
           <p class="sous">Chaque jour, Jarvis envoie sur le Discord relié la liste des devoirs à faire (en retard d'abord). Aussi : « quels sont mes devoirs ? ».</p>
           <label class="lb" data-label="ADRESSE DE LA PAGE DES DEVOIRS" for="f-devoirs"></label>
           <input class="champ" id="f-devoirs" data-k="devoirs_url" spellcheck="false">
-          <div class="ligne"><span>Heure d'envoi</span><input class="champ" style="flex:0 0 90px" data-k="devoirs_time" aria-label="Heure d'envoi des devoirs"><button class="btn" data-act="test_devoirs" data-st="devoirs">Envoyer maintenant</button></div>
+          <div class="ligne"><span>Heure d'envoi</span><input class="champ" style="flex:0 0 90px" data-k="devoirs_time" aria-label="Heure d'envoi des devoirs"><button class="btn" data-act="test_devoirs" data-st="devoirs" data-pc>Envoyer maintenant</button></div>
           <div class="inter"><span>Envoyer les devoirs tous les jours (PC éteint à l'heure dite : dès l'allumage, jusqu'à 21 h)</span><button class="tg" data-k="devoirs_push" aria-label="Envoyer les devoirs tous les jours"></button></div>
           <p class="st" id="st-devoirs"></p>
         </div>
@@ -291,7 +309,7 @@ header { flex-wrap: wrap; }
             <li>« Relier mon téléphone » : dans Discord, cliquez sur le bot → Message → envoyez le code affiché.</li>
           </ol>
           <div class="ligne"><div class="mdp"><input class="champ" type="password" data-k="discord_token" aria-label="Clé du bot Discord" spellcheck="false"></div><button class="btn o" data-open="discord">Créer mon bot</button><button class="btn" data-act="test_discord" data-st="discord">Tester</button></div>
-          <div class="ligne"><button class="btn" data-act="invite_discord" data-st="discord">Inviter le bot</button><button class="btn p" data-act="pair_discord" data-st="discord">Relier mon téléphone</button><button class="btn g" data-act="unlink_discord" data-st="discord">Délier</button></div>
+          <div class="ligne"><button class="btn" data-act="invite_discord" data-st="discord">Inviter le bot</button><button class="btn p" data-act="pair_discord" data-st="discord" data-pc>Relier mon téléphone</button><button class="btn g" data-act="unlink_discord" data-st="discord" data-pc>Délier</button></div>
           <div class="code" id="code"></div>
           <p class="st" id="st-discord"></p>
           <div class="inter"><span>Envoyer aussi les rappels et tâches répétées sur mon téléphone (Discord)</span><button class="tg" data-k="discord_push" aria-label="Rappels sur le téléphone"></button></div>
@@ -322,9 +340,9 @@ header { flex-wrap: wrap; }
             <li>Clés, mots de passe, codes SMS et numéros de carte sont masqués avant d'aller à l'IA.</li>
             <li>Le journal est limité à 3 Mo et ne contient pas vos phrases, sauf si vous cochez la case.</li>
           </ul>
-          <div class="ligne"><button class="btn g" data-act="clear_log" data-st="journal">Effacer le journal</button><button class="btn g" data-open="folder">Ouvrir le dossier Jarvis</button></div>
+          <div class="ligne" data-pc><button class="btn g" data-act="clear_log" data-st="journal">Effacer le journal</button><button class="btn g" data-open="folder">Ouvrir le dossier Jarvis</button></div>
         </div>
-        <div class="carte verre">
+        <div class="carte verre" data-pc>
           <h2>Un souci ?</h2>
           <label class="lb" data-label="SIGNALER UN PROBLÈME" for="f-souci"></label>
           <textarea id="f-souci" placeholder="Écrivez ce qui ne va pas (facultatif)"></textarea>
@@ -334,7 +352,7 @@ header { flex-wrap: wrap; }
       </section>
 
       <!-- ============ PC ============ -->
-      <section class="page" id="p-pc" role="tabpanel">
+      <section class="page" id="p-pc" role="tabpanel" data-pc>
         <div class="carte verre large">
           <div class="titre"><h2>Vérification du PC</h2><button class="btn" id="reverif">Vérifier à nouveau</button></div>
           <p class="sous">Ce qui manque est signalé en or, avec un bouton pour le régler.</p>
@@ -360,27 +378,9 @@ header { flex-wrap: wrap; }
         </div>
         <div class="carte verre large" id="carte-cadeau">
           <div class="titre"><h2>Préparer un cadeau</h2></div>
-          <p class="sous">Un Jarvis déjà réglé pour un proche : il installe, et c'est prêt, rien à remplir. Ses clés restent dans le dossier créé sur ce PC, jamais en ligne.</p>
-          <label class="lb" data-label="CADEAU : SON PRÉNOM" for="c-nom"></label>
-          <input class="champ" id="c-nom" data-c="user_name" placeholder="Ex. : Nico">
-          <label class="lb" data-label="CADEAU : DE LA PART DE" for="c-de"></label>
-          <input class="champ" id="c-de" data-c="de" placeholder="Ton prénom">
-          <label class="lb" data-label="CADEAU : MESSAGE DE NOËL (DIT PAR JARVIS AU PREMIER LANCEMENT)" for="c-msg"></label>
-          <textarea id="c-msg" data-c="message" maxlength="400" placeholder="Ex. : Profite bien de ton nouvel assistant !"></textarea>
-          <label class="lb" data-label="CADEAU : MOT DE RÉVEIL" for="c-reveil"></label>
-          <input class="champ" id="c-reveil" data-c="wake_word" value="Hey Jarvis">
-          <label class="lb" data-label="CADEAU : VOIX" for="c-voix"></label>
-          <select id="c-voix" data-c="voice" data-cliste="voice"></select>
-          <label class="lb" data-label="CADEAU : CARACTÈRE" for="c-perso"></label>
-          <select id="c-perso" data-c="personality" data-cliste="personality"></select>
-          <label class="lb" data-label="CADEAU : TUTOIEMENT OU VOUVOIEMENT" for="c-tu"></label>
-          <select id="c-tu" data-c="address" data-cliste="address"></select>
-          <label class="lb" data-label="CADEAU : SA CLÉ GROQ (SON COMPTE, PAS LE TIEN)" for="c-groq"></label>
-          <div class="mdp"><input class="champ" id="c-groq" data-c="groq_api_key" type="password" placeholder="gsk_…"></div>
-          <label class="lb" data-label="CADEAU : SA CLÉ GEMINI (FACULTATIF)" for="c-gemini"></label>
-          <div class="mdp"><input class="champ" id="c-gemini" data-c="gemini_api_key" type="password" placeholder="AIza…"></div>
-          <div class="ligne"><button class="btn o" id="c-creer">Créer le cadeau sur le Bureau</button></div>
-          <p class="st" id="st-cadeau">Crée sur le Bureau un dossier « Jarvis-prénom » avec l'installateur et un mode d'emploi.</p>
+          <p class="sous">Un Jarvis déjà réglé pour un proche : il installe, et c'est prêt. Tu règles TOUT (voix, IA, services, téléphone, vie privée…) dans les Réglages en « mode cadeau », sans toucher aux tiens. Ses clés restent sur ce PC (chiffrées) et dans le dossier créé, jamais en ligne.</p>
+          <div class="ligne"><button class="btn o" id="c-ouvrir">Ouvrir le mode cadeau</button></div>
+          <p class="st" id="st-cadeau-pc"></p>
         </div>
       </section>
     </div>

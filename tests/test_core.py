@@ -3585,15 +3585,123 @@ def test_cadeau():
     app = open(os.path.join(here, "jarvis", "app.py"), encoding="utf-8").read()
     assert app.index("cadeau.apply(self.cfg)") < app.index("self.first_launch()\n        else:")
     assert "greeting(gift)" in app
-    # la carte des Réglages : champs data-c (jamais data-k = ne touchent pas aux réglages de celui qui offre)
+    # la carte des Réglages ouvre le mode cadeau (aucun champ data-k : ne touche pas aux réglages de celui qui offre)
     html = open(os.path.join(here, "jarvis", "web", "reglages.html"), encoding="utf-8").read()
-    card = html[html.index('id="carte-cadeau"'):html.index('id="st-cadeau"')]
-    assert "data-k=" not in card and card.count("data-c=") >= 8
+    card = html[html.index('id="carte-cadeau"'):html.index('id="st-cadeau-pc"')]
+    assert "data-k=" not in card and 'id="c-ouvrir"' in card
     js = open(os.path.join(here, "jarvis", "web", "reglages.js"), encoding="utf-8").read()
-    assert 'api("cadeau/preparer"' in js and "data-cliste" in js
+    assert 'api("cadeau/preparer"' in js
     reg = open(os.path.join(here, "jarvis", "reglages.py"), encoding="utf-8").read()
     assert "from . import cadeau" in reg
     print("cadeau : préparé, ouvert chez le proche, jamais chez soi OK")
+
+
+def test_cadeau_tout_preconfigurer():
+    """Demande de Tomas (19/12) : tout préconfigurer pour Nico dans les VRAIS Réglages en « mode cadeau » (réglages
+    conseillés au départ, Vie privée réglable aussi, brouillon chiffré repris plus tard), sans jamais toucher aux siens."""
+    import json, tempfile, re as _re
+    from pathlib import Path
+    from jarvis import cadeau, config, reglages, webui
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    # réglages conseillés : seulement les importants activés, tous acceptés par un cadeau
+    R = cadeau.RECOMMENDED
+    assert R["_autostart"] and R["index_files"] and R["send_journal_auto"] and R["conversation_mode"]
+    assert not R["morning_briefing"] and not R["track_usage"] and not R["log_utterances"]
+    assert cadeau._clean(R) == R, set(R) ^ set(cadeau._clean(R))
+    # tout l'écran Réglages passe dans un cadeau (lieux, mails, Pronote, Discord, vie privée…), sauf ce qui est à CE PC
+    page = {k: "" for k in reglages.TEXT_KEYS}
+    page.update({k: v for k, v in reglages.DEFAULTS.items()})
+    page.update({k: d for k, d in reglages.BOOL_KEYS.items()})
+    page.update(user_name=" Nico ", groq_api_key="gsk_nico", home_address="1 rue de la Paix, Nice",
+                school_address="Lycée Masséna, Nice", mail_address="nico@x.fr", mail_password="abcd efgh",
+                pronote_url="https://pronote/ical", discord_token="tok.nico", sens=5, input_device=3,
+                morning_briefing=True, track_usage=True, send_reports=False, personality="poli", voice="pas-une-voix",
+                wake_word="Vendredi", _autostart=False, message="ignoré", install_id="pirate", discord_owner_id="1")
+    v = cadeau.from_page(page)
+    assert v["user_name"] == "Nico" and v["home_address"].startswith("1 rue") and v["school_address"]
+    assert v["mail_password"] == "abcdefgh" and v["pronote_url"] and v["discord_token"] == "tok.nico"
+    assert v["wake_threshold"] == reglages.threshold_from_sens(5) and v["wake_word"] == "Vendredi"
+    assert v["morning_briefing"] and v["track_usage"] and v["send_reports"] is False and v["_autostart"] is False
+    assert v["personality"] == "poli" and v["voice"] == reglages.DEFAULTS["voice"]  # choix inconnu = défaut
+    for k in ("input_device", "install_id", "discord_owner_id", "message"):
+        assert k not in v, k  # micro de CE PC, identifiant, téléphone déjà relié : jamais dans un cadeau
+    assert cadeau.from_page({"user_name": ""}).get("user_name", "") == ""  # pas de « Monsieur » : prénom exigé
+    # brouillon : gardé sur ce PC, repris tel quel, effacé à la demande
+    real_dir = config.APP_DIR
+    with tempfile.TemporaryDirectory() as d:
+        config.APP_DIR = Path(d)
+        try:
+            fresh = cadeau.load_draft({"user_name": "Tomas"})
+            assert fresh["values"] == R and fresh["de"] == "Tomas" and not fresh["saved"]
+            assert cadeau.load_draft({"user_name": "Monsieur"})["de"] == ""
+            assert cadeau.draft_summary() == ""
+            cadeau.save_draft(v, "Joyeux Noël frérot", "Tomas")
+            back = cadeau.load_draft({})
+            assert back["saved"] and back["message"] == "Joyeux Noël frérot" and back["de"] == "Tomas"
+            assert all(back["values"][k] == v[k] for k in v), [k for k in v if back["values"].get(k) != v[k]]
+            assert "Nico" in cadeau.draft_summary()
+            # la page en mode cadeau : le brouillon, et RIEN du PC de Tomas (ni micro, ni voix apprise, ni ses mails)
+            st = cadeau.gift_state({"user_name": "Tomas", "mail_address": "tomas@x.fr", "groq_api_key": "gsk_tomas"})
+            assert st["values"]["user_name"] == "Nico" and st["values"]["mail_address"] == "nico@x.fr"
+            assert st["values"]["groq_api_key"] == "gsk_nico" and st["values"]["morning_briefing"] is True
+            assert st["mics"] == [] and not st["voice_learned"] and st["values"]["input_device"] is None
+            assert "code" in st["discord"]["msg"] and st["gift"]["message"] == "Joyeux Noël frérot"
+            cadeau.forget_draft()
+            empty = cadeau.gift_state({"user_name": "Tomas", "mail_address": "tomas@x.fr"})
+            assert empty["values"]["user_name"] == "" and empty["values"]["mail_address"] == ""
+            assert empty["values"]["morning_briefing"] is False and empty["values"]["personality"] == "complice"
+            # de bout en bout : dossier cadeau -> chez Nico, tout est réglé (sauf son micro, qui reste le sien)
+            def fake_dl(url, dest, up=None):
+                Path(dest).write_bytes(b"MZ")
+            ok, msg = cadeau.prepare(dict(v, message="Joyeux Noël", de="Tomas"), None, desktop=d, download=fake_dl,
+                                     cfg={"install_id": "pc-tomas"})
+            assert ok, msg
+            folder = Path(d) / "Jarvis-Nico"
+            lisez = (folder / "LISEZ-MOI.txt").read_text(encoding="utf-8")
+            assert "Apprendre ma voix" in lisez and "Relier mon téléphone" in lisez  # Discord prérempli
+            nico = dict(config.DEFAULTS, install_id="", input_device=1)
+            gift = cadeau.apply(nico, paths=[folder / "cadeau.jarvis"], save=lambda c: None)
+            assert gift and gift["name"] == "Nico"
+            for k in ("home_address", "school_address", "mail_address", "mail_password", "pronote_url", "discord_token",
+                      "morning_briefing", "track_usage", "send_reports", "wake_threshold", "wake_word", "_autostart"):
+                assert nico[k] == v[k], k
+            assert nico["input_device"] == 1 and nico["discord_owner_id"] == ""
+            # un ancien cadeau (2.2.50, quelques réglages seulement) s'ouvre toujours
+            old = folder / "ancien.jarvis"
+            old.write_text(json.dumps({"jarvis_cadeau": 1, "values": {"user_name": "Léo", "groq_api_key": "gsk_l",
+                           "voice": "fr-FR-HenriNeural"}, "source": "x"}), encoding="utf-8")
+            leo = dict(config.DEFAULTS, install_id="")
+            assert cadeau.apply(leo, paths=[old], save=lambda c: None)["name"] == "Léo" and leo["groq_api_key"] == "gsk_l"
+        finally:
+            config.APP_DIR = real_dir
+    # le brouillon est chiffré (DPAPI) sur Windows, comme config.json
+    src = open(os.path.join(here, "jarvis", "cadeau.py"), encoding="utf-8").read()
+    assert "config._protect(vals[k])" in src and "config._unprotect(vals[k])" in src
+    # routes de la page
+    for r in ("cadeau/state", "cadeau/sauver", "cadeau/preparer", "cadeau/effacer", "cadeau/quitter", "cadeau/resume"):
+        assert r in webui.ROUTES, r
+    # la page : même Réglages, bandeau doré, ce qui dépend de CE PC caché, enregistré tout seul
+    html = open(os.path.join(here, "jarvis", "web", "reglages.html"), encoding="utf-8").read()
+    js = open(os.path.join(here, "jarvis", "web", "reglages.js"), encoding="utf-8").read()
+    assert "body.cadeau [data-pc] { display: none !important; }" in html and 'id="bandeau-cadeau" hidden' in html
+    for bout in ('data-p="essentiel" data-pc', 'data-p="pc" data-pc', 'data-act="pair_discord" data-st="discord" data-pc',
+                 'data-act="test_devoirs" data-st="devoirs" data-pc', '<div class="ligne" data-pc><button class="btn" data-act="setup_stt"'):
+        assert bout in html, bout
+    for carte in ("<h2>Micro</h2>", "<h2>Votre voix</h2>", "<h2>Un souci ?</h2>"):
+        assert html[:html.index(carte)].rstrip().endswith('<div class="carte verre" data-pc>'), carte
+    assert 'data-p="prive" data-pc' not in html and 'id="p-prive" role="tabpanel" data-pc' not in html  # réglable
+    assert 'get("cadeau") === "1"' in js and 'api(CADEAU ? "cadeau/state" : "reglages/state")' in js
+    assert "addEventListener(t, autoBrouillon, true)" in js  # capture : les interrupteurs arrêtent le clic
+    assert "Enregistre d'abord tes changements" in js  # on ne perd jamais ses propres changements
+    for i in set(_re.findall(r'\$\("#([a-z_0-9-]+)"\)', js)):
+        assert f'id="{i}"' in html, i
+    for lb in ("CADEAU : MESSAGE DE NOËL (DIT PAR JARVIS AU PREMIER LANCEMENT)", "CADEAU : DE LA PART DE"):
+        assert f'data-label="{lb}"' in html
+    # chez Nico : « lancer au démarrage de Windows » réglé tout de suite (pas de premier lancement guidé)
+    app = open(os.path.join(here, "jarvis", "app.py"), encoding="utf-8").read()
+    i = app.index("self._gift = cadeau.apply(self.cfg)")
+    assert 'set_autostart(self.cfg.get("_autostart", True))' in app[i:i + 250]
+    print("cadeau : tout préconfiguré en mode cadeau, brouillon repris, rien de ce PC OK")
 
 
 def test_hasard_et_stop():
@@ -4239,5 +4347,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
