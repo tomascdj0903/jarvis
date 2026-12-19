@@ -7,6 +7,8 @@ Assistant vocal Windows façon Iron Man (« Hey Jarvis »), en Python 3.11, dist
 - Ne dis JAMAIS « corrigé » sans preuve (ligne du journal, test sur son PC, ou test réel dans le build GitHub). Sinon : « à vérifier sur ton PC ».
 - Les clés API restent chiffrées sur le PC de chaque utilisateur (DPAPI), jamais dans le code ni sur GitHub.
 - Pas de double authentification GitHub : ne la propose pas.
+- Commits au nom de Tomas SEULEMENT (demande du 19/12/2026) : auteur `tomascdj0903 <tomascdj0903@users.noreply.github.com>`, AUCUNE ligne « Co-Authored-By » ni « Claude-Session », rien qui mentionne Claude dans le message.
+- RAPPEL À FAIRE (19/12/2026) : à la prochaine mise à jour publiée après 2.2.49, rappeler à Tomas de regarder `update.log` et d'y chercher « téléchargée en avance (légère) » (preuve que les petites mises à jour marchent), puis retirer cette ligne.
 - Plusieurs personnes utilisent Jarvis : chacun a ses propres clés.
 
 ## Où sont les choses
