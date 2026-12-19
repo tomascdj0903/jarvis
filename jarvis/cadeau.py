@@ -30,6 +30,7 @@ LISEZ_MOI = """Jarvis — cadeau pour {name}
 
 1. Copie ce dossier sur une clé USB (en passant par une clé, Windows n'affiche pas d'avertissement).
 2. Sur le PC de {name}, branche la clé et double-clique sur « Jarvis-Setup.exe ».
+   (Envoyé par WeTransfer ou par mail : laisse « cadeau.jarvis » à côté de « Jarvis-Setup.exe ».)
 3. Jarvis se lance tout seul, déjà réglé : il n'y a rien à remplir.
 
 Ce qui se fait sur son PC, avec lui (Réglages) : choisir son micro (onglet Voix, s'il n'utilise pas celui
@@ -150,21 +151,91 @@ def _removable_roots():
     return out
 
 
-def candidates(fresh: bool):
-    """Où chercher un cadeau : la copie faite par l'installateur ; sur un Jarvis tout neuf, aussi la clé USB,
-    le Bureau et les Téléchargements (dossier « Jarvis-… » compris)."""
+class _InZip:
+    """Un cadeau.jarvis resté DANS un zip (WeTransfer, mail…) : setup lancé depuis le zip sans le dézipper."""
+    def __init__(self, zip_path: Path, member: str):
+        self.zip_path, self.member = Path(zip_path), member
+
+    def exists(self):
+        return self.zip_path.exists()
+
+    def read_text(self, encoding="utf-8"):
+        import zipfile
+        with zipfile.ZipFile(self.zip_path) as z:
+            return z.read(self.member).decode(encoding)
+
+    def unlink(self):  # on ne réécrit pas le zip de la personne (dit dans le journal)
+        log.info("cadeau lu dans %s : pense à effacer ce zip (il contient les clés)", self.zip_path.name)
+
+    def __eq__(self, other):
+        return isinstance(other, _InZip) and (self.zip_path, self.member) == (other.zip_path, other.member)
+
+    def __hash__(self):
+        return hash((self.zip_path, self.member))
+
+
+SKIP_DIRS = {"node_modules", "$recycle.bin", "appdata", "windows", "program files", "program files (x86)"}
+MAX_DIRS = 4000  # recherche rapide : on s'arrête là
+ZIP_MAX = 600 * 1024 * 1024  # un zip de cadeau fait ~95 Mo (l'installateur) : rien de plus gros n'est ouvert
+ZIP_DAYS = 60
+
+
+def _walk(root: Path, depth: int, budget: list):
+    """Dossiers sous root jusqu'à `depth` niveaux (cachés et système ignorés), au plus MAX_DIRS en tout."""
+    stack = [(root, 0)]
+    while stack and budget[0] > 0:
+        d, lvl = stack.pop()
+        budget[0] -= 1
+        yield d
+        if lvl >= depth:
+            continue
+        try:
+            subs = [x for x in d.iterdir() if x.is_dir() and not x.name.startswith((".", "$"))
+                    and x.name.lower() not in SKIP_DIRS]
+        except OSError:
+            continue
+        stack.extend((x, lvl + 1) for x in subs)
+
+
+def _zip_members(zip_path: Path):
+    import time
+    import zipfile
+    try:
+        st = zip_path.stat()
+        if st.st_size > ZIP_MAX or time.time() - st.st_mtime > ZIP_DAYS * 86400:
+            return []
+        with zipfile.ZipFile(zip_path) as z:  # lit seulement la table des fichiers, pas tout le zip
+            return [n for n in z.namelist() if n.replace("\\", "/").rsplit("/", 1)[-1].lower() == FILE_NAME]
+    except (OSError, zipfile.BadZipFile, ValueError):
+        return []
+
+
+def candidates(fresh: bool, places=None):
+    """Où chercher un cadeau : la copie faite par l'installateur ; sur un Jarvis tout neuf, aussi la clé USB, le Bureau,
+    les Téléchargements et les Documents (sous-dossiers compris, ex. « wetransfer_… » dézippé) et les zips récents
+    qui contiennent un cadeau.jarvis (setup lancé directement depuis le zip)."""
     yield config.APP_DIR / FILE_NAME
     if not fresh:
         return
-    places = _removable_roots() + [Path(config.known_folder("Desktop")), Path(config.known_folder("Downloads"))]
-    for p in places:
-        yield p / FILE_NAME
-        try:
-            for sub in p.iterdir():
-                if sub.is_dir() and sub.name.lower().startswith(("jarvis-", "cadeau")):
-                    yield sub / FILE_NAME
-        except OSError:
-            continue
+    if places is None:
+        places = _removable_roots() + [Path(config.known_folder(n)) for n in ("Desktop", "Downloads", "Documents")]
+    budget, seen, zips = [MAX_DIRS], set(), []
+    for root in places:
+        for d in _walk(Path(root), 3, budget):
+            try:
+                files = list(d.iterdir())
+            except OSError:
+                continue
+            for f in files:
+                low = f.name.lower()
+                if low == FILE_NAME and f not in seen:
+                    seen.add(f)
+                    yield f
+                elif low.endswith(".zip"):
+                    zips.append(f)
+    for z in sorted(zips, key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True):
+        for m in _zip_members(z):
+            yield _InZip(z, m)
 
 
 def _read(path: Path):

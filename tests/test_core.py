@@ -3704,6 +3704,54 @@ def test_cadeau_tout_preconfigurer():
     print("cadeau : tout préconfiguré en mode cadeau, brouillon repris, rien de ce PC OK")
 
 
+def test_cadeau_wetransfer():
+    """Test de Tomas avec sa copine (19/12) : envoyé par WeTransfer, Jarvis n'était PAS préconfiguré. Le zip
+    « wetransfer_… » : setup lancé depuis le zip (cadeau.jarvis resté dedans) ou dézippé dans « wetransfer_… »
+    (Jarvis ne regardait que les dossiers « Jarvis-… »). Les deux cas sont maintenant trouvés."""
+    import json, tempfile, zipfile
+    from pathlib import Path
+    from jarvis import cadeau, config
+    gift = json.dumps({"jarvis_cadeau": 1, "values": {"user_name": "Léa", "groq_api_key": "gsk_lea",
+                       "home_address": "3 rue X, Nice"}, "message": "Test !", "de": "Tomas", "source": "pc-tomas"})
+    with tempfile.TemporaryDirectory() as d:
+        dl = Path(d) / "Downloads"
+        # 1. dézippé : Téléchargements › wetransfer_jarvis-lea_2026-12-19_1835 › Jarvis-Léa › cadeau.jarvis
+        sub = dl / "wetransfer_jarvis-lea_2026-12-19_1835" / "Jarvis-Léa"
+        sub.mkdir(parents=True)
+        (sub / "cadeau.jarvis").write_text(gift, encoding="utf-8")
+        found = list(cadeau.candidates(True, places=[dl]))
+        assert sub / "cadeau.jarvis" in found, found
+        lea = dict(config.DEFAULTS, install_id="")
+        g = cadeau.apply(lea, paths=found, save=lambda c: None)
+        assert g and g["name"] == "Léa" and lea["groq_api_key"] == "gsk_lea" and lea["home_address"].startswith("3 rue")
+        assert not (sub / "cadeau.jarvis").exists()
+        # 2. pas dézippé : le zip reçu contient le cadeau, le setup a été lancé depuis le zip
+        z = dl / "wetransfer_jarvis-lea_2026-12-19_1835.zip"
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("Jarvis-Léa/Jarvis-Setup.exe", b"MZ")
+            zf.writestr("Jarvis-Léa/cadeau.jarvis", gift)
+        with zipfile.ZipFile(dl / "photos.zip", "w") as zf:
+            zf.writestr("a.jpg", b"x")
+        (dl / "abime.zip").write_bytes(b"pas un zip")
+        found = list(cadeau.candidates(True, places=[dl]))
+        inzip = [f for f in found if isinstance(f, cadeau._InZip)]
+        assert len(inzip) == 1 and inzip[0].member.endswith("cadeau.jarvis"), found
+        lea = dict(config.DEFAULTS, install_id="")
+        g = cadeau.apply(lea, paths=found, save=lambda c: None)
+        assert g and g["message"] == "Test !" and lea["groq_api_key"] == "gsk_lea"
+        assert z.exists()  # on ne touche pas au zip de la personne
+        # jamais sur le PC qui l'a préparé, même trouvé dans un zip
+        mine = {"install_id": "pc-tomas", "groq_api_key": "gsk_tomas"}
+        assert cadeau.apply(mine, paths=list(cadeau.candidates(True, places=[dl])), save=lambda c: 1 / 0) is None
+        # un vieux zip (plus de 60 jours) n'est pas ouvert ; la recherche s'arrête vite
+        old = __import__("time").time() - 90 * 86400
+        os.utime(z, (old, old))
+        assert not [f for f in cadeau.candidates(True, places=[dl]) if isinstance(f, cadeau._InZip)]
+    # Jarvis déjà réglé : seulement la copie de l'installateur (on ne fouille pas le PC)
+    assert list(cadeau.candidates(False)) == [config.APP_DIR / cadeau.FILE_NAME]
+    print("cadeau envoyé par WeTransfer (zip ou dézippé) trouvé OK")
+
+
 def test_hasard_et_stop():
     """Journal du 19/12 : musique au hasard (vos titres déjà lancés, sinon un style), « stop » = pause seulement si
     une musique joue, clic dans une page web sur un TEXTE = vrai clic de souris (le titre était juste encadré)."""
@@ -4347,5 +4395,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
