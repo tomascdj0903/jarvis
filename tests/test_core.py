@@ -32,6 +32,7 @@ fake.set_volume = lambda p: f"VOL{p}"; fake.set_brightness = lambda p: f"LUM{p}"
 fake.close_app = lambda n: f"CLOSE:{n}"
 fake.scroll = lambda d, n=5: f"SCROLL:{d}:{n}"
 fake.brightness = lambda d: f"LUM:{d}"
+fake.fill_field = lambda f, v: f"FILL[{f}]:{v}"
 if not hasattr(fake, "type_text"):
     fake.type_text = lambda t, submit=False: f"TYPE:{t}"
 sys.modules["jarvis.actions"] = fake; jarvis.actions = fake
@@ -1044,7 +1045,7 @@ def test_rotation_ia():
     brain.requests.post, brain.requests.get = post, get
     brain._COOL.clear()
     try:
-        cfg = dict(config.DEFAULTS, groq_api_key="g", llm_model="openai/gpt-oss-120b")
+        cfg = dict(config.DEFAULTS, groq_api_key="g", llm_model="openai/gpt-oss-120b", auto_model=False)
         b = brain.Brain(cfg, print, lambda q: True)
         assert b.ask("bonjour") == "Réponse de llama-3.3-70b-versatile.", "Groq : modèle suivant quand l'un est à court"
         assert b.cfg["llm_model"] == "openai/gpt-oss-120b", "le modèle choisi dans les réglages reste le même"
@@ -3934,7 +3935,7 @@ def test_simpsons_et_vrai_titre():
     known = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
     known |= {t.id for n in tree.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
     known |= {n.target.id for n in tree.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)}
-    line = acts[acts.index("_MOVED = "):acts.index("\n", acts.index("_MOVED = "))]
+    line = acts[acts.index("_MOVED = "):acts.index("\n\n", acts.index("_MOVED = "))]  # tout le dictionnaire
     known |= set(_re.findall(r"'(\w+)'", line))
     missing = []
     for f in os.listdir(here):
@@ -4088,6 +4089,163 @@ def test_sons_proches():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "brain.py"), encoding="utf-8").read()
     assert 'sons.HYPOTHESES["fn"] = self.hypotheses' in src
     print("sons proches + hypothèses vérifiées (applis, clics, fichiers, vocabulaire perso) OK")
+
+
+def test_ce_qui_manquait():
+    """Demande de Tomas (20/12) : tout ce qui était noté en comparant avec OpenUltron / OpenJarvis / Freefall et qui
+    est faisable gratuitement : parler pendant que l'IA écrit, petite ou grosse IA selon la difficulté, lire la page /
+    remplir un champ, recherche approfondie avec sources, surveillance de prix, notifications lues, traduction."""
+    import json as _json, tempfile, pathlib, sqlite3, types as _ty, time as _time, importlib
+    from jarvis import brain as B
+    # 1. la réponse de l'IA arrive en flux : chaque phrase complète part tout de suite (« 3.5 » pas coupé)
+    b = B.Brain.__new__(B.Brain)
+    got = []
+    b.on_sentence, b._said = got.append, ""
+    chunks = ["Bonjour", " ! Il fait 3", ".5 degrés à Nice", " aujourd'hui. Pense à", " prendre une veste."]
+    lines = [f"data: {_json.dumps({'choices': [{'delta': {'content': c}}]})}" for c in chunks] + ["data: [DONE]"]
+    r = _ty.SimpleNamespace(headers={"content-type": "text/event-stream"}, iter_lines=lambda decode_unicode=True: iter(lines))
+    msg = b._read_stream(r)
+    assert msg["content"].endswith("prendre une veste.") and got == ["Bonjour ! Il fait 3.5 degrés à Nice aujourd'hui."]
+    assert b._said == got[0]
+    # un appel d'outil : rien n'est dit, l'outil est reconstitué morceau par morceau
+    got.clear()
+    tc = lambda d: f"data: {_json.dumps({'choices': [{'delta': {'tool_calls': [d]}}]})}"
+    lines = [tc({"index": 0, "id": "c1", "function": {"name": "open_app", "arguments": '{"na'}}),
+             tc({"index": 0, "function": {"arguments": 'me":"x"}'}}), "data: [DONE]"]
+    msg = b._read_stream(r)
+    assert got == [] and msg["tool_calls"][0]["function"] == {"name": "open_app", "arguments": '{"name":"x"}'}
+    # « je ne peux pas » : jamais dit (l'IA va peut-être réessayer avec plus d'outils)
+    lines = [f"data: {_json.dumps({'choices': [{'delta': {'content': 'Je ne peux pas faire ça depuis ici. Désolé. '}}]})}"]
+    b._read_stream(r)
+    assert got == []
+    # côté app : la file de phrases, puis seulement la fin qui n'a pas été dite
+    from jarvis import app as APP
+    spoken = []
+    fake_voice = _ty.SimpleNamespace(speak_parts=lambda parts: spoken.extend(list(parts)))
+    fake_app = _ty.SimpleNamespace(cfg=dict(config.DEFAULTS), voice=fake_voice,
+                                   hud=_ty.SimpleNamespace(set=lambda *a, **k: None))
+    st = APP.SpeechStream(fake_app)
+    st.put("Bonjour ! Il fait beau à Nice aujourd'hui.")
+    assert st.started
+    reply = "Bonjour ! Il fait beau à Nice aujourd'hui. Pense à prendre une veste."
+    assert st.rest(reply) == "Pense à prendre une veste."
+    assert st.rest("Tout autre chose.") == "Tout autre chose."  # la réponse a changé : on la dit en entier
+    st.finish(st.rest(reply))
+    assert spoken == ["Bonjour ! Il fait beau à Nice aujourd'hui.", "Pense à prendre une veste."], spoken
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    assert "self.brain.on_sentence = stream.put if stream else None" in src and "stream.finish(stream.rest(reply))" in src
+    # la voix lit une file (générateur) : la 1re phrase part avant que la suite existe
+    sys.modules.setdefault("sounddevice", type(sys)("sounddevice"))
+    V = importlib.import_module("jarvis.voice")
+    assert "def speak_parts(self, parts)" in open(V.__file__, encoding="utf-8").read()
+    # 2. petite ou grosse IA : question simple = modèle rapide d'abord, le reste = le modèle des Réglages
+    assert B.is_light("tu connais une blague ?", B.pick_tools("tu connais une blague ?"))
+    for hard in ("pourquoi le ciel est bleu", "ouvre Chrome puis cherche des chats", "quel temps fait-il demain",
+                 "explique-moi la photosynthèse en détail s'il te plaît"):
+        assert not B.is_light(hard, B.pick_tools(hard)), hard
+    b2 = B.Brain.__new__(B.Brain)
+    b2.cfg, b2._groq_ids = {"llm_model": "llama-3.3-70b-versatile"}, set(B.PREFERRED)
+    b2._light = True
+    assert b2._groq_models()[:2] == [B.LIGHT_MODEL, "llama-3.3-70b-versatile"]
+    b2._light = False
+    assert b2._groq_models()[0] == "llama-3.3-70b-versatile"
+    # 3. navigateur : remplir un champ par son nom (phrase gardée telle quelle), lire toute la page
+    from jarvis import navigateur as N, uiclick as U
+    assert N.parse_fill("remplis le champ e-mail avec tomas@exemple.fr") == ("e-mail", "tomas@exemple.fr")
+    assert N.parse_fill("Écris Dupont dans le champ nom.") == ("nom", "Dupont")
+    assert N.parse_fill("écris bonjour à tous") is None  # la dictée reste la dictée
+    from jarvis.router import route
+    assert route("remplis la case code postal par 06000") == "FILL[code postal]:06000"
+    real_run = U._run
+    try:
+        U._run = lambda mode, t: {"result": "Adresse e-mail"} if mode == "uifill" else {}
+        assert N.fill_field("e-mail", "a@b.fr").startswith("J'ai écrit dans « Adresse e-mail »")
+        U._run = lambda mode, t: {"result": "password"}
+        assert "mot de passe" in N.fill_field("mot de passe", "secret")
+        U._run = lambda mode, t: {"result": None, "fields": ["Nom", "Prénom"]}
+        assert "Champs visibles : Nom, Prénom" in N.fill_field("ville", "Nice")
+        U._run = lambda mode, t: {"title": "Article", "text": "Le texte.", "url": "https://x.fr/a"}
+        assert N.page_text().startswith("Page « Article » :")
+    finally:
+        U._run = real_run
+    assert N.clean_text("Menu\n\nMenu\n  Le   vrai texte  \n") == "Menu\nLe vrai texte"
+    assert "read_page" in B.NEEDS_AI and "read_page" in {t["function"]["name"] for t in B.pick_tools("résume cette page")}
+    # 4. recherche approfondie : sujet gardé avec ses accents, résumé dit, sources nommées, dossier enregistré
+    from jarvis import recherche as R
+    assert R.topic("renseigne-toi sur la guerre de Cent Ans ?") == "la guerre de Cent Ans"
+    assert R.topic("cherche des chats") is None
+    d = pathlib.Path(tempfile.mkdtemp())
+    real = (R._gemini, R.folder)
+    try:
+        R._gemini = lambda q, c: ("Résumé un. Deux. Trois. Quatre. Cinq.\n\n- point A\n- point B",
+                                  [("lemonde.fr", "https://lemonde.fr/x"), ("wikipedia.org", "https://fr.wikipedia.org/y")])
+        R.folder = lambda: d
+        said = []
+        out = R.deep("les volcans", dict(config.DEFAULTS), announce=said.append)
+        assert out.startswith("Résumé un. Deux. Trois. Quatre.") and "Sources : lemonde.fr, wikipedia.org." in out
+        assert said and "les volcans" in said[0]
+        f = next(d.glob("*.txt")).read_text(encoding="utf-8")
+        assert "- point A" in f and "https://lemonde.fr/x" in f
+    finally:
+        R._gemini, R.folder = real
+    # 5. surveillance de prix : prix lus, alerte quand il baisse, sans IA
+    from jarvis import surveille as SV
+    assert SV.price_in_text("Prix : 1 299,99 € TTC") == 1299.99 and SV.price_in_text("€ 12.50") == 12.5
+    assert SV.price_in_html('<script type="application/ld+json">{"price": "249.90"}</script>') == 249.9
+    real_file = SV.FILE
+    SV.FILE = d / "surveillances.json"
+    try:
+        page = {"url": "https://boutique.fr/casque", "title": "Casque X - Google Chrome", "text": "Casque X 129,99 €"}
+        ans = SV.add_from_page("préviens-moi si le prix baisse", page)
+        assert "Casque X" in ans and "129,99 euros" in ans and "Chrome" not in ans
+        alerts = []
+        html = lambda p: (lambda url, **k: _ty.SimpleNamespace(status_code=200, text=f'"price": "{p}"'))
+        assert SV.check(alerts.append, get=html("129.99"), now=_time.time() + 4 * 3600) == 0
+        assert SV.check(alerts.append, get=html("99.90"), now=_time.time() + 8 * 3600) == 1
+        assert "129,99 euros à 99,90 euros" in alerts[0]
+        assert SV.check(alerts.append, get=html("89"), now=_time.time() + 9 * 3600) == 0  # vérifié il y a < 3 h
+        assert "Je surveille 1 prix" in SV.handle("quels prix tu surveilles ?")
+        ans = SV.add_from_page("surveille le prix de cette page et dis-moi s'il passe sous 50 euros",
+                               dict(page, url="https://b.fr/y", title="Souris"))
+        assert "sous 50 euros" in ans
+        assert SV.stop("arrête de surveiller tout") and SV.load() == []
+        assert "Ouvrez la page" in SV.add_from_page("surveille le prix", {"error": "x"})
+    finally:
+        SV.FILE = real_file
+    # 6. notifications Windows : lues dans la base de Windows (copie, lecture seule), codes masqués
+    from jarvis import notifs as NO
+    db = d / "wpndatabase.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE NotificationHandler (RecordId INTEGER, PrimaryId TEXT)")
+    con.execute("CREATE TABLE Notification (Id INTEGER, HandlerId INTEGER, Type TEXT, Payload BLOB, ArrivalTime INTEGER)")
+    ft = lambda t: int((t + 11_644_473_600) * 10_000_000)
+    con.execute("INSERT INTO NotificationHandler VALUES (1, 'Discord.Discord'), (2, 'Microsoft.Windows.ShellExperienceHost')")
+    con.execute("INSERT INTO Notification VALUES (1, 1, 'toast', ?, ?)",
+                ("<toast><visual><binding><text>Léane</text><text>Tu rentres quand ?</text></binding></visual></toast>",
+                 ft(_time.time() - 60)))
+    con.execute("INSERT INTO Notification VALUES (2, 2, 'toast', '<text>système</text>', ?)", (ft(_time.time() - 30),))
+    con.execute("INSERT INTO Notification VALUES (3, 1, 'tile', '<text>tuile</text>', ?)", (ft(_time.time() - 20),))
+    con.commit(); con.close()
+    items = NO.recent(0, path=db)
+    assert len(items) == 1 and items[0][1] == "Discord" and items[0][2] == "Léane : Tu rentres quand ?", items
+    NO._state["seen"] = 0.0
+    assert "Discord à" in NO.read(path=db) and NO.read(path=db) == "Aucune nouvelle notification."  # déjà lues
+    assert NO.ASK.search(__import__("jarvis.router", fromlist=["clean"]).clean("lis mes notifications"))
+    assert "123456" not in NO.say_list([(_time.time(), "Messages", "Votre code de vérification est 123456")],
+                                       dict(config.DEFAULTS))
+    # 7. traduction en direct : la phrase traduite, dite avec une voix de la langue, jusqu'à « arrête »
+    from jarvis import traduction as T
+    calls = []
+    call = lambda m: calls.append(m) or {"content": "Where is the station?"}
+    assert T.handle("où est la gare", call) is None  # mode pas lancé : rien
+    out, v = T.handle("mode traduction en anglais", call)
+    assert "anglais" in out and v is None and T.active()
+    out, v = T.handle("où est la gare", call)
+    assert out == "Where is the station?" and v == "en-GB-RyanNeural" and "English" in calls[0][0]["content"]
+    assert T.handle("arrête la traduction", call) == ("Fin de la traduction.", None) and not T.active()
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    assert "traduction.handle(text" in src and "notifs.start(" in src and "surveille.start(" in src
+    print("ce qui manquait (flux, petite IA, page, recherche, prix, notifications, traduction) OK")
 
 
 def test_hasard_et_stop():
@@ -4733,5 +4891,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_ce_qui_manquait(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

@@ -199,7 +199,7 @@ def find(target: str, deadline=8.0, hwnd=None):
 
 
 def _run(mode: str, target: str) -> dict:
-    """Lance le PETIT PROCESSUS À PART (mode « --uiclick » ou « --uilocate ») et lit sa réponse : la bibliothèque UI
+    """Lance le PETIT PROCESSUS À PART (« --uiclick », « --uilocate », « --uiread », « --uifill ») et lit sa réponse : la bibliothèque UI
     Automation rend le processus « conscient du DPI », ce qui déplaçait l'orbe de Jarvis au milieu de l'écran."""
     import json
     import os
@@ -418,7 +418,10 @@ def locate_cli(out: str, target: str):
 
 if __name__ == "__main__":
     import sys
-    if sys.argv[1] in ("--uiclick", "--uilocate"):
+    if sys.argv[1] in ("--uiread", "--uifill"):  # navigateur : lire la page / remplir un champ (navigateur.py)
+        from jarvis import navigateur
+        (navigateur.read_cli if sys.argv[1] == "--uiread" else navigateur.fill_cli)(sys.argv[2], " ".join(sys.argv[3:]))
+    elif sys.argv[1] in ("--uiclick", "--uilocate"):
         (locate_cli if sys.argv[1] == "--uilocate" else cli)(sys.argv[2], " ".join(sys.argv[3:]))
     else:
         cli(sys.argv[1], " ".join(sys.argv[2:]))

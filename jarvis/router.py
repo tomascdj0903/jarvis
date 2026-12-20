@@ -657,6 +657,14 @@ def route(text: str):
     again = _repeat(clean(text))  # « encore » juste après un défilement
     if again is not None:
         return again
+    try:  # « remplis le champ e-mail avec … » / « écris Dupont dans le champ nom » : AVANT la dictée
+        from . import navigateur
+        fill = navigateur.parse_fill(text.strip())
+        if fill:
+            return actions.fill_field(*fill)
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("remplir un champ")
     d = DICT.match(text.strip())
     if d:  # dictée : le texte est tapé tel que dit (accents, majuscules, ponctuation)
         return actions.type_text(d.group(1).strip())
@@ -677,6 +685,30 @@ def route(text: str):
         pass
     if not t:
         return None
+    try:  # « fais une recherche approfondie sur … » : dossier avec sources (Gemini + Google, gratuit)
+        from . import recherche
+        q = recherche.topic(text)
+        if q:
+            return recherche.deep(q, config.load(), getattr(route, "announce", None))
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("recherche approfondie")
+    try:  # « lis mes notifications » (base de notifications de Windows, sans IA)
+        from . import notifs
+        res = notifs.handle(text, config.load())
+        if res is not None:
+            return res
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("notifications")
+    try:  # « préviens-moi si le prix de cette page baisse » (sans IA)
+        from . import surveille
+        res = surveille.handle(text)
+        if res is not None:
+            return res
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("surveillance des prix")
     try:  # tâches répétées (« tous les soirs à 22h, éteins l'ordi ») : AVANT tout, pour ne jamais exécuter tout de suite
         from . import taches
         res = taches.handle(text, getattr(route, "confirm", None))

@@ -12,7 +12,7 @@ import requests
 
 log = logging.getLogger("jarvis")
 
-from . import actions, dossiers, musique, wake, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, fenetres, ocr, listes, cours, revision, usage, vision, weather, montrer, arret  # imports statiques : embarqués dans le .exe
+from . import actions, dossiers, musique, wake, agenda, assistant, fichiers, historique, mail, memoire, privacy, systeme, taches, trajet, devoirs, fenetres, ocr, listes, cours, revision, usage, vision, weather, montrer, arret, navigateur, recherche  # imports statiques : embarqués dans le .exe
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
@@ -153,6 +153,15 @@ TOOLS = [
     _tool("read_screen_text", "Lit le texte affiché dans la fenêtre au premier plan (reconnaissance de texte Windows, "
           "hors ligne). Pour « lis ce texte », « qu'est-ce qui est écrit ». whole_screen = tout l'écran.",
           {"whole_screen": {"type": "boolean"}}),
+    _tool("deep_research", "Recherche APPROFONDIE sur internet avec sources (plusieurs sites croisés, dossier "
+          "enregistré dans Documents). Pour « renseigne-toi sur… », « fais un dossier / une recherche complète sur… ». "
+          "Une simple question d'actualité = ask_web.", {"topic": S}, ["topic"]),
+    _tool("read_page", "Lit TOUT le texte de la page ouverte dans le navigateur (Chrome, Edge), même ce qui n'est pas "
+          "à l'écran. Pour « résume cette page », « que dit cet article », « lis la page », « c'est quoi le prix "
+          "sur cette page ».", {"question": S}),
+    _tool("fill_field", "Écrit une valeur dans un champ de la page ou de la fenêtre (field = son nom : « e-mail », "
+          "« recherche », « nom » ; vide = le champ où est le curseur). Ne valide jamais le formulaire.",
+          {"field": S, "value": S}, ["value"]),
     _tool("windows", "Fenêtres : action previous = revenir à la fenêtre d'avant, list = dire les fenêtres ouvertes.",
           {"action": {"type": "string", "enum": ["previous", "list"]}}, ["action"]),
     _tool("audio_output", "Choisit la sortie du son (device = casque, enceintes, écran, ou un nom comme AirPods). "
@@ -210,6 +219,10 @@ GROUPS = [
     (r"fichier|dossier|document|rapport|expose|devoir maison|telecharg|range|deplace|bouge|capture|pdf|word|powerpoint|"
      r"excel|\.docx|\.pdf|cours de|bureau|photos?\b|images?\b|videos?\b",
      ("open_file", "find_files", "open_path", "open_folder", "organize_downloads", "move_file", "screenshot")),
+    (r"page|article|site|formulaire|champ|remplis|remplir|resume|navigateur",
+     ("read_page", "fill_field")),
+    (r"recherche|renseigne|documente|dossier sur|expose|sources?\b|approfondi",
+     ("deep_research",)),
     (r"capture|screen|ecran|lis |lit |lire|ecrit|copie|colle|presse papier|tape|ecris|texte",
      ("screenshot", "read_screen_text", "read_clipboard", "type_text")),
     (r"luminosite|lumiere|batterie|charge|energie|economie|performance|lent|rame|memoire|processeur|disque|place|"
@@ -241,7 +254,7 @@ CANT = re.compile(r"(?i)je ne (peux|sais) pas|je n'ai pas (acc[eè]s|la possibil
 
 # après ces outils l'IA a encore du travail : choisir dans une liste, ou résumer / traduire / expliquer un contenu lu
 NEEDS_AI = {"list_apps", "read_clipboard", "read_screen_text", "read_mail", "check_mail", "agenda", "briefing",
-            "ask_web", "look_at_screen"}
+            "ask_web", "look_at_screen", "read_page"}
 # résultat d'outil qui n'a PAS fait ce qui était demandé : l'IA peut tenter autre chose
 FAILED = re.compile(r"(?i)introuvable|je ne trouve|ne trouve pas|pas trouv|impossible|erreur|[ée]chec|n'a pas march|"
                     r"pas r[ée]ussi|aucun(e)? (appli|fichier|r[ée]sultat|fen[eê]tre|onglet)|n'existe pas|inconnu|"
@@ -268,6 +281,19 @@ def pick_tools(*texts):
     return [t for t in TOOLS if t["function"]["name"] in want]
 
 
+LIGHT_MODEL = "llama-3.1-8b-instant"  # Groq le plus rapide, avec SON quota gratuit (garde celui du gros modèle)
+HARD = re.compile(r"\b(pourquoi|explique|expliquer|comment (ca )?(marche|fonctionne)|compare|difference|resume|redige|"
+                  r"ecris|calcule|traduis|aide moi|conseille|analyse|corrige|plan|strategie|developpe|detaille)\b")
+
+
+def is_light(text: str, tools) -> bool:
+    """Petite question ou discussion courte, sans outil particulier : le petit modèle rapide suffit (choix
+    automatique de l'IA, idée d'OpenJarvis). Tout le reste garde le gros modèle des Réglages."""
+    t = _plain(text).strip()
+    return (len(t.split()) <= 10 and len(tools) <= len(CORE) and not CHAIN.search(t) and not HARD.search(t)
+            and not live_question(text))
+
+
 def live_question(text: str) -> bool:
     """Question sur l'actualité / un prix / un score : la réponse doit venir d'internet, pas de la mémoire de l'IA."""
     import unicodedata
@@ -282,6 +308,7 @@ class Brain:
         self.history = []
         self.on_status = None  # l'orbe : « réfléchit » (l'IA) / « action » (un outil tourne)
         self.tools = TOOLS     # outils envoyés à l'IA pour la demande en cours (voir pick_tools)
+        self.on_sentence = None  # app.py : phrase complète reçue PENDANT que l'IA écrit -> dite tout de suite
         try:  # nom mal entendu : l'IA propose des hypothèses, vérifiées dans le RÉEL (catalogue YouTube, applis
             from . import musique, sons  # installées, éléments à l'écran, fichiers du PC) : musique.py, sons.py
             musique.HYPOTHESES["fn"] = self.hypotheses
@@ -324,7 +351,7 @@ class Brain:
               "read_mail": "lit le mail", "agenda": "lit l'agenda", "clean_temp_files": "fait le ménage",
               "move_file": "déplace le fichier", "show_images": "cherche des images", "system_status": "examine le PC",
               "briefing": "prépare le point", "app_usage": "compte le temps d'écran", "history": "relit l'historique",
-              "remember": "retient", "forget": "oublie", "travel_time": "calcule le trajet", "homework": "lit les devoirs", "read_screen_text": "lit l'écran", "windows": "change de fenêtre",
+              "remember": "retient", "forget": "oublie", "travel_time": "calcule le trajet", "homework": "lit les devoirs", "read_screen_text": "lit l'écran", "read_page": "lit la page", "deep_research": "fait une recherche approfondie", "fill_field": "remplit le champ", "windows": "change de fenêtre",
               "audio_output": "change la sortie du son", "shopping_list": "met à jour la liste", "pomodoro": "règle le Pomodoro", "set_place": "note l'adresse", "private_lesson": "regarde le planning des cours", "add_reminder": "note le rappel"}
 
     def _status(self, state, detail=None):
@@ -369,6 +396,8 @@ class Brain:
         (("power_mode",), "« Économie d'énergie » = power_mode economie (pas le volume ni la luminosité)."),
         (("system_status",), "État du PC, lenteur, mémoire, place sur le disque = system_status."),
         (("read_clipboard",), "« Ce que j'ai copié » = read_clipboard."),
+        (("read_page", "fill_field"), "La page web ouverte (résumer, chercher une info dedans) = read_page ; "
+                                      "« remplis le champ X avec Y », « écris Y dans X » = fill_field."),
         (("travel_time", "set_place"), "Trajet, itinéraire, bus/tram à prendre = travel_time ; « j'habite au… » = "
                                        "set_place (jamais ask_web)."),
         (("check_mail", "read_mail", "agenda"), "Mails = check_mail / read_mail ; rendez-vous, emploi du temps, "
@@ -434,7 +463,64 @@ class Brain:
         body = {"model": self.cfg["llm_model"], "messages": messages, "temperature": 0.4, "max_tokens": 250}
         if tools:
             body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
+        if getattr(self, "on_sentence", None):
+            body["stream"] = True  # la réponse arrive mot à mot : la 1re phrase est dite sans attendre la fin
+            return requests.post(API_URL, timeout=30, headers=self._headers(), json=body, stream=True)
         return requests.post(API_URL, timeout=30, headers=self._headers(), json=body)
+
+    SENTENCE_END = re.compile(r"[.!?…]\s")
+
+    def _read_stream(self, r):
+        """Lit une réponse en flux (format OpenAI : Groq, Ollama…) et renvoie le message complet, comme sans flux.
+        Chaque phrase complète du TEXTE est donnée à on_sentence dès qu'elle arrive, sauf si l'IA appelle un outil
+        (alors rien n'est dit : c'est le résultat de l'outil qui compte) ou dit « je ne peux pas » (on réessaiera)."""
+        content, calls, said = "", {}, 0
+        emit = getattr(self, "on_sentence", None)
+        if not hasattr(r, "headers") or "text/event-stream" not in (r.headers.get("content-type") or ""):
+            return r.json()["choices"][0]["message"]  # pas un flux (vieux serveur) : réponse entière
+        for line in r.iter_lines(decode_unicode=True):
+            if not line or not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                delta = (json.loads(data).get("choices") or [{}])[0].get("delta") or {}
+            except (ValueError, IndexError, AttributeError):
+                continue
+            for tc in delta.get("tool_calls") or []:
+                slot = calls.setdefault(tc.get("index", 0), {"id": "", "type": "function",
+                                                             "function": {"name": "", "arguments": ""}})
+                slot["id"] = tc.get("id") or slot["id"]
+                fn = tc.get("function") or {}
+                slot["function"]["name"] += fn.get("name") or ""
+                slot["function"]["arguments"] += fn.get("arguments") or ""
+            content += delta.get("content") or ""
+            if emit and not calls:
+                pos = said
+                while True:  # chaque phrase complète (suivie d'un espace : « 3.5 » n'est pas une fin), dans l'ordre
+                    m = self.SENTENCE_END.search(content, pos)
+                    if not m:
+                        break
+                    sentence = content[said:m.end()].strip()
+                    if len(sentence) < 12:  # « Oui. » seul : il part avec la phrase suivante
+                        pos = m.end()
+                        continue
+                    if CANT.search(content[:m.end()]):
+                        emit = None  # « je ne peux pas » : peut-être réessayé avec plus d'outils, on ne dit rien
+                        break
+                    said = pos = m.end()
+                    self._said = (getattr(self, "_said", "") + " " + sentence).strip()
+                    try:
+                        emit(sentence)
+                    except Exception:
+                        log.exception("voix pendant l'écriture")
+                        emit = None
+                        break
+        msg = {"role": "assistant", "content": content}
+        if calls:
+            msg["tool_calls"] = [calls[i] for i in sorted(calls)]
+        return msg
 
     def note(self, text, reply):
         """Échange fait SANS l'IA (routeur local) : gardé dans la conversation pour que la phrase suivante ait le
@@ -521,14 +607,15 @@ class Brain:
         if _COOL.get("Ollama", 0) > time.time():
             raise NoOllama()  # en panne il y a moins d'une minute : on ne le refait pas attendre à chaque phrase
         model = self._ollama_model(base)
-        body = {"model": model, "messages": messages, "temperature": 0.4, "max_tokens": 250, "stream": False}
+        stream = bool(getattr(self, "on_sentence", None))  # IA locale souvent lente : dire la 1re phrase tout de suite
+        body = {"model": model, "messages": messages, "temperature": 0.4, "max_tokens": 250, "stream": stream}
         if tools:
             body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
         try:
-            r = requests.post(base + "/v1/chat/completions", json=body, timeout=timeout)
+            r = requests.post(base + "/v1/chat/completions", json=body, timeout=timeout, stream=stream)
             if r.status_code == 400 and tools and "tool" in r.text.lower():
                 body.pop("tools"); body.pop("tool_choice")  # modèle local sans appel d'outils : réponse parlée seule
-                r = requests.post(base + "/v1/chat/completions", json=body, timeout=timeout)
+                r = requests.post(base + "/v1/chat/completions", json=body, timeout=timeout, stream=stream)
         except requests.RequestException as e:
             _COOL["Ollama"] = time.time() + 60  # trop lent ou planté : l'IA en ligne prend le relais une minute
             raise GroqError(f"Ollama : {e.__class__.__name__}")
@@ -536,7 +623,7 @@ class Brain:
             _COOL["Ollama"] = time.time() + 60
             raise GroqError(f"{r.status_code} {r.text[:120]}")
         log.info("IA locale Ollama utilisée (%s)", model)
-        return r.json()["choices"][0]["message"]
+        return self._read_stream(r) if stream else r.json()["choices"][0]["message"]
 
     def _call_other(self, prov, key, messages, tools):
         if prov.get("native"):
@@ -566,6 +653,8 @@ class Brain:
                 self._groq_ids = set()
         first = self.cfg.get("llm_model")
         rest = [m for m in PREFERRED if m != first and (not self._groq_ids or m in self._groq_ids)]
+        if getattr(self, "_light", False) and LIGHT_MODEL in self._groq_ids and first != LIGHT_MODEL:
+            return [LIGHT_MODEL, first] + [m for m in rest if m != LIGHT_MODEL]  # question simple : le rapide d'abord
         return [first] + rest
 
     def _call_groq(self, messages, tools=True, quick=False):
@@ -621,7 +710,7 @@ class Brain:
             except Exception:
                 detail = r.text
             raise GroqError(f"{r.status_code} : {detail[:150]}")
-        return r.json()["choices"][0]["message"]
+        return self._read_stream(r) if getattr(self, "on_sentence", None) else r.json()["choices"][0]["message"]
 
     def _play_or_watch(self, a, query):
         """« Lance les Simpsons » avec Disney+ / Netflix devant (et aucun mot de musique) : la série, pas YouTube Music."""
@@ -704,6 +793,9 @@ class Brain:
                                     if args.get("show_map") else
                                     trajet.answer(cfg, args["destination"], args.get("origin"), args.get("mode"))),
             "read_screen_text": lambda: ocr.read_screen(window=not args.get("whole_screen")),
+            "read_page": lambda: navigateur.page_text(args.get("question", "")),
+            "deep_research": lambda: recherche.deep(args.get("topic", ""), cfg),
+            "fill_field": lambda: navigateur.fill_field(args.get("field", ""), args.get("value", "")),
             "windows": lambda: fenetres.previous_window() if args.get("action") == "previous" else fenetres.list_windows(),
             "audio_output": lambda: fenetres.set_output(args["device"]) if args.get("device") else fenetres.list_outputs(),
             "shopping_list": lambda: {"add": lambda: listes.add(args.get("items", ""), args.get("list")),
@@ -779,6 +871,7 @@ class Brain:
         return reply
 
     def ask(self, text: str) -> str:
+        self._said = ""  # ce qui a déjà été dit pendant que l'IA écrivait (app.py ne le redit pas)
         quiz = self._quiz(text)
         if quiz is not None:
             return quiz
@@ -796,6 +889,9 @@ class Brain:
                 return ans
         prev = [m["content"] for m in self.history[:-1] if m.get("role") == "user"][-1:]
         self.tools = pick_tools(text, *prev)  # seulement les outils utiles : ~3 fois moins de tokens par appel
+        self._light = bool(self.cfg.get("auto_model", True)) and is_light(text, self.tools)
+        if self._light:
+            log.info("IA : question simple -> petit modèle rapide d'abord")
         system, mem = self._system(self.tools), ""
         try:
             mem = memoire.for_prompt(self.cfg)
@@ -827,6 +923,7 @@ class Brain:
                     and CANT.search(msg.get("content") or "")):
                 log.info("IA : « je ne peux pas » avec %d outils -> on réessaie avec tous", len(self.tools))
                 self.tools = TOOLS  # il manquait peut-être le bon outil
+                self._light = False  # et le gros modèle
                 messages[0]["content"] = self._system(TOOLS) + (" " + mem if mem else "")  # et toutes les règles
                 continue
             if not calls:

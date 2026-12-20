@@ -163,6 +163,53 @@ def missing_methods(cls) -> list:
     return sorted(n for n in loaded - stored if not hasattr(cls, n))
 
 
+class SpeechStream:
+    """Réponse de l'IA dite PENDANT qu'elle s'écrit : chaque phrase complète reçue (brain.on_sentence) part dans une
+    file que la voix lit (voice.speak_parts) ; à la fin, seul ce qui n'a pas encore été dit est ajouté."""
+
+    def __init__(self, app):
+        import queue
+        self.app, self.q, self.said, self.thread = app, queue.Queue(), "", None
+
+    @property
+    def started(self):
+        return self.thread is not None
+
+    def put(self, sentence):
+        from .repliques import strip_filler
+        from .util import adapt_address
+        self.said = (self.said + " " + sentence).strip()
+        text = adapt_address(strip_filler(sentence), self.app.cfg).strip()
+        if not text:
+            return
+        if self.thread is None:
+            self.app.hud.set("speaking", 0, text)
+            self.thread = threading.Thread(target=self.app.voice.speak_parts, args=(iter(self.q.get, None),),
+                                           daemon=True)
+            self.thread.start()
+        log.info("voix pendant que l'IA écrit : %s", _privacy(text, self.app.cfg))
+        self.q.put(text)
+
+    def rest(self, reply):
+        """La fin de la réponse qui n'a pas encore été dite (toute la réponse si elle a changé entre-temps)."""
+        r, s = " ".join(str(reply or "").split()), " ".join(self.said.split())
+        if not s:
+            return str(reply or "")
+        if r.startswith(s):
+            return r[len(s):].strip()
+        return str(reply or "")
+
+    def finish(self, rest):
+        if self.thread is None:
+            return
+        from .util import adapt_address
+        rest = adapt_address(rest, self.app.cfg).strip() if rest else ""
+        if rest:
+            self.q.put(rest)
+        self.q.put(None)
+        self.thread.join(timeout=180)
+
+
 class Jarvis:
     def __init__(self):
         self.cfg = config.load()
@@ -220,10 +267,27 @@ class Jarvis:
                 self.say(reply)
                 self._last_exchange = (text, reply)
                 return follow_up
+            from . import traduction  # mode traduction en direct : chaque phrase traduite et dite dans la langue
+            tr = traduction.handle(text, lambda m: self.brain._call(m, tools=False))
+            if tr is not None:
+                out, lang_voice = tr
+                self._say_in(out, lang_voice)
+                self._last_exchange = (text, out)
+                return not typed and traduction.active()
             reply = route(text)  # commandes courantes : instantané, 0 token
+        stream = None
         if reply is None:
             from .repliques import strip_filler
-            reply = strip_filler(self.brain.ask(text))  # jamais de « Que puis-je faire d'autre ? »
+            stream = self._speech_stream()  # la 1re phrase de l'IA est dite PENDANT qu'elle écrit la suite
+            self.brain.on_sentence = stream.put if stream else None
+            try:
+                reply = strip_filler(self.brain.ask(text))  # jamais de « Que puis-je faire d'autre ? »
+            except Exception:
+                if stream:
+                    stream.finish("")
+                raise
+            finally:
+                self.brain.on_sentence = None
             try:  # « je n'ai pas compris » : 2 phrases proches que Jarvis sait faire
                 from .capacites import with_suggestions
                 reply = with_suggestions(text, reply)
@@ -240,12 +304,46 @@ class Jarvis:
             except Exception:
                 pass
         self._remember_action(text, reply, typed)
-        self.say(reply)
+        if stream and stream.started:
+            log.info("JARVIS: %s", _privacy(reply, self.cfg))
+            stream.finish(stream.rest(reply))  # seulement ce qui n'a pas déjà été dit
+        else:
+            if stream:
+                stream.finish("")
+            self.say(reply)
         feedback.check_reply(self.cfg, text, reply)
         self._last_exchange = (text, reply)
         if not typed:
             self._last_voice = (text, reply or "", time.time())
         return follow_up
+
+    def _say_in(self, text, lang_voice=None):
+        """Dit le texte avec une autre voix (mode traduction : voix anglaise, espagnole…), puis revient à la normale."""
+        v = getattr(self, "voice", None)
+        if v is not None and lang_voice:
+            v.voice_override = lang_voice
+        try:
+            if lang_voice:
+                log.info("JARVIS (traduction): %s", _privacy(text, self.cfg))
+                if getattr(self._ctx, "quiet", False):
+                    self._ctx.said.append(text)
+                elif v is None:
+                    self.hud.set("speaking", 0, text)
+                else:
+                    self.hud.set("speaking", 0, text)
+                    v.speak(text)  # sans « tutoiement » : le texte est dans une autre langue
+            else:
+                self.say(text)
+        finally:
+            if v is not None:
+                v.voice_override = None
+
+    def _speech_stream(self):
+        """File de phrases dites au fil de l'eau (voix seulement : pas pour le téléphone ni sans haut-parleur)."""
+        if getattr(self._ctx, "quiet", False) or getattr(self, "voice", None) is None \
+                or not self.cfg.get("speak_while_writing", True):
+            return None
+        return SpeechStream(self)
 
     def _remember_action(self, text, reply, typed):
         """Historique (« qu'est-ce que tu as fait aujourd'hui ? ») : tout sauf les questions sur l'historique."""
@@ -699,6 +797,16 @@ class Jarvis:
             devoirs.start(self.cfg)
         except Exception:
             log.exception("devoirs")
+        try:  # nouvelles notifications Windows annoncées (option « read_notifications », coupée par défaut)
+            from . import notifs
+            notifs.start(self.cfg, self._announce)
+        except Exception:
+            log.exception("notifications")
+        try:  # prix surveillés (« préviens-moi si le prix baisse ») : relus toutes les 3 h, sans IA
+            from . import surveille
+            surveille.start(self._announce)
+        except Exception:
+            log.exception("surveillance des prix")
         try:  # noms et emplacements des fichiers du PC (jamais leur contenu), pour les retrouver à la voix
             from . import fichiers
             fichiers.start(self.cfg)
@@ -1169,7 +1277,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered", "sons", "navigateur", "recherche", "surveille", "notifs", "traduction")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()
@@ -1270,6 +1378,10 @@ def main():
     if len(sys.argv) >= 4 and sys.argv[1] == "--uilocate":  # mode Guide : où est l'élément (sans cliquer)
         from .uiclick import locate_cli
         locate_cli(sys.argv[2], " ".join(sys.argv[3:]))
+        return
+    if len(sys.argv) >= 4 and sys.argv[1] in ("--uiread", "--uifill"):  # navigateur : lire la page / remplir un champ
+        from . import navigateur
+        (navigateur.read_cli if sys.argv[1] == "--uiread" else navigateur.fill_cli)(sys.argv[2], " ".join(sys.argv[3:]))
         return
     if len(sys.argv) >= 6 and sys.argv[1] == "--fenetre":  # fenêtre en verre (Réglages, mise à jour), processus à part
         from .webui import fenetre

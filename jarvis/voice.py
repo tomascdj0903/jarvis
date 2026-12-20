@@ -304,9 +304,13 @@ class Voice:
     def speak(self, text: str):
         """Dit le texte. Une longue réponse est dite phrase par phrase : la 1re part pendant que la suite se
         prépare ; les phrases courtes déjà dites sont gardées en cache (réponse instantanée la fois suivante)."""
+        Voice.speak_parts(self, [text])  # (appel direct : les tests passent une fausse voix)
+
+    def speak_parts(self, parts):
+        """Comme speak, mais les morceaux arrivent au fil de l'eau (`parts` = liste ou générateur) : la réponse de
+        l'IA est dite PENDANT qu'elle s'écrit (la 1re phrase part dès qu'elle est complète)."""
         import queue
         from .util import speakable, split_for_speech
-        text = speakable(text) or text
         self.speaking.set()
         self.on_state("speaking")
         self.stop_speech.clear()
@@ -315,14 +319,20 @@ class Voice:
 
         def produce():
             try:
-                for chunk in split_for_speech(text) or [text]:
+                for part in parts:
                     if self.stop_speech.is_set():
                         break
-                    try:
-                        ready.put((chunk,) + tts_file(chunk, self.cfg["voice"]))
-                    except Exception:
-                        log.exception("voix")
-                        ready.put((chunk, None, False))
+                    text = speakable(part) or part
+                    for chunk in split_for_speech(text) or [text]:
+                        if self.stop_speech.is_set():
+                            break
+                        if not chunk.strip():
+                            continue
+                        try:
+                            ready.put((chunk,) + tts_file(chunk, getattr(self, "voice_override", None) or self.cfg["voice"]))
+                        except Exception:
+                            log.exception("voix")
+                            ready.put((chunk, None, False))
             finally:
                 ready.put(None)
         threading.Thread(target=produce, daemon=True).start()
