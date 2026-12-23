@@ -101,7 +101,12 @@ trajet.CACHE.unlink(missing_ok=True)
 from jarvis import devoirs
 items = devoirs.fetch("https://planning-partage-xi.vercel.app/devoirs")
 print(f"devoirs : {len(items)} cartes lues, {len(devoirs._todo(items))} à faire")
-assert items and all(i["titre"] for i in items), items[:3]
+if not items:  # vacances (23/12) : la page est vide pour de vrai seulement si elle le dit elle-même
+    import requests
+    page = requests.get("https://planning-partage-xi.vercel.app/devoirs", timeout=20).text
+    assert "Mes devoirs" in page and "Rien à faire pour l" in page and 'data-testid="devoir-' not in page, page[-1500:]
+    print("devoirs : la page dit « Rien à faire pour l'instant » (aucun devoir donné)")
+assert all(i["titre"] for i in items), items[:3]
 print(devoirs.discord_text(items, "https://planning-partage-xi.vercel.app/devoirs")[:700])
 print("devoirs (voix) :", devoirs.spoken(items)[:300])
 print("SERVICES OK")
