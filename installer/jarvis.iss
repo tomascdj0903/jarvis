@@ -49,7 +49,7 @@ Name: "startup"; Description: "Démarrer Jarvis avec Windows (recommandé)"; Gro
 
 [Files]
 Source: "..\dist\Jarvis\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Jarvis offert : « cadeau.jarvis » posé à côté de l'installateur (clé USB) -> lu puis effacé au 1er lancement
+; Jarvis offert, ancienne façon : « cadeau.jarvis » posé à côté de l'installateur (clé USB) -> lu puis effacé au 1er lancement
 Source: "{src}\cadeau.jarvis"; DestDir: "{userappdata}\Jarvis"; Flags: external skipifsourcedoesntexist
 
 [Icons]
@@ -59,6 +59,8 @@ Name: "{userdesktop}\Jarvis"; Filename: "{app}\Jarvis.exe"; WorkingDir: "{app}";
 Name: "{userstartup}\Jarvis"; Filename: "{app}\Jarvis.exe"; WorkingDir: "{app}"; Tasks: startup
 
 [Run]
+; Jarvis offert en UN SEUL fichier : le cadeau est collé à la fin de cet installateur, Jarvis l'en sort (cadeau.extract)
+Filename: "{app}\Jarvis.exe"; Parameters: "--cadeau-setup ""{srcexe}"""; WorkingDir: "{app}"; StatusMsg: "Préparation de Jarvis…"; Flags: runhidden waituntilterminated
 Filename: "{app}\Jarvis.exe"; WorkingDir: "{app}"; Description: "Lancer Jarvis maintenant"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]

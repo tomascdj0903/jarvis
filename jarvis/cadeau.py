@@ -1,9 +1,10 @@
 """Cadeau : un Jarvis prêt à l'emploi pour un proche (Réglages › PC › Outils › « Préparer un cadeau »).
 
-Sur le PC de celui qui offre : un dossier « Jarvis-<Prénom> » sur le Bureau, avec l'installateur, le fichier
-`cadeau.jarvis` (réglages + clés DU PROCHE, en clair le temps du trajet sur la clé USB) et un mode d'emploi.
-Chez le proche : l'installateur recopie `cadeau.jarvis` dans %APPDATA%\\Jarvis, Jarvis le lit au premier lancement,
-chiffre aussitôt les clés (DPAPI, comme d'habitude) et efface le fichier. Rien ne passe par GitHub ni par Claude.
+Sur le PC de celui qui offre : UN SEUL fichier « Jarvis-<Prénom>.exe » sur le Bureau = l'installateur officiel, avec le
+cadeau (réglages + clés DU PROCHE, en clair le temps du trajet) collé à la fin (`embed` : contenu + taille + MAGIC).
+Chez le proche : pendant l'installation, `Jarvis.exe --cadeau-setup <installateur>` (`extract`) en sort `cadeau.jarvis`
+dans %APPDATA%\\Jarvis ; Jarvis le lit au premier lancement, chiffre aussitôt les clés (DPAPI, comme d'habitude) et
+efface ce fichier. Rien ne passe par GitHub ni par Claude. Les anciens cadeaux (`cadeau.jarvis` à côté) marchent aussi.
 """
 import json
 import logging
@@ -25,22 +26,6 @@ RECOMMENDED = {"language": "fr", "address": "auto", "personality": "complice", "
                "morning_briefing": False, "calm_ui": False, "ollama_first": True, "discord_push": True,
                "devoirs_push": True, "devoirs_time": "17:30", "pause_when_locked": True, "send_reports": True,
                "send_journal_auto": True, "track_usage": False, "index_files": True, "log_utterances": False}
-LISEZ_MOI = """Jarvis — cadeau pour {name}
-=============================
-
-1. Copie ce dossier sur une clé USB (en passant par une clé, Windows n'affiche pas d'avertissement).
-2. Sur le PC de {name}, branche la clé et double-clique sur « Jarvis-Setup.exe ».
-   (Envoyé par WeTransfer ou par mail : laisse « cadeau.jarvis » à côté de « Jarvis-Setup.exe ».)
-3. Jarvis se lance tout seul, déjà réglé : il n'y a rien à remplir.
-
-Ce qui se fait sur son PC, avec lui (Réglages) : choisir son micro (onglet Voix, s'il n'utilise pas celui
-de Windows), « Apprendre ma voix »{discord}.
-
-Le fichier « cadeau.jarvis » contient les clés de {name} : il est effacé tout seul après l'installation.
-Pense à l'effacer aussi de la clé USB et de ce PC une fois le cadeau donné.
-"""
-
-
 def _lists():
     from . import reglages
     return reglages.TEXT_KEYS, reglages.CHOICE_KEYS, reglages.BOOL_KEYS
@@ -69,7 +54,8 @@ def _clean(values: dict) -> dict:
 
 def make(values: dict, source: str = "") -> dict:
     """Contenu du fichier cadeau (vérifié) : réglages, message de Noël, qui l'offre."""
-    return {"jarvis_cadeau": 1, "values": _clean(values), "message": str(values.get("message") or "").strip()[:400],
+    import uuid
+    return {"jarvis_cadeau": 1, "id": uuid.uuid4().hex, "values": _clean(values), "message": str(values.get("message") or "").strip()[:400],
             "de": str(values.get("de") or "").strip()[:40], "source": source}
 
 
@@ -85,9 +71,56 @@ def check(values: dict) -> str:
     return ""
 
 
-def folder_for(name: str, desktop=None) -> Path:
-    safe = "".join(c for c in name if c.isalnum() or c in " -_").strip() or "Jarvis"
-    return Path(desktop or config.known_folder("Desktop")) / f"Jarvis-{safe}".replace(" ", "-")
+def file_for(name: str, desktop=None) -> Path:
+    safe = "".join(c for c in name if c.isalnum() or c in " -_").strip() or "Cadeau"
+    return Path(desktop or config.known_folder("Desktop")) / f"Jarvis-{safe}.exe".replace(" ", "-")
+
+
+# ---------- le cadeau DANS l'installateur (un seul fichier à donner) ----------
+MAGIC = b"JARVIS-CADEAU-01"  # tout à la fin du .exe ; juste avant : la taille du cadeau (8 chiffres), puis le cadeau
+GIFT_MAX = 200_000
+
+
+def embed(setup: Path, data: dict):
+    """Colle le cadeau à la fin de l'installateur (Windows et Inno Setup ignorent ce qui suit le programme)."""
+    raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    if len(raw) > GIFT_MAX:
+        raise ValueError("cadeau trop gros")
+    with open(setup, "ab") as f:
+        f.write(raw + b"%08d" % len(raw) + MAGIC)
+
+
+def embedded(setup: Path) -> str:
+    """Le cadeau collé à la fin d'un installateur (texte JSON), ou « » s'il n'y en a pas."""
+    tail = 8 + len(MAGIC)
+    try:
+        with open(setup, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            if size < tail:
+                return ""
+            f.seek(size - tail)
+            end = f.read(tail)
+            if end[8:] != MAGIC or not end[:8].isdigit():
+                return ""
+            n = int(end[:8])
+            if not 0 < n <= min(GIFT_MAX, size - tail):
+                return ""
+            f.seek(size - tail - n)
+            return f.read(n).decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def extract(setup, dest: Path = None) -> bool:
+    """Pendant l'installation (`--cadeau-setup`) : sort le cadeau de l'installateur pour le 1er lancement de Jarvis."""
+    text = embedded(Path(setup))
+    if not text:
+        return False
+    dest = dest or config.APP_DIR / FILE_NAME
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text, encoding="utf-8")
+    log.info("cadeau trouvé dans l'installateur")
+    return True
 
 
 def _download(url: str, dest: Path, up=None):
@@ -108,33 +141,44 @@ def _download(url: str, dest: Path, up=None):
 
 
 def prepare(values: dict, up=None, desktop=None, download=_download, cfg=None):
-    """Crée le dossier cadeau sur le Bureau. Renvoie (ok, message)."""
+    """Crée « Jarvis-<Prénom>.exe » sur le Bureau : le seul fichier à donner. Renvoie (ok, message)."""
+    import shutil
+    import tempfile
     err = check(values)
     if err:
         return False, err
     data = make(values, source=str((cfg or {}).get("install_id") or ""))
     name = data["values"]["user_name"]
-    dest = folder_for(name, desktop)
-    dest.mkdir(parents=True, exist_ok=True)
-    setup = dest / "Jarvis-Setup.exe"
-    try:
-        if up:
-            up("Téléchargement de l'installateur…")
-        download(SETUP_URL, setup, up)
-    except Exception as e:
-        log.warning("cadeau : installateur non téléchargé : %s", e)
-        return False, f"Impossible de télécharger l'installateur ({e}). Vérifie internet et réessaie."
-    (dest / FILE_NAME).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    discord = ", et relier son téléphone (onglet Téléphone, « Relier mon téléphone »)" \
-        if data["values"].get("discord_token") else ""
-    (dest / "LISEZ-MOI.txt").write_text(LISEZ_MOI.format(name=name, discord=discord), encoding="utf-8")
-    log.info("cadeau préparé pour %s (%d réglages)", name, len(data["values"]))
-    if os.name == "nt":
+    dest = file_for(name, desktop)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # sur le Bureau seulement une fois complet
+        setup = Path(tmp) / "Jarvis-Setup.exe"
         try:
-            os.startfile(str(dest))  # noqa: S606 (Windows)
+            if up:
+                up("Téléchargement de l'installateur…")
+            download(SETUP_URL, setup, up)
+        except Exception as e:
+            log.warning("cadeau : installateur non téléchargé : %s", e)
+            return False, f"Impossible de télécharger l'installateur ({e}). Vérifie internet et réessaie."
+        try:
+            embed(setup, data)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(setup, dest)
+            if embedded(dest) != embedded(setup) or not embedded(dest):
+                raise OSError("fichier incomplet")
+        except (OSError, ValueError) as e:
+            log.warning("cadeau : fichier non créé : %s", e)
+            return False, f"Impossible de créer « {dest.name} » sur le Bureau ({e}). Ferme-le s'il est ouvert et réessaie."
+    log.info("cadeau préparé pour %s (%d réglages)", name, len(data["values"]))
+    if os.name == "nt" and desktop is None:
+        try:
+            import subprocess
+            subprocess.Popen(f'explorer /select,"{dest}"')  # montre le fichier dans son dossier
         except OSError:
             pass
-    return True, f"Cadeau prêt sur le Bureau, dans « {dest.name} ». Copie ce dossier sur une clé USB."
+    return True, (f"Cadeau prêt sur le Bureau : « {dest.name} ». C'est le SEUL fichier à donner : un double-clic sur "
+                  f"son PC et tout est réglé. Il contient ses clés : donne-le seulement à {name}. Ensuite, avec lui, "
+                  f"dans les Réglages : « Apprendre ma voix »"
+                  + (" et « Relier mon téléphone »." if data["values"].get("discord_token") else "."))
 
 
 # ---------- chez le proche : premier lancement ----------
@@ -172,6 +216,27 @@ class _InZip:
 
     def __hash__(self):
         return hash((self.zip_path, self.member))
+
+
+class _InSetup:
+    """Un cadeau DANS un installateur « Jarvis-<Prénom>.exe » (secours si l'installation n'a pas pu l'en sortir)."""
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+    def exists(self):
+        return self.path.exists()
+
+    def read_text(self, encoding="utf-8"):
+        return embedded(self.path)
+
+    def unlink(self):  # l'installateur reste : il peut resservir (réinstallation), dit dans le journal
+        log.info("cadeau lu dans %s : ce fichier contient les clés, ne pas le partager", self.path.name)
+
+    def __eq__(self, other):
+        return isinstance(other, _InSetup) and self.path == other.path
+
+    def __hash__(self):
+        return hash(("setup", self.path))
 
 
 SKIP_DIRS = {"node_modules", "$recycle.bin", "appdata", "windows", "program files", "program files (x86)"}
@@ -212,7 +277,8 @@ def _zip_members(zip_path: Path):
 
 def candidates(fresh: bool, places=None):
     """Où chercher un cadeau : la copie faite par l'installateur ; sur un Jarvis tout neuf, aussi la clé USB, le Bureau,
-    les Téléchargements et les Documents (sous-dossiers compris, ex. « wetransfer_… » dézippé) et les zips récents
+    les Téléchargements et les Documents (sous-dossiers compris, ex. « wetransfer_… » dézippé), les installateurs
+    « Jarvis-<Prénom>.exe » et les zips récents
     qui contiennent un cadeau.jarvis (setup lancé directement depuis le zip)."""
     yield config.APP_DIR / FILE_NAME
     if not fresh:
@@ -231,6 +297,8 @@ def candidates(fresh: bool, places=None):
                 if low == FILE_NAME and f not in seen:
                     seen.add(f)
                     yield f
+                elif low.endswith(".exe") and "jarvis" in low and embedded(f):
+                    yield _InSetup(f)
                 elif low.endswith(".zip"):
                     zips.append(f)
     for z in sorted(zips, key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True):
@@ -265,8 +333,18 @@ def apply(cfg: dict, paths=None, save=None):
                 except OSError:
                     pass
             continue  # celui qui a préparé le cadeau relance son propre Jarvis : on n'y touche pas
+        if data.get("id") and data["id"] == cfg.get("cadeau_id") and not fresh:
+            # déjà ouvert ici (réinstallation avec le même fichier) : les réglages changés depuis sont gardés
+            if path == config.APP_DIR / FILE_NAME:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+            continue
         vals = _clean(data["values"])
         cfg.update(vals)
+        if data.get("id"):
+            cfg["cadeau_id"] = str(data["id"])[:64]
         (save or config.save)(cfg)
         for p in {path, config.APP_DIR / FILE_NAME}:
             try:

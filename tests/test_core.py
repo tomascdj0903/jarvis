@@ -3555,9 +3555,12 @@ def test_cadeau():
                 "voice": "fr-FR-HenriNeural", "personality": "complice", "address": "tu",
                 "groq_api_key": "gsk_cadeau", "gemini_api_key": "", "install_id": "pirate", "discord_owner_id": "1"}
         ok, msg = cadeau.prepare(vals, lambda m: None, desktop=d, download=fake_dl, cfg={"install_id": "pc-tomas"})
-        assert ok and "Jarvis-Nico" in msg, msg
-        folder = Path(d) / "Jarvis-Nico"
-        assert (folder / "Jarvis-Setup.exe").exists() and (folder / "LISEZ-MOI.txt").exists()
+        assert ok and "Jarvis-Nico.exe" in msg and "donne-le seulement à Nico" in msg, msg
+        folder = Path(d)
+        exe = folder / "Jarvis-Nico.exe"
+        assert [x.name for x in folder.iterdir()] == ["Jarvis-Nico.exe"]  # UN SEUL fichier à donner (23/12)
+        assert exe.read_bytes().startswith(b"MZ")  # l'installateur intact, le cadeau collé à la fin
+        assert cadeau.extract(exe, folder / "cadeau.jarvis")  # ce que fait l'installation (--cadeau-setup)
         assert got == [cadeau.SETUP_URL] and cadeau.SETUP_URL.endswith("releases/latest/download/Jarvis-Setup.exe")
         data = json.loads((folder / "cadeau.jarvis").read_text(encoding="utf-8"))
         assert data["values"]["user_name"] == "Nico" and data["source"] == "pc-tomas"
@@ -3577,6 +3580,25 @@ def test_cadeau():
         assert not (folder / "cadeau.jarvis").exists()
         g = cadeau.greeting(gift).replace("{wake}", "Hey Jarvis")
         assert g.startswith("Joyeux Noël, Nico !") and "Profite bien !" in g and "De la part de Tomas" in g
+        # le même fichier relancé plus tard (réinstallation) : ses réglages changés depuis sont gardés
+        nico["user_name"] = "Nicolas"
+        cadeau.extract(exe, folder / "cadeau.jarvis")
+        assert cadeau.apply(nico, paths=[folder / "cadeau.jarvis"], save=lambda c: 1 / 0) is None
+        assert nico["user_name"] == "Nicolas"
+        # secours : Jarvis tout neuf, l'installateur du cadeau retrouvé dans les Téléchargements ; il n'est pas abîmé
+        (folder / "cadeau.jarvis").unlink()
+        found = [c for c in cadeau.candidates(True, places=[folder]) if isinstance(c, cadeau._InSetup)]
+        neuf = dict(config.DEFAULTS, install_id="")
+        assert len(found) == 1 and cadeau.apply(neuf, paths=found, save=lambda c: None)["name"] == "Nico" and exe.exists()
+        # un installateur normal, coupé ou trafiqué : aucun cadeau, aucune erreur
+        for raw in (b"MZ", b"", b"MZ" * 99, exe.read_bytes()[:-3], b"MZ99999999" + cadeau.MAGIC, b"MZabcdefgh" + cadeau.MAGIC):
+            (folder / "x.exe").write_bytes(raw)
+            assert cadeau.embedded(folder / "x.exe") == "" and not cadeau.extract(folder / "x.exe", folder / "non.jarvis")
+        assert not (folder / "non.jarvis").exists()
+        # téléchargement raté : rien de cassé sur le Bureau
+        exe.unlink()
+        ok, msg = cadeau.prepare(vals, None, desktop=d, download=lambda *a: 1 / 0, cfg={})
+        assert not ok and "télécharger" in msg and not exe.exists()
         # un fichier abîmé ou étranger est ignoré
         bad = Path(d) / "cadeau.jarvis"; bad.write_text('{"values": {"user_name": "X"}}', encoding="utf-8")
         assert cadeau.apply(dict(config.DEFAULTS), paths=[bad], save=lambda c: 1 / 0) is None
@@ -3585,6 +3607,7 @@ def test_cadeau():
     # l'installateur recopie le cadeau posé à côté de lui
     iss = open(os.path.join(here, "installer", "jarvis.iss"), encoding="utf-8-sig").read()
     assert '"{src}\\cadeau.jarvis"' in iss and "skipifsourcedoesntexist" in iss and "external" in iss
+    assert '--cadeau-setup ""{srcexe}""' in iss and iss.index("--cadeau-setup") < iss.index("Lancer Jarvis maintenant")
     # Jarvis l'ouvre AVANT le premier lancement guidé, et dit le message de Noël au lieu du bonjour habituel
     app = open(os.path.join(here, "jarvis", "app.py"), encoding="utf-8").read()
     assert app.index("cadeau.apply(self.cfg)") < app.index("self.first_launch()\n        else:")
@@ -3660,9 +3683,9 @@ def test_cadeau_tout_preconfigurer():
             ok, msg = cadeau.prepare(dict(v, message="Joyeux Noël", de="Tomas"), None, desktop=d, download=fake_dl,
                                      cfg={"install_id": "pc-tomas"})
             assert ok, msg
-            folder = Path(d) / "Jarvis-Nico"
-            lisez = (folder / "LISEZ-MOI.txt").read_text(encoding="utf-8")
-            assert "Apprendre ma voix" in lisez and "Relier mon téléphone" in lisez  # Discord prérempli
+            folder = Path(d)
+            assert "Apprendre ma voix" in msg and "Relier mon téléphone" in msg  # Discord prérempli
+            assert cadeau.extract(folder / "Jarvis-Nico.exe", folder / "cadeau.jarvis")
             nico = dict(config.DEFAULTS, install_id="", input_device=1)
             gift = cadeau.apply(nico, paths=[folder / "cadeau.jarvis"], save=lambda c: None)
             assert gift and gift["name"] == "Nico"

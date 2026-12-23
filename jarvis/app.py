@@ -1386,6 +1386,13 @@ def main():
     if len(sys.argv) >= 6 and sys.argv[1] == "--fenetre":  # fenêtre en verre (Réglages, mise à jour), processus à part
         from .webui import fenetre
         sys.exit(fenetre(*sys.argv[2:7]))  # 7e argument facultatif : « max » = plein écran
+    if len(sys.argv) >= 3 and sys.argv[1] == "--cadeau-setup":  # pendant l'installation : cadeau collé dans le setup
+        try:
+            from . import cadeau
+            cadeau.extract(" ".join(sys.argv[2:]))
+        except Exception:  # jamais de boîte d'erreur pendant l'installation
+            log.exception("cadeau dans l'installateur")
+        return
     if len(sys.argv) >= 2 and sys.argv[1] == "--selftest":
         sys.exit(selftest())
     if len(sys.argv) >= 5 and sys.argv[1] == "--apply-update":

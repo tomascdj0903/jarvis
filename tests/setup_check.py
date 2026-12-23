@@ -132,6 +132,25 @@ assert copied.exists() and copied.read_text(encoding="utf-8") == gift, "cadeau.j
 copied.unlink()
 print("4 bis. cadeau posé à côté de l'installateur : recopié pour Jarvis OK")
 
+# 4 ter. Jarvis offert en UN SEUL fichier : le cadeau est collé à la fin de l'installateur, qui doit toujours marcher
+from jarvis import cadeau  # noqa: E402
+solo_dir = Path(tempfile.mkdtemp()) / "Cadeau de Noël"
+solo_dir.mkdir()
+ok, msg = cadeau.prepare({"user_name": "Léo", "groq_api_key": "gsk_test", "message": "Joyeux Noël"}, None, desktop=solo_dir,
+                         download=lambda url, dest, up=None: shutil.copy2(SETUP, dest), cfg={"install_id": "ci"})
+assert ok, msg
+solo = solo_dir / "Jarvis-Léo.exe"
+assert [x.name for x in solo_dir.iterdir()] == [solo.name], list(solo_dir.iterdir())
+r = subprocess.run([str(solo), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=600)
+assert r.returncode == 0, r.returncode
+assert copied.exists() and copied.read_text(encoding="utf-8") == cadeau.embedded(solo), "cadeau non sorti de l'installateur"
+chez_leo = {}
+assert cadeau.apply(chez_leo, paths=[copied], save=lambda c: None)["name"] == "Léo" and not copied.exists()
+assert chez_leo["groq_api_key"] == "gsk_test"
+install("sans_cadeau")  # l'installateur normal : aucun cadeau inventé
+assert not copied.exists()
+print("4 ter. cadeau DANS l'installateur (un seul fichier) : installé et réglé OK")
+
 # 5. désinstallation (comme depuis « Applications installées ») : programme, raccourcis et entrée retirés,
 #    réglages GARDÉS (réponse par défaut « Non » : on peut réinstaller sans tout refaire)
 r = subprocess.run([str(APP / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=300)
