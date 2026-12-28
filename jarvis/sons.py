@@ -26,7 +26,7 @@ def words(text: str) -> list:
 
 
 _RULES = [  # dans l'ordre : groupes de lettres -> son (« S » = le son « ch », protégé des règles du « c »)
-    (r"ph", "f"), (r"ch(?=[rl])", "k"), (r"sch|sh|ch", "S"), (r"qu", "k"), (r"ck", "k"), (r"c(?=[eiy])", "s"), (r"c", "k"),
+    (r"ph", "f"), (r"ch(?=[rl])", "k"), (r"sch|sh|ch", "S"), (r"qu?", "k"), (r"ck", "k"), (r"c(?=[eiy])", "s"), (r"c", "k"),
     (r"g(?=[eiy])", "j"), (r"gu(?=[eiy])", "g"), (r"y", "i"), (r"w", "v"), (r"z", "s"), (r"x", "ks"),
     (r"h", ""), (r"([a-z])\1+", r"\1"), (r"eau|au", "o"), (r"oo|ou", "u"), (r"ai|ei|ay", "e"), (r"oi", "va"),
     (r"(?:a|e)(?:n|m)(?![aeiou])", "an"), (r"o(?:n|m)(?![aeiou])", "on"), (r"(?:ai|ei|i|u)(?:n|m)(?![aeiou])", "in"),

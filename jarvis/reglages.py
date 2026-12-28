@@ -31,6 +31,10 @@ STTS = [("auto", "Auto : Groq, et locale si pas d'internet ou quota épuisé"),
 
 # bulle « ? » de chaque réglage (clé = début du titre du réglage)
 AIDE = {
+    "ENTRAÎNER JARVIS": "Jarvis dit une phrase, tu la répètes à ta façon : rien à lire. Il apprend comment TU dis « Hey Jarvis » et "
+                        "retient les mots qu'il entend mal chez toi. Aussi à la voix : « entraîne-toi à ma voix ». Tout reste sur ce PC.",
+    "MES MOTS": "Les noms propres que Jarvis écrit mal (un ami, un serveur Discord, un artiste, un jeu) : écris-les ici, il les "
+                "reconnaîtra mieux à l'oral. Pas de mot de passe ni d'adresse.",
     "CLÉ GROQ": "C'est le cerveau de Jarvis (gratuit). « Obtenir » → connectez-vous avec Google → « Create API Key » "
                 "→ copiez la clé (gsk_…) ici, puis « Tester ». Chaque personne a SA clé : elle reste chiffrée sur ce PC.",
     "CLÉS DE SECOURS": "Facultatif. Si Groq est saturé (trop de questions dans la minute), Jarvis passe tout seul sur "
@@ -154,7 +158,7 @@ def checks(cfg):
 # ---------------------------------------------------------------------------------------------------------------
 TEXT_KEYS = ["groq_api_key", "gemini_api_key", "openrouter_api_key", "user_name", "home_city", "home_address",
              "work_address", "school_address", "other_places", "mail_address", "mail_password", "agenda_url",
-             "pronote_url", "discord_token", "devoirs_url", "devoirs_time", "cours_key", "wake_word"]
+             "pronote_url", "discord_token", "devoirs_url", "devoirs_time", "cours_key", "wake_word", "my_words"]
 CHOICE_KEYS = {"language": LANGS, "address": ADDRESS, "personality": PERSOS, "voice": VOICES, "music_service": SERVICES, "stt_engine": STTS}
 BOOL_KEYS = {"_autostart": True, "show_idle_orb": True, "conversation_mode": True, "duck_music": True,
              "morning_briefing": True, "discord_push": True, "devoirs_push": True, "log_utterances": False,

@@ -223,7 +223,7 @@ _ALTS: dict[str, list] = {}   # nom -> toutes les cibles trouvées (raccourci, a
 def scan_apps() -> dict:
     """Indexe les raccourcis du menu Démarrer, du Bureau (même déplacé dans OneDrive), de la barre des tâches, les
     applis du Store, les applis web installées et les jeux (Steam, Epic)."""
-    from . import config
+    from . import config, jeux
     pins = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Internet Explorer\Quick Launch\User Pinned"
     roots = [
         Path(os.environ.get("ProgramData", r"C:\ProgramData")) / r"Microsoft\Windows\Start Menu\Programs",
@@ -239,19 +239,16 @@ def scan_apps() -> dict:
             for p in root.rglob("*"):
                 if p.suffix.lower() in (".lnk", ".url") and "uninstall" not in p.stem.lower() \
                         and "désinstaller" not in p.stem.lower():
-                    apps.setdefault(p.stem.lower(), str(p))
-                    alts.setdefault(p.stem.lower(), []).append(str(p))
-    # Jeux Steam
-    for steam in (Path(r"C:\Program Files (x86)\Steam\steamapps"), Path(r"C:\Program Files\Steam\steamapps")):
-        if steam.exists():
-            for acf in steam.glob("appmanifest_*.acf"):
-                try:
-                    txt = acf.read_text(encoding="utf-8", errors="ignore")
-                    appid = acf.stem.split("_")[1]
-                    name = txt.split('"name"')[1].split('"')[1]
-                    apps.setdefault(name.lower(), f"steam://rungameid/{appid}")
-                except Exception:
-                    pass
+                    # « Call of Duty®.url » : jeu Steam (on lance son numéro, on saura s'il a vraiment démarré)
+                    k = re.sub(r"[®™©]", "", re.sub(r" - (raccourci|shortcut)( \(\d+\))?$", "", p.stem.lower())).strip()
+                    tgt = (jeux.url_target(p) if p.suffix.lower() == ".url" else "") or str(p)
+                    apps.setdefault(k, tgt)
+                    alts.setdefault(k, []).append(tgt)
+    try:  # Jeux Steam, sur tous les disques
+        for name, appid in jeux.steam_games().items():
+            apps[re.sub(r"[®™©]", "", name.lower()).strip()] = f"steam://rungameid/{appid}"
+    except Exception:
+        log.exception("jeux Steam")
     # Jeux Epic Games
     man = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / r"Epic\EpicGamesLauncher\Data\Manifests"
     if man.exists():
@@ -457,6 +454,10 @@ def _launch(target: str):
 def _launch_app(key: str, target: str):
     """Lance l'appli ; si la cible est cassée (raccourci d'une ancienne version), essaie les autres."""
     last = None
+    if key.startswith("roblox") and "studio" not in key:  # son raccourci pointe vers une version effacée
+        from . import jeux
+        if jeux.launch_roblox():
+            return
     for t in [target] + [x for x in _ALTS.get(key, []) if x != target]:
         try:
             _launch(t)
@@ -499,6 +500,17 @@ def focus_app(name: str):
     return f"{name} affiché."
 
 
+GAME_LINKS = ("steam://rungameid", "steam://run", "com.epicgames")
+
+
+def _launch_game(key: str, target: str) -> str:
+    from . import jeux
+    try:
+        return jeux.launch(key, target)
+    except OSError:
+        return f"Impossible de lancer {key} : Steam ou Epic Games ne répond pas."
+
+
 def open_app(name: str) -> str:
     import webbrowser
     n = name.lower().strip().removesuffix(".").strip()
@@ -512,13 +524,13 @@ def open_app(name: str) -> str:
         shown = focus_app(n)             #    déjà ouverte : on l'affiche, on n'en ouvre pas une 2e
         if shown:
             return shown
+        if str(_APPS[n]).startswith(GAME_LINKS):
+            return _launch_game(n, _APPS[n])
         before = _hwnds()
         try:
             _launch_app(n, _APPS[n])
         except OSError:
             return f"Impossible de lancer {n} : son raccourci semble cassé, réinstallez l'application."
-        if str(_APPS[n]).startswith(("steam://", "com.epicgames")):
-            return f"{n} lancé."
         return f"{n} ouvert." if _verify_launch(n, before) else f"{n} se lance…"
     m = re.search(r"^(.+?) (?:sur|avec|dans|via) (youtube music|yt music|youtube|spotify|deezer)$", n)
     if m:  # « PNL sur YouTube » demandé comme appli par l'IA : c'est de la musique
@@ -529,6 +541,11 @@ def open_app(name: str) -> str:
     if site in WEB_APPS:                 # 2. service web connu, nom EXACT uniquement
         open_url(WEB_APPS[site]); return f"{site.title()} ouvert."
     key, target = _find_app(n)           # 3. appli installée, nom approché
+    if not target:                       #    jeu dit autrement : « cod », « gta 5 », « colle of duty »
+        from . import jeux
+        key = jeux.match(n, [k for k, t in _APPS.items() if str(t).startswith(GAME_LINKS)] +
+                         [k for k in _APPS if jeux.is_known(k)])
+        target = _APPS.get(key) if key else None
     if target and focus_app(key):
         return f"{key} affiché."
     if not target:
@@ -539,17 +556,20 @@ def open_app(name: str) -> str:
         # 6. nom MAL ENTENDU (« dis corde ») : appli installée qui sonne pareil, sinon hypothèses de l'IA vérifiées
         if _rescan():
             return open_app(name)
+        from . import jeux
+        if jeux.is_known(n):
+            return f"{name} n'est pas installé sur ce PC."
         heard = _sounds_app(n)
         if heard and heard != n:
             return open_app(heard)
         return f"Application « {name} » introuvable."
+    if str(target).startswith(GAME_LINKS):
+        return _launch_game(key, target)
     before = _hwnds()
     try:
         _launch_app(key, target)
     except OSError:
         return f"Impossible de lancer {key} : son raccourci semble cassé, réinstallez l'application."
-    if str(target).startswith(("steam://", "com.epicgames")):
-        return f"{key} lancé."
     return f"{key} ouvert." if _verify_launch(key, before) else f"{key} se lance…"
 
 

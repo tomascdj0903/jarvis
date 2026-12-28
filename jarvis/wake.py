@@ -207,6 +207,106 @@ class StopWords:
         self.rec.Reset()
 
 
+# ---------- deuxième oreille pour « Hey Jarvis » (28/12/2026, journaux de Nico) ----------
+# openWakeWord a été entraîné sur des voix ANGLAISES : une voix française qui dit « Hey Jarvis » obtient souvent 0,05 à
+# 0,4. Vosk écrit ce qu'il entend en français (« et jarvis ») : 0 faux réveil sur 60 min de 25 vraies voix (MLS).
+CALLS = {"et", "hé", "hey", "eh", "ok", "okay", "dis", "ah", "oh", "m", "hum", "un", "est", "a", "allez", "salut", "hein", "bon",
+         "euh", "non", "alors", "oui", "ouais", "e"}
+EAR_FORMS = {"jarvis", "djarvis", "gervais"}
+
+
+def profile() -> dict:
+    """Ce que l'entraînement a appris de la voix de cette personne (jamais envoyé) : {"forms": ["édouard vii"], …}."""
+    try:
+        d = json.loads((config.APP_DIR / "voix_profil.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def ear_hears(text: str, forms=()) -> str:
+    """« sure » si la phrase commence par Jarvis (« et jarvis lance… »), « learned » si elle commence par ce que Vosk
+    entend quand CETTE personne dit « Hey Jarvis », sinon « »."""
+    ws = str(text or "").split()
+    for i, w in enumerate(ws[:3]):
+        if w == "jarvis" or (w in EAR_FORMS and i <= 1 and w != "gervais"):
+            return "sure" if all(x in CALLS for x in ws[:i]) else ""
+        if w not in CALLS:
+            break
+    t = " ".join(ws)
+    for f in forms:
+        if len(f) >= 5 and (t == f or t.startswith(f + " ")):
+            return "learned"
+    return ""
+
+
+class Ear:
+    """Écrit en continu ce qui est dit (Vosk hors ligne, rien n'est enregistré) et repère « Jarvis » en début de phrase.
+    Ne travaille que quand quelqu'un parle : le silence ne coûte rien au processeur."""
+    PAUSE_S = 0.6  # silence qui termine une phrase
+
+    def __init__(self, lang: str, model=None):
+        from vosk import KaldiRecognizer
+        self.rec = KaldiRecognizer(model or _model(lang), 16000)
+        self.forms = tuple(profile().get("forms") or ())
+        self.quiet, self.active, self.n, self.text, self.kind = 9.0, False, 0, "", ""
+
+    def reset(self):
+        self.rec.Reset()
+        self.quiet, self.active, self.n = 9.0, False, 0
+
+    def feed(self, pcm16, level: float, noise: float) -> str:
+        """« sure » / « learned » quand Jarvis vient d'être appelé, sinon « »."""
+        loud = level > max(90.0, noise * 1.8)
+        self.quiet = 0.0 if loud else self.quiet + len(pcm16) / 16000
+        if not self.active:
+            if not loud:
+                return ""
+            self.active, self.n = True, 0
+        self.n += 1
+        done = self.rec.AcceptWaveform(pcm16.tobytes())
+        if done:
+            text = json.loads(self.rec.Result()).get("text", "")
+        elif self.quiet >= self.PAUSE_S:
+            text = json.loads(self.rec.FinalResult()).get("text", "")
+            self.active = False
+        elif self.n % 3 == 0:
+            text = json.loads(self.rec.PartialResult()).get("partial", "")
+        else:
+            return ""
+        if text:
+            self.text = text
+        kind = ear_hears(text, self.forms)
+        # un résultat provisoire peut encore changer : « jarvis » doit y être deux fois de suite
+        ok = kind and (done or not self.active or kind == self.kind)
+        self.kind = kind
+        if ok:
+            log.info("deuxième oreille : « %s »", " ".join(text.split()[:3]))
+            self.kind = ""
+            self.reset()
+            return kind
+        return ""
+
+
+def write_down(pcm, lang: str = "fr") -> str:
+    """Ce que Vosk écrit pour un petit enregistrement (entraînement à la voix), sans internet."""
+    from vosk import KaldiRecognizer
+    rec = KaldiRecognizer(_model(lang), 16000)
+    rec.AcceptWaveform(pcm.tobytes())
+    return json.loads(rec.FinalResult()).get("text", "")
+
+
+def second_ear(cfg):
+    """La deuxième oreille, ou None (pas de Vosk sur ARM64, option `second_ear` décochée, modèle impossible)."""
+    if not cfg.get("second_ear", True) or not vosk_available() or cfg.get("language", "fr") not in VOSK:
+        return None
+    try:
+        return Ear(cfg.get("language", "fr"))
+    except Exception as e:
+        log.info("deuxième oreille indisponible : %s", e)
+        return None
+
+
 def stop_words(cfg):
     """Détecteur « stop » ou None (pas de Vosk sur ARM64, option `barge_stop` décochée, modèle impossible)."""
     if not cfg.get("barge_in", True) or not cfg.get("barge_stop", True) or not vosk_available():
@@ -248,15 +348,36 @@ class Detector:
         except Exception:
             pass
         self.oww = Model(wakeword_models=[oww], inference_framework="onnx")
-        log.info("mot de réveil : « %s » (openWakeWord)", self.name)
+        self.load_mine()
+        log.info("mot de réveil : « %s » (openWakeWord%s)", self.name, ", réglé sur ta voix" if self.mine else "")
+
+    mine, mine_hit, loud_n = None, False, 0
+
+    def load_mine(self):
+        """Exemples de « Hey Jarvis » dits par cette personne (entraînement), s'il y en a."""
+        from . import reveil_perso
+        self.mine = reveil_perso.load() if "jarvis" in norm(self.name) and self.kind == "oww" else None
 
     def feed(self, pcm16) -> float:
         if self.kind == "vosk":
             return self.vosk.feed(pcm16)
-        return max(self.oww.predict(pcm16).values())
+        score = max(self.oww.predict(pcm16).values())
+        self.mine_hit = False
+        if self.mine:
+            import numpy as np
+            self.loud_n = 12 if float(np.sqrt(np.mean(pcm16.astype(np.float32) ** 2))) > 90 else self.loud_n - 1
+            try:  # l'empreinte des 80 dernières ms vient d'être calculée par openWakeWord : presque gratuit
+                self.mine_hit = self.mine.feed(self.oww.preprocessor.get_features(1), loud=self.loud_n > 0)
+            except Exception:
+                log.exception("réveil personnel")
+                self.mine = None
+        return score
 
     def reset(self):
         (self.vosk if self.kind == "vosk" else self.oww).reset()
+        if self.mine:
+            self.mine.reset()
+        self.mine_hit = False
 
     @property
     def command_said(self) -> bool:

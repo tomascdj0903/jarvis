@@ -198,7 +198,7 @@ def find(target: str, deadline=8.0, hwnd=None):
     return best, best_s
 
 
-def _run(mode: str, target: str) -> dict:
+def _run(mode: str, target: str, timeout: float = 16) -> dict:
     """Lance le PETIT PROCESSUS À PART (« --uiclick », « --uilocate », « --uiread », « --uifill ») et lit sa réponse : la bibliothèque UI
     Automation rend le processus « conscient du DPI », ce qui déplaçait l'orbe de Jarvis au milieu de l'écran."""
     import json
@@ -214,7 +214,7 @@ def _run(mode: str, target: str) -> dict:
     # Jarvis.exe n'a pas de console (stdout = None) : le résultat passe par un petit fichier
     cmd = [sys.executable, f"--{mode}", out, target] if getattr(sys, "frozen", False) else \
           [sys.executable, "-m", "jarvis.uiclick", f"--{mode}", out, target]
-    subprocess.run(cmd, timeout=16, creationflags=0x08000000 if os.name == "nt" else 0)
+    subprocess.run(cmd, timeout=timeout, creationflags=0x08000000 if os.name == "nt" else 0)
     with open(out, encoding="utf-8") as f:
         return json.load(f)
 
@@ -416,8 +416,30 @@ def locate_cli(out: str, target: str):
         json.dump(res, f, ensure_ascii=False)
 
 
+UIMODS = {("spotify", "play_cli"), ("discord_app", "join_cli"), ("discord_app", "button_cli")}  # seuls appels permis
+
+
+def mod_cli(out: str, target: str):
+    """(Processus à part, mode « --uimod ») une action dans une appli précise : {"m": module, "f": fonction, "a": {…}}."""
+    import importlib
+    import json
+    try:
+        d = json.loads(target)
+        if (d["m"], d["f"]) not in UIMODS:
+            raise ValueError("appel non prévu")
+        res = getattr(importlib.import_module(f"jarvis.{d['m']}"), d["f"])(d["a"])
+    except Exception as e:
+        res = {"error": f"{type(e).__name__}: {e}"[:200]}
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(res, f, ensure_ascii=False)
+
+
 if __name__ == "__main__":
     import sys
+    if sys.argv[1] == "--uimod":
+        from jarvis.uiclick import mod_cli as _m
+        _m(sys.argv[2], " ".join(sys.argv[3:]))
+        sys.exit()
     if sys.argv[1] in ("--uiread", "--uifill"):  # navigateur : lire la page / remplir un champ (navigateur.py)
         from jarvis import navigateur
         (navigateur.read_cli if sys.argv[1] == "--uiread" else navigateur.fill_cli)(sys.argv[2], " ".join(sys.argv[3:]))

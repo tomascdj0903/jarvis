@@ -86,3 +86,67 @@ print(f"« stop » : dit = {s1}, phrases normales = {s2}, écho de Jarvis = {s3}
 assert s1 and not s2 and not s3
 assert wake.StopWords("fr").phrases  # le modèle français connaît aussi ses mots d'arrêt
 print("STOP PENDANT LA PAROLE OK")
+
+# ---------- « Hey Jarvis » avec un accent FRANÇAIS (journaux de Nico, 28/12/2026) : la vraie boucle d'écoute de Jarvis ----------
+# Voix de synthèse française (Piper « siwis », CC BY 4.0) dans tests/data/voix_fr.npz ; micro simulé, tout le reste est vrai.
+from jarvis import config, reveil_perso, voice  # noqa: E402
+
+set_wake("")
+clips = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "voix_fr.npz"))
+YES, NO, SAMPLES = ("oui1", "oui2", "oui3"), ("non1", "non2", "non3", "non4"), ("a1", "a2", "a3", "a4", "a5")
+
+
+class Fin(Exception):
+    pass
+
+
+class Micro:
+    """Micro simulé : 1,5 s de pièce calme, la phrase, 1,5 s de calme, puis fin."""
+    def __init__(self, pcm):
+        room = (np.random.RandomState(1).randn(24000) * 20).astype(np.int16)
+        self.x, self.i = np.concatenate([room, pcm, room]), 0
+
+    def start(self): pass
+    def stop(self): pass
+    def close(self): pass
+
+    def read(self, n):
+        if self.i + n > len(self.x):
+            raise Fin()
+        self.i += n
+        return self.x[self.i - n:self.i].reshape(-1, 1), False
+
+
+v = voice.Voice(dict(config.DEFAULTS, wake_word="Hey Jarvis", wake_threshold=0.35, language="fr"))
+v.beep = lambda: None
+
+
+def wakes(pcm):
+    v._open = lambda: Micro(pcm)
+    v.noise = 20.0
+    try:
+        v.wait_for_wake()
+        return "sûr" if v.trusted else "à vérifier"
+    except Fin:
+        return ""
+
+
+v.ear = None
+before = [wakes(clips[k]) for k in YES]
+v.ear = wake.second_ear(v.cfg)
+assert v.ear, "la deuxième oreille doit être prête sur Windows x64"
+ear = [wakes(clips[k]) for k in YES]
+false1 = [k for k in NO if wakes(clips[k])]
+n = reveil_perso.learn(v.wake.oww, [clips[k] for k in SAMPLES])
+v.wake.load_mine()
+assert n >= 3 and v.wake.mine, n
+v.ear = None
+mine = [wakes(clips[k]) for k in YES]
+v.ear = wake.second_ear(v.cfg)
+both = [wakes(clips[k]) for k in YES]
+false2 = [k for k in NO if wakes(clips[k])]
+reveil_perso.forget()
+print(f"« Hey Jarvis », voix française : avant {before} | deuxième oreille {ear} | appris sur 5 exemples {mine} | les deux {both}")
+print(f"phrases pièges (« j'arrive », « j'arrête », « hé Charles », « le service ») : {false1 + false2 or 'aucun faux réveil'}")
+assert all(x == "sûr" for x in both) and sum(x == "sûr" for x in mine) >= 2 and not false1 and not false2
+print("HEY JARVIS AVEC ACCENT FRANÇAIS OK")

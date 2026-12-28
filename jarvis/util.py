@@ -1,7 +1,9 @@
 """Petites fonctions pures (testables sans interface)."""
 
 
-YES = ("oui", "ouais", "confirme", "vas-y", "vas y", "ok", "okay", "d'accord", "affirmatif", "yes", "go", "valide")
+YES = ("oui", "ouais", "confirme", "vas-y", "vas y", "ok", "okay", "d'accord", "affirmatif", "yes", "go", "valide",
+       "ouai", "ouaip", "oué", "wé", "ouè", "ouii", "wi", "vasy", "vazy", "yep", "yes", "carrément", "exact", "bien sûr", "fais-le",
+       "fait-le", "je confirme", "c'est ça", "c'est bon")
 NO = ("non", "pas", "annule", "arrête", "arrete", "stop", "surtout pas", "jamais", "no")
 
 
@@ -12,6 +14,12 @@ def is_yes(ans: str) -> bool:
     if not words or any(w in NO for w in words):
         return False
     return len(words) <= 6 and any(w in YES or " ".join(words).startswith(w) for w in YES)
+
+
+def is_no(ans: str) -> bool:
+    """Un vrai « non » (à distinguer d'une réponse vide ou mal entendue : là, on redemande)."""
+    import re
+    return any(w in NO or w in ("nan", "nope", "laisse", "nn") for w in re.findall(r"[a-zà-ÿ'-]+", str(ans or "").lower()))
 
 
 WAKE_FORMS = ("jarvis", "jervis", "jarvi", "jarvice", "djarvis", "charvis", "jarviz", "service", "jervice", "harvis", "garvis")

@@ -62,6 +62,7 @@ DEFAULTS = {
     "input_device": None,
     "music_service": "youtube",
     "home_city": "",
+    "my_words": "",  # noms propres à reconnaître (amis, serveurs Discord, artistes, jeux), séparés par des virgules
     "devoirs_url": "",          # page « Mes devoirs » (Planning partagé), envoyée chaque jour sur Discord
     "devoirs_time": "17:30",
     "devoirs_push": True,
@@ -156,6 +157,15 @@ def load() -> dict:
     if plain_on_disk and os.name == "nt":
         save(cfg)  # migration : la clé en clair est chiffrée tout de suite
     return cfg
+
+
+def write_json(path, data) -> None:
+    """Écrit un fichier de données d'un seul coup : une coupure au milieu ne laisse jamais un fichier à moitié écrit."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def save(cfg: dict) -> None:

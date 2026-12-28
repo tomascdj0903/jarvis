@@ -331,7 +331,7 @@ def _ytm_play_in_window(query: str) -> bool:
 def play_music(query: str, service: str = "youtube") -> str:
     """Lance un titre/artiste sur le service choisi, sans clé API ni compte Premium.
     youtube / youtube_music : lecture automatique de la 1re vidéo trouvée.
-    deezer : ouvre directement le titre trouvé. spotify : ouvre la recherche puis lance la lecture."""
+    deezer : ouvre directement le titre trouvé. spotify : trouve le titre et appuie sur son bouton de lecture (spotify.py)."""
     import webbrowser
     service = (service or "youtube").lower()
     if re.search(r"\b(titres? (que j'ai )?likes?|playlist (des )?likes?|mes likes|j'aime|titres aimes|coups? de coeur)\b",
@@ -389,25 +389,9 @@ def play_music(query: str, service: str = "youtube") -> str:
                 core.open_url(f"https://www.deezer.com/track/{tid}")
             _autoplay(after=4, skip=old)
             return f"Je lance « {query} » sur Deezer."
-        # Spotify : recherche dans l'appli, puis Entrée sur le meilleur résultat
-        os.startfile(f"spotify:search:{query}")
-        sp = None
-        for _ in range(10):  # attend la fenêtre Spotify (5 s max)
-            time.sleep(0.5)
-            sp = next((w for w in core._windows() if w[1] == "spotify.exe"), None)
-            if sp:
-                break
-        if not sp:
-            return f"Recherche « {query} » ouverte dans Spotify."
-        core._force_front(sp[0]); time.sleep(1.5)
-        if user32.GetForegroundWindow() != sp[0]:
-            return f"Recherche « {query} » ouverte dans Spotify."  # jamais de frappe dans une autre fenêtre
-        for vk in (0x09, 0x0D):  # Tab puis Entrée (lecture du meilleur résultat)
-            if user32.GetForegroundWindow() != sp[0]:
-                break
-            user32.keybd_event(vk, 0, 0, 0); user32.keybd_event(vk, 0, 2, 0); time.sleep(0.4)
-        _autoplay(after=1, keywords=("spotify",))
-        return f"Je lance « {query} » sur Spotify."
+        # Spotify : le vrai titre est cherché, puis Jarvis appuie sur son bouton « Lire » et vérifie que ça joue
+        from . import spotify
+        return spotify.play(query)
     except Exception as e:
         return f"Impossible de lancer la musique : {e}"
 

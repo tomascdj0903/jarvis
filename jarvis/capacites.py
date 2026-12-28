@@ -4,6 +4,8 @@ from . import webui
 DOMAINES = [
     ("Applis et fenêtres", ["Ouvre Discord", "Ferme Spotify", "Mets Chrome à gauche et Discord à droite",
                             "Reviens à la fenêtre d'avant", "Quelles fenêtres sont ouvertes ?", "Mets YouTube en plein écran"]),
+    ("Jeux et Discord", ["Lance Call of Duty", "Ouvre la page de Fortnite", "Lance Discord et Roblox",
+                         "Rejoins le vocal 1 sur le serveur Lunaria", "Coupe mon micro sur Discord", "Quitte le vocal"]),
     ("Musique et son", ["Mets du Stromae", "Mets mes titres likés sur YouTube Music", "Pause", "Suivant",
                         "C'est quoi ce son ?", "Monte le son", "Mets le son sur le casque", "Passe sur les enceintes"]),
     ("Fichiers", ["Ouvre mon rapport de stage", "Où est mon mémoire de marketing ?", "Ouvre le dossier Cours",

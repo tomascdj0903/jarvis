@@ -4347,6 +4347,173 @@ def test_accents_et_reponses_vides():
     print("accents intacts, réponses jamais vides, transcription à deux modèles, applis mieux trouvées OK")
 
 
+def test_bugs_de_nico():
+    """Journaux de Nico (26-28/12/2026) : jeux Steam lancés pour de vrai, Roblox, page d'un jeu, Spotify qui démarre, appli
+    Discord, « Hey Jarvis » avec un accent français, entraînement à la voix, discussions qui ne déclenchent rien."""
+    import tempfile, pathlib, types as _ty, json as _j
+    import numpy as np
+    from jarvis import jeux as J, spotify as SP, discord_app as D, comprendre as C, wake as W, entrainement as E, reveil_perso as RP
+    from jarvis.router import clean
+    d = pathlib.Path(tempfile.mkdtemp())
+    # --- jeux Steam : tous les disques, outils ignorés, noms approximatifs
+    lib2 = d / "D" / "SteamLibrary" / "steamapps"
+    lib2.mkdir(parents=True)
+    (d / "Steam" / "steamapps").mkdir(parents=True)
+    (d / "Steam" / "steamapps" / "libraryfolders.vdf").write_text(
+        '"libraryfolders"\n{\n "0" { "path" "%s" }\n "1" { "path" "%s" }\n}' % (d / "Steam", lib2.parent), encoding="utf-8")
+    man = lambda p, i, n: (p / f"appmanifest_{i}.acf").write_text(f'"AppState"\n{{\n "appid" "{i}"\n "name" "{n}"\n}}', encoding="utf-8")
+    man(d / "Steam" / "steamapps", 291550, "Brawlhalla")
+    man(d / "Steam" / "steamapps", 228980, "Steamworks Common Redistributables")
+    man(lib2, 1938090, "Call of Duty®")
+    games = J.steam_games(d / "Steam")
+    assert games == {"Brawlhalla": "291550", "Call of Duty®": "1938090"}, games
+    for say in ("call of duty", "cod", "colle of duty", "kol of duti", "Call of Duty"):
+        assert J.match(say, games) == "Call of Duty®", say
+    assert J.match("discord", games) is None and J.match("gta 5", {"Grand Theft Auto V Legacy": "1"})
+    (d / "Call of Duty®.url").write_text("[InternetShortcut]\nURL=steam://rungameid/1938090\n")
+    assert J.app_id(J.url_target(d / "Call of Duty®.url")) == "1938090"
+    # suivi du lancement : Steam fermé -> la 1re demande est perdue -> renvoyée ; sinon « Jouer » ; sinon la vérité
+    def world(run_after_starts=None, updating=False, cold=False, press_runs=False):
+        w = {"t": 0.0, "starts": 1, "pressed": 0, "told": []}
+
+        def state(_):
+            on = not cold or w["t"] > 10
+            running = (run_after_starts is not None and w["starts"] >= run_after_starts) or (press_runs and w["pressed"])
+            return {"running": bool(running and on), "launching": False, "updating": updating, "installed": True, "steam": on, "user": on}
+        res = J.follow("1", "Call of Duty", lambda: w.__setitem__("starts", w["starts"] + 1), w["told"].append, state=state,
+                       press=lambda: w.__setitem__("pressed", w["pressed"] + 1) or True,
+                       sleep=lambda s: w.__setitem__("t", w["t"] + s), clock=lambda: w["t"])
+        return res, w
+    assert world(run_after_starts=1)[0] == "lancé"
+    res, w = world(run_after_starts=2, cold=True)
+    assert res == "lancé" and w["starts"] == 2 and not w["told"]
+    res, w = world(press_runs=True)
+    assert res == "lancé" and w["pressed"] == 1
+    res, w = world()
+    assert res == "échec" and "ne se lance pas" in w["told"][0]
+    res, w = world(updating=True)
+    assert res == "mise à jour" and len(w["told"]) == 1
+    opened = []
+    assert "bibliothèque" in J.page.__doc__ and J.page("call of duty", games, opener=opened.append).endswith("ouverte dans Steam.")
+    assert opened == ["steam://nav/games/details/1938090"]
+    ans = J.page("fortnite", games, search=lambda n: ("5", "Fortnite"), opener=opened.append)
+    assert opened[-1] == "steam://store/5" and "pas installé" in ans
+    assert J.page("ma recette", games, search=lambda n: 1 / 0) is None  # pas un jeu : le routeur continue
+    v = d / "Versions"
+    for i, n in enumerate(("version-old", "version-new")):
+        (v / n).mkdir(parents=True)
+        (v / n / "RobloxPlayerBeta.exe").write_text("x")
+        os.utime(v / n / "RobloxPlayerBeta.exe", (1000 + i, 1000 + i))
+    assert J.roblox_exe([v]).parent.name == "version-new" and J.roblox_exe([d / "rien"]) is None
+    # --- Spotify : le vrai titre, le BON bouton (jamais « Lecture » de la barre du bas = l'ancienne musique), et la vérité
+    names = ["Accueil", "Lecture", "Lire Au DD de PNL", "Lire Béné (Remix) de DJ Autre", "Lire Béné de PNL", "Lire PNL"]
+    assert SP.pick(names, "Béné", "PNL") == 4 and SP.pick(names, "", "PNL") in (2, 4, 5) and SP.pick(names, "Tchikita", "Jul") is None
+    assert SP.pick(["Play Blinding Lights by The Weeknd", "Play"], "Blinding Lights", "The Weeknd") == 0
+    cat = lambda q: [(1, "Au DD", "PNL"), (2, "Béné", "PNL")] if "pnl" in q.lower() else []
+    assert SP.resolve("la musique Béné de PNL", cat)[:2] == ("Béné", "PNL") and SP.resolve("PNL", cat) == ("", "PNL", True)
+    now = [("Vieille", "X")]
+    def press(a):
+        now[0] = ("Béné", "PNL")
+        return {"result": "Lire Béné de PNL"}
+    uris = []
+    kw = dict(resolver=lambda q: ("Béné", "PNL", True), opener=lambda u, w: uris.append(u), window=lambda: 7, sleep=lambda s: None)
+    assert SP.play("là béné", press=press, playing=lambda: now[0], **kw) == "Je lance « Béné » de PNL."
+    assert uris == ["spotify:search:B%C3%A9n%C3%A9%20PNL"]  # accents encodés
+    assert "ne joue pas" in SP.play("x", press=lambda a: {"result": "ok"}, playing=lambda: ("Vieille", "X"), **kw)
+    assert "je n'arrive pas" in SP.play("x", press=lambda a: {"result": None}, playing=lambda: None, **kw)
+    # --- appli Discord : phrases exactes du journal
+    for say, want in (("Rejoins la vocale que je viens de quitter.", ("join", "", "")),
+                      ("rejoins le vocal 1 sur le serveur l'unarrière, s'il te plaît.", ("join", "vocal 1", "l'unarriere")),
+                      ("Non, rejoins le vocal 1 sur le serveur de Mario.", ("join", "vocal 1", "mario")),
+                      ("A Jarvis, démute-moi sur Discord.", ("unmute",)), ("quitte le vocal", ("leave",)), ("mute-moi", ("mute",))):
+        assert D.parse(clean(say)) == want, (say, clean(say), D.parse(clean(say)))
+    for say in ("lance la musique", "coupe le son", "active le wifi", "va sur YouTube", "rejoins-moi demain", "mets le son à 50"):
+        assert D.parse(clean(say)) is None or say.startswith("rejoins-moi"), say
+    servers = ["Messages privés", "⋆⁺‧₊☽ Lunaria ☾₊‧⁺⋆, actions", "Mario Kart FR", "Les Potes"]
+    assert [D.closest(x, servers) for x in ("Lunaria", "lunaire", "l'unarrière", "Mario", "Scandellinaya")] == [1, 1, 1, 2, None]
+    ch = ["Vocal 1 (salon vocal)", "Vocal 2 (salon vocal)"]
+    assert D.closest("vocale une", ch, .55) == 0 and D.closest("vocal 2", ch, .55) == 1 and D.closest("vocal 3", ch, .55) is None
+    calls = []
+    def call(f, a):
+        calls.append(a)
+        return {"result": "Vocal 1", "server": "Lunaria"}
+    assert D.join("vocal une", "lunaire", call=call, ready=lambda: 1) == "Je te connecte à Vocal 1 sur Lunaria."
+    D.join(call=call, ready=lambda: 1)  # « la vocale que je viens de quitter »
+    assert calls[-1]["channel"] == "Vocal 1" and calls[-1]["server"] == "Lunaria"
+    # --- deuxième oreille : « Jarvis » seulement en début de phrase
+    for say, want in (("et jarvis", "sure"), ("m jarvis lance spotify", "sure"), ("j'arrive dans cinq minutes", ""),
+                      ("et j'arrête pas de perdre", ""), ("tu as vu jarvis hier", ""), ("le service est nul", "")):
+        assert W.ear_hears(say) == want, say
+    assert W.ear_hears("édouard vii lance spotify", ("édouard vii",)) == "learned"
+    script = [("", "et"), ("", "et jarvis"), ("", "et jarvis"), ("", "et jarvis lance")]
+
+    class Rec:
+        i = -1
+        def AcceptWaveform(self, b): return False
+        def PartialResult(self):
+            Rec.i = min(Rec.i + 1, 3)
+            return _j.dumps({"partial": script[Rec.i][1]})
+        def FinalResult(self): return _j.dumps({"text": ""})
+        def Reset(self): pass
+    ear = W.Ear.__new__(W.Ear)
+    ear.rec, ear.forms, ear.quiet, ear.active, ear.n, ear.text, ear.kind = Rec(), (), 9.0, False, 0, "", ""
+    pcm = np.zeros(1280, np.int16)
+    assert ear.feed(pcm, 20, 150) == "" and Rec.i == -1  # silence : rien n'est calculé
+    got = [ear.feed(pcm, 2000, 150) for _ in range(9)]
+    assert got.count("sure") == 1 and got.index("sure") == 8  # vu deux fois de suite, pas sur un résultat provisoire seul
+    # --- empreinte personnelle du réveil : même chose dite plus lentement = proche ; autre chose = loin
+    rng = np.random.RandomState(3)
+    a = rng.randn(8, 96); other = rng.randn(12, 96)
+    u = lambda x: x / np.linalg.norm(x, axis=1, keepdims=True)
+    slow = np.repeat(a, 2, axis=0) + rng.randn(16, 96) * 0.1
+    assert RP.distance(u(a), u(np.concatenate([other, slow]))) < 0.1 < 0.6 < RP.distance(u(a), u(other))
+    tone = np.concatenate([np.zeros(8000), 3000 * np.sin(np.arange(12800) / 5), np.zeros(8000)]).astype(np.int16)
+    s, e = RP.speech_bounds(tone)
+    assert abs(s - 0.5) < 0.05 and abs(e - 1.3) < 0.05 and RP.speech_bounds(np.zeros(16000, np.int16)) is None
+    from jarvis.reveil_moyenne import MEAN
+    assert len(MEAN) == 96
+    # --- entraînement : rien à lire, erreurs retenues, tout sur le PC
+    real_files = (C.FILE, config.APP_DIR)
+    C.FILE, config.APP_DIR = d / "corrections.json", d
+    try:
+        said, queue = [], []
+        def say(t):
+            said.append(t)
+            if ":" in t:
+                queue.append(t.split(": ", 1)[1])
+        def transcribe(wav):
+            p = queue[-1]
+            return {"Lance Discord": "Lance Discorne", "Mets Gazo": "Mets gazeau"}.get(p, p)
+        k = [0]
+        def write(pcm):
+            k[0] += 1
+            return "édouard vii" if k[0] % 2 else "et jarvis"
+        out = E.run(say, lambda: np.ones(20000, np.int16), transcribe, write, apps=["Roblox"], music=["Gazo"], learn_wake=lambda c: len(c))
+        prof = _j.loads((d / "voix_profil.json").read_text(encoding="utf-8"))
+        assert prof["forms"] == ["édouard vii"] and "je reconnais ta façon" in out, (prof, out)
+        assert C.corrections().get("gazeau") == "gazo" and "Répète : Lance Roblox" in said, (C.corrections(), said)
+        assert C.apply_learned("mets du gazeau") == "mets du gazo" and W.profile()["forms"] == ["édouard vii"]
+        assert not C.learn("la", "lance") and not C.learn("musique", "x")  # un mot courant n'est jamais remplacé
+        assert E.wake_form("du service") == "" and E.wake_form("et jarvis") == "" and E.wake_form("j'arrive dans") == ""
+    finally:
+        C.FILE, config.APP_DIR = real_files
+    # --- confirmation : silence ou réponse floue = on redemande ; un vrai « non » n'est jamais redemandé
+    from jarvis.util import is_yes, is_no
+    assert is_yes("ouai") and is_yes("Vazy") and is_no("non") and not is_no("") and not is_no("euh attends")
+    app = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
+    assert "oui ou non ?" in app and "self._owner_sure()" in app and 'sys.argv[1] == "--uimod"' in app
+    from jarvis import uiclick as U
+    out = d / "o.json"
+    U.mod_cli(str(out), _j.dumps({"m": "os", "f": "system", "a": {}}))  # seuls les appels prévus passent
+    assert "non prévu" in _j.loads(out.read_text(encoding="utf-8"))["error"]
+    # --- fautes d'orthographe et mots mal entendus : dans un processus à part (routeur simulé)
+    import subprocess
+    r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fautes_check.py"), "6"],
+                       capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=180)
+    assert "FAUTES OK" in r.stdout, r.stdout[-3000:] + r.stderr[-1500:]
+    print("bugs de Nico (jeux, Spotify, Discord, réveil, entraînement, fautes) OK :", r.stdout.splitlines()[0])
+
+
 def test_hasard_et_stop():
     """Journal du 19/12 : musique au hasard (vos titres déjà lancés, sinon un style), « stop » = pause seulement si
     une musique joue, clic dans une page web sur un TEXTE = vrai clic de souris (le titre était juste encadré)."""
@@ -4990,5 +5157,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_ce_qui_manquait(); test_accents_et_reponses_vides(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_ce_qui_manquait(); test_accents_et_reponses_vides(); test_bugs_de_nico(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

@@ -14,10 +14,10 @@ def _norm(t: str) -> str:
     return re.sub(r"[^\w\s']", " ", t).strip()
 
 
-WAKE = r"^((hey|he|hey|eh|et|ok|okay|dis|salut|ah|oh|bon) )*jarvis\b[ ,]*"
+WAKE = r"^((hey|he|hey|eh|et|ok|okay|dis|salut|ah|oh|bon|a|e|allez|j'ai|ai) )*jarvis\b[ ,]*"
 POLITE = [
     r"^(est ce que |est-ce que )?(tu peux|tu pourrais|peux tu|pourrais tu|tu veux bien|veux tu) ",
-    r"^(je veux|je voudrais|j'aimerais|j'ai envie d'|j'ai envie de|on va|on peut|vas y) ",
+    r"^(?:j'ai envie d'|j'aimerais qu'on |tu peux m'|peux tu m')", r"^(je veux|je voudrais|j'aimerais|j'ai envie de|on va|on peut|vas y) ",
     r"\b(s'il te plait|s'il vous plait|stp|svp|merci)\b",
 ]
 INFINITIVES = {"mettre": "mets", "lancer": "lance", "jouer": "joue", "ecouter": "ecoute", "ouvrir": "ouvre",
@@ -35,7 +35,9 @@ def _unwake(t: str) -> str:
     return re.sub(custom, "", t).strip() if custom else t
 
 
-FILLERS = r"^((euh+|heu+|hum+|bah|ben|bon|du coup|ouais|eh bien|alors euh|bon ben)\b[ ,]*)+"
+FILLERS = (r"^((euh+|heu+|hum+|bah|ben|bon|du coup|ouais|eh bien|alors euh|bon ben|oula pardon|pardon|"
+           r"(?:non|nan|allez|ok|oui)(?= +(?:lance|ouvre|ferme|mets|met|joue|rejoins|cherche|ecoute|monte|baisse|coupe|eteins|"
+           r"arrete|change|passe|va|appuie|clique)))\b[ ,]*)+")
 
 
 def clean(text: str) -> str:
@@ -48,7 +50,7 @@ def clean(text: str) -> str:
         t = re.sub(p, "", t).strip()
     t = _unwake(t)
     t = re.sub(FILLERS, "", t).strip()
-    t = re.sub(r"^met ", "mets ", t)  # la transcription écrit souvent « met du Jul »
+    t = re.sub(r"^(met|mettez|mettre) ", "mets ", t)  # la transcription écrit souvent « met du Jul »
     w = t.split(" ", 1)
     if w and w[0] in INFINITIVES:
         t = INFINITIVES[w[0]] + (" " + w[1] if len(w) > 1 else "")
@@ -460,6 +462,8 @@ RULES = [
     (r"^(?:combien (?:font|fait|ca fait)|calcule|ca fait combien) (?P<e>[\d ,.+\-*/x()a-z]+?)\s*\??$", lambda m: _calc(m.group("e"))),
     (r"^((monte|mets)( le (son|volume))? a fond|(son|volume) a fond|(le )?(son|volume) au max(imum)?|mets le (son|volume) au max(imum)?)$",
      lambda m: actions.set_volume(100)),
+    (r"^(?:mets |monte |mets le son |le son )?(?:un peu |encore )?plus fort(?: le son| la musique)?(?: encore| un peu)?$", lambda m: actions.volume("up", 5)),
+    (r"^(?:mets |baisse |mets le son |le son )?(?:un peu |encore )?moins fort(?: le son| la musique)?(?: encore| un peu)?$", lambda m: actions.volume("down", 5)),
     (r"^(monte|augmente|plus fort)( un peu| encore)?( le (son|volume))?( un peu| encore)?$", lambda m: actions.volume("up", 5)),
     (r"^(baisse|diminue|moins fort)( un peu| encore)?( le (son|volume))?( un peu| encore)?$", lambda m: actions.volume("down", 5)),
     (r"^(coupe|mute)( le)? (son|volume)$|^silence$", lambda m: actions.volume("mute")),
@@ -470,9 +474,18 @@ RULES = [
     (r"^(?P<a>eteins|arrete|coupe|redemarre|relance)( moi)? (l'ordi|l'ordinateur|le pc|mon pc|mon ordi|mon ordinateur)"
      r"( dans (?P<n>\d+|une|un) ?(?P<u>minutes?|min|heures?|h)?)?$", lambda m: _power(m)),
     (r"^ferme( moi)? (?!l'onglet|la fenetre|cette|la page|tout)(?P<n>[a-z0-9][a-z0-9 .'+-]{1,30})$", lambda m: _close(m.group("n"))),
+    # « rallume Spotify », « redémarre Discord », « éteins Spotify », « quitte le jeu X » : seulement une appli connue
+    (r"^(allume|rallume|relance|redemarre|rouvre|remets|active|demarre)( moi)? (?:l'appli(?:cation)? |l'app |le jeu |le |la )?(?P<n>.+?)"
+     r"(?: qui (?:est|se trouve) .*| dans (?:la|ma) barre des taches)?$",
+     lambda m: _open(m.group("n")) if _is_app(m.group("n")) else None),
+    (r"^(eteins|quitte|arrete|coupe|tue)( moi)? (?:l'appli(?:cation)? |l'app |le jeu |le |la )?(?P<n>.+)$",
+     lambda m: _close(m.group("n"))),
     (r"^(annule|stoppe|arrete) (l'arret|l'extinction|la mise en veille|la veille|le redemarrage)$|^n'eteins pas( l'ordi(nateur)?| le pc)?$",
      lambda m: _cancel_stop()),
     (r"^(mets|lance|joue)( de la| une)? musique$", lambda m: actions.resume()),
+    # « ouvre la page de Call of Duty » : bibliothèque Steam, ou magasin si le jeu n'est pas installé
+    (r"^(?:ouvre|montre|affiche|lance|mets|va sur)(?: moi)? (?:la |le )?(?:page|fiche|magasin|store)(?: steam| du jeu| du magasin| epic)*"
+     r"(?: (?:de|du|d'|sur))? ?(?P<g>.+?)(?: (?:sur|dans) steam)?$", lambda m: _mod("jeux").page(m.group("g"))),
     (r"^(ouvre|lance|va sur|demarre) (?P<svc>youtube music|yt music|youtube|spotify|deezer) (et|puis|pour) (mets|joue|lance|cherche|ecoute)( moi)? (?P<q>.+)$",
      lambda m: actions.play_music(_q(m.group("q")), SERVICES[m.group("svc")])),
     (r"^(?P<verb>mets|joue|lance|ecoute|cherche)( moi)? (?P<q>.+?)( (sur|avec|dans|via) (?P<svc>youtube music|yt music|youtube|spotify|deezer))?$",
@@ -508,6 +521,7 @@ def _power(m):
 def _close(name):
     """« Ferme Discord » : seulement une appli connue (sinon l'IA comprend mieux la phrase)."""
     name = re.sub(r"^(l'appli |l'application |le logiciel |le programme |le jeu )", "", name).strip()
+    name = re.sub(r" (aussi|egalement|maintenant|tout de suite|vite)$", "", name)  # « ferme Steam aussi »
     if not _is_app(name):
         return None
     if name in getattr(actions, "WEB_APPS", {}):  # un site (YouTube, Netflix…) : son onglet, jamais tout le navigateur
@@ -539,9 +553,17 @@ VOICE_FORGET = re.compile(r"^(oublier?|effacer?|supprimer?|desactiver?|reinitial
                           r"la reconnaissance (de|de ma) voix)$")
 
 
+VOICE_TRAIN = re.compile(r"^(?:(?:entraine|entrainer|exerce)(?: toi)?(?: a| sur| avec)?(?: ma| la)? (?:voix|me comprendre|parole)|"
+                         r"apprends?(?: a)? (?:me comprendre|ma facon de parler|a mieux me comprendre|comment je parle)|"
+                         r"apprends? a mieux me comprendre|analyse ma (?:voix|facon de parler)|"
+                         r"(?:lance |fais |on fait |commence )?(?:l'|un |mon )?entrainement(?: vocal| de (?:la |ma )?voix| a ma voix)?)$")
+
+
 def voice_command(text: str):
-    """« apprends ma voix » -> "learn", « oublie ma voix » -> "forget", sinon None."""
+    """« apprends ma voix » -> "learn", « entraîne-toi à ma voix » -> "train", « oublie ma voix » -> "forget", sinon None."""
     t = clean(text)
+    if VOICE_TRAIN.match(t):
+        return "train"
     if VOICE_LEARN.match(t):
         return "learn"
     if VOICE_FORGET.match(t):
@@ -561,6 +583,16 @@ def _is_app(name: str) -> bool:
     find = getattr(actions, "_find_app", None)
     try:
         return bool(find and find(name)[1])
+    except Exception:
+        return False
+
+
+def _app_like(name: str) -> bool:
+    if _is_app(name):
+        return True
+    try:
+        from . import comprendre
+        return bool(comprendre.name_like(name))
     except Exception:
         return False
 
@@ -585,9 +617,18 @@ def _q(q: str) -> str:
     return re.sub(r"^(du |de la |des |de l'|de |d')", "", q).strip()
 
 
+SONG = re.compile(r"^(?:la |le |une |un |cette |ma |mon )?(?:musique|chanson|son|titre|morceau|clip)s? (?:de |d'|du |qui s'appelle )?(?P<q>.{2,})$")
+
+
 def _music(m):
     raw = re.sub(r" (au hasard|aleatoirement|n'importe laquelle)$", "", m.group("q").strip())  # « mets PNL au hasard »
     svc = m.group("svc")
+    level = re.match(r"^(?:le |la )?(?:a|au|sur) (\d{1,3})(?: ?%| pour ?cent)?$", raw)
+    if level:  # « mets-le à 50 » (journal du 27/12 : « le a 50 » cherché comme une musique)
+        return actions.set_volume(int(level.group(1)))
+    app = re.match(r"^(?:l'|le |la |mon |une |un )?(?:app|appli|application|jeu|logiciel|programme)\b(?: de| d')? (?P<n>.+)$", raw)
+    if app and not svc and m.group("verb") in ("lance", "mets", "joue"):
+        return _open(app.group("n"))  # « lance l'app Discord », « lance le jeu Roblox » : jamais une musique
     if svc:  # « lance PNL sur YouTube Music » : forcément de la musique
         return actions.play_music(_q(raw), SERVICES[svc])
     if re.match(r"(ca|cela|ceci|le tout|tout ca)\b", raw) or re.search(
@@ -600,8 +641,32 @@ def _music(m):
         return _open(raw)  # « mets Netflix » = ouvrir Netflix, pas chercher « netflix » sur YouTube
     if m.group("verb") == "lance" and re.match(r"(le |la )?(dernier|derniere|nouveau|nouvelle) (titre|son|morceau|chanson|single|clip) d", raw):
         return actions.play_music(_q(raw), config.load().get("music_service", "youtube"))
+    song = SONG.match(raw)
+    if song and m.group("verb") in ("lance", "mets", "joue") and song.group("q").split()[0] not in ("de", "suivante", "precedente"):
+        return actions.play_music(song.group("q"), config.load().get("music_service", "youtube"))
+    from . import comprendre
+    ctl = comprendre.control(m.string)  # « mets le volum à 50 », « mets paus » : un réglage mal écrit, pas une musique
+    if ctl:
+        res = _rules(ctl, music=False)
+        if res is not None:
+            return res
+        raw = re.sub(r"^\w+ (?:moi )?", "", ctl)  # « lance la musike baignée de PNL »
+        song = song or SONG.match(raw)
+        if song:
+            return actions.play_music(song.group("q"), config.load().get("music_service", "youtube"))
     if m.group("verb") in ("lance", "ecoute", "cherche") and _is_app(raw):
         return None  # « lance Discord » = ouvrir l'appli
+    if m.group("verb") in ("lance", "joue") and not actions.is_music_phrase(raw):
+        from . import jeux
+        two = re.split(r" et (?:la |le |l'|les )?(?:lence|lens|lanse|lanc\w*)? ?", raw)  # « lance Discord et lence Roblox »
+        if len(two) == 2 and all(comprendre.name_like(x) for x in two):
+            return " ".join(_open(comprendre.name_like(x)) or "" for x in two).strip() or None
+        game = re.sub(r"^(?:a |au |aux )", "", raw)
+        if jeux.is_known(game):
+            return _open(game)  # « lance Call of Duty », « joue à GTA » : un jeu, même mal reconnu par la liste des applis
+        near = comprendre.name_like(raw)  # « lance spotifaille », « lance disqorde »
+        if near and near not in ("youtube", "youtube music"):
+            return _open(near)
     if m.group("verb") != "ecoute" and not actions.is_music_phrase(raw):
         front = getattr(actions, "video_front", lambda: None)()
         if front:  # « lance les Simpsons » avec Disney+ devant : la série, pas une musique
@@ -669,6 +734,11 @@ def route(text: str):
     if d:  # dictée : le texte est tapé tel que dit (accents, majuscules, ponctuation)
         return actions.type_text(d.group(1).strip())
     t = clean(text)
+    try:  # corrections apprises pour CETTE personne (« la c'est » -> « lance »)
+        from . import comprendre
+        t = comprendre.fix_dates(comprendre.apply_learned(t))
+    except Exception:
+        pass
     try:
         from . import macros
         steps = macros.match(t)
@@ -748,19 +818,81 @@ def route(text: str):
         logging.getLogger("jarvis").exception("trajet")
     if re.search(r"\b(son|volume|luminosite|lumiere)\b", t):  # « au maximum », « à fond » = 100
         t = re.sub(r"\b(au maximum|au maxi|au max|a fond|a donf|a cent pour cent)\b", "a 100", t)
+    try:  # appli Discord : « rejoins la vocale 1 sur Lunaria », « démute-moi »
+        from . import discord_app
+        res = discord_app.handle(t)
+        if res is not None:
+            return res
+    except Exception:
+        import logging
+        logging.getLogger("jarvis").exception("discord")
+    res = _do(t)
+    if res is not None:
+        return res
+    return _repair(t)
+
+
+def _do(t):
+    """Un ou plusieurs ordres connus, sinon None."""
     multi = _multi(t)  # « mets le volume à 100 et la luminosité à 100 » : chaque ordre est fait
-    if multi is not None:
-        return multi
-    return _rules(t)
+    return multi if multi is not None else _rules(t)
 
 
-def _rules(t):
+def _sure(cand):
+    """Phrase devinée : seulement un réglage connu, une appli / un jeu reconnu ou une demande qui dit « musique ». Jamais
+    « mets <n'importe quoi> » : « là c'est bon, t'as vu » (discussion) lançait une musique appelée « bon t'as vu »."""
+    from . import comprendre
+    res = _rules(cand, music=False)
+    m = re.match(r"^(lance|ouvre|mets|joue|ferme|allume|rallume|relance) (.+)$", cand)
+    if res is not None or not m:
+        return res
+    verb, rest = m.groups()
+    song = SONG.match(rest)
+    if song and verb in ("lance", "mets", "joue") and re.match(r"^(?:la |une |le |un )?(?:musique|chanson|titre|morceau)s? ", rest):
+        return actions.play_music(song.group("q"), config.load().get("music_service", "youtube"))
+    svc = re.match(r"^(?P<q>.+?) (?:sur|avec|dans) (?P<s>youtube music|youtube|spotify|deezer)$", rest)
+    if svc and verb != "ferme":
+        return actions.play_music(_q(svc.group("q")), SERVICES[svc.group("s")])
+    names = [comprendre.name_like(re.sub(r"^(?:lance|ouvre|ferme) ", "", x)) for x in re.split(r" et (?:le |la )?", rest)]
+    if len(names) > 3 or not all(names):
+        return None
+    out = [(_close(n) if verb == "ferme" else _open(n)) for n in names]
+    return " ".join(x for x in out if x) or None
+
+
+def _repair(t):
+    """Rien de reconnu tel quel : la phrase est relue PAR LE SON (fautes, mots mal entendus, dyslexie), sans IA."""
+    if not config.load().get("fix_mistakes", True) or len(t.split()) > 14:
+        return None
+    import logging
+    log = logging.getLogger("jarvis")
+    try:
+        from . import comprendre, discord_app
+        for cand in comprendre.repair(t):
+            res = discord_app.handle(cand)
+            if res is None:
+                res = _sure(cand)
+            if res is not None:
+                log.info("compris malgré les fautes : « %s » -> « %s »", t if config.load().get("log_utterances") else "…", cand)
+                return res
+    except Exception:
+        log.exception("phrase avec des fautes")
+    return None
+
+
+def _rules(t, music=True):
+    """Première règle qui répond. music=False : sans la règle générale « mets / lance <n'importe quoi> » (musique) ni les
+    règles qui suivent (ouvrir une appli ou un fichier de ce nom)."""
     for pat, fn in RULES:
+        if not music and isinstance(pat, str) and pat.startswith("^(?P<verb>mets|joue"):
+            return None
         m = re.search(pat, t)
         if m:
             try:
                 res = fn(m)
             except Exception:
+                import logging
+                logging.getLogger("jarvis").exception("règle du routeur")
                 res = None
             if res is not None:
                 return res
@@ -791,8 +923,10 @@ def _multi(t):
     value = re.search(r"\b(a|au|sur) \d{1,3}\b", parts[0])
     fixed = [parts[0]]
     for p in parts[1:]:
-        if verb in MULTI_VERBS and re.match(r"(la|le|les|l'|du|de la|des|mon|ma|mes) ", p):
+        if verb in MULTI_VERBS and re.match(r"(?:(?:la|le|les|du|de la|des|mon|ma|mes) |l')", p):
             p = f"{verb} {p}"
+        elif verb in ("ouvre", "lance", "ferme", "demarre") and p.split()[0] not in MULTI_VERBS and _app_like(p):
+            p = f"{verb} {p}"  # « lance Discord et Roblox » (journal du 28/12 : cherché comme UNE musique)
         if re.search(r"\b(aussi|pareil|egalement)$", p) and value and not re.search(r"\d", p):
             p = re.sub(r"\s*\b(aussi|pareil|egalement)$", "", p) + " " + value.group(0)
         fixed.append(p)

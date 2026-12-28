@@ -39,6 +39,7 @@ LINES = [
 ]
 _lock = threading.Lock()
 _cache = {}
+LAST = {"score": None}  # ressemblance de la dernière phrase (None = pas de voix apprise)
 
 
 # ------------------------------------------------------------------ modèle
@@ -207,6 +208,7 @@ def is_owner(pcm, threshold=None) -> bool:
     thr = THRESHOLD if threshold is None else float(threshold)
     try:
         s = score(pcm)
+        LAST["score"] = s
     except Exception as e:  # un modèle cassé ne doit jamais rendre Jarvis sourd
         log.warning("reconnaissance de voix en erreur : %s", e)
         return True

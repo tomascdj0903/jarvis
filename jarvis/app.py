@@ -22,7 +22,7 @@ _feedback.install()  # mémorise les dernières actions, pour comprendre un « t
 log = logging.getLogger("jarvis")
 
 STARTUP_LNK = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup\Jarvis.lnk"
-from .util import is_yes, has_wake_word, strip_wake_word, only_wake_word, _privacy, session_locked  # noqa
+from .util import is_yes, is_no, has_wake_word, strip_wake_word, only_wake_word, _privacy, session_locked  # noqa
 
 
 # ---------- Écran de démarrage ----------
@@ -257,7 +257,7 @@ class Jarvis:
         vc = voice_command(text)
         follow_up = False
         if vc:
-            reply = self.learn_voice() if vc == "learn" else self.forget_voice()
+            reply = {"learn": self.learn_voice, "train": self.train_voice}.get(vc, self.forget_voice)()
         else:
             from . import revision
             if revision.QUIZ.active() or revision.is_start(text) or revision.is_list(text):
@@ -297,6 +297,16 @@ class Jarvis:
             follow_up = not typed and self.cfg.get("conversation_mode", True) and (
                 reply.rstrip().endswith("?") or not any(k in reply.lower() for k in (
                     "lancé", "ouvert", "se lance", "fermé", "réglé", "lecture", "pause", "minuteur")))
+            if getattr(self, "_suite", False) and not reply.rstrip().endswith("?"):
+                # on écoutait la suite sans « Hey Jarvis » : c'est peut-être une discussion avec des amis (26/12 : Jarvis a
+                # répondu à 12 phrases de Nico qui parlait à quelqu'un d'autre). Pas compris -> il se tait.
+                follow_up = False
+                if reply.startswith("Je n'ai rien pu faire"):
+                    log.info("suite de conversation pas comprise : silence")
+                    if stream:
+                        stream.finish("")
+                    self.hud.set("idle")
+                    return False
         else:
             log.info("routeur local")
             try:  # l'IA voit aussi ce que le routeur a fait (« tu as oublié la luminosité » juste après)
@@ -369,6 +379,7 @@ class Jarvis:
         if not getattr(self, "brain", None):
             self.hud.notify("Jarvis démarre encore, réessayez dans quelques secondes.", 5)
             return
+        self._suite = False
         self._ctx.typed = True  # confirmations par boutons (pas par le micro)
         try:
             log.info("USER (écrit): %s", _privacy(text, self.cfg))
@@ -715,6 +726,13 @@ class Jarvis:
         self.voice.beep()
         ans = self.voice.listen(owner_only=True).lower()
         ok = is_yes(ans) and not self.voice.rejected  # une autre voix ne peut pas confirmer
+        if not ok and not self.voice.rejected and not is_no(ans):
+            # rien entendu, ou réponse pas claire (« éteins le PC », 27/12 : deux « oui » perdus) : on redemande une fois
+            log.info("CONFIRM: pas compris (%s), je redemande", _privacy(ans, self.cfg) or "silence")
+            self.say("Je n'ai pas bien entendu : oui ou non ?")
+            self.voice.beep()
+            ans = self.voice.listen(owner_only=True).lower()
+            ok = is_yes(ans) and not self.voice.rejected
         log.info("CONFIRM: %s%s", "oui" if ok else "non", " (voix non reconnue)" if self.voice.rejected else "")
         return ok
 
@@ -746,9 +764,72 @@ class Jarvis:
         log.info("voix du propriétaire apprise (%d extraits)", n)
         return "C'est fait : désormais je n'obéis qu'à votre voix. Dites « oublie ma voix » pour revenir en arrière."
 
+    def train_voice(self) -> str:
+        """« Entraîne-toi à ma voix » : 5 « Hey Jarvis » et 10 phrases à répéter, rien à lire (voir entrainement.py)."""
+        import time as _t
+        from . import actions as _a, arret, entrainement, musique, stt_local, voiceid, wake
+        if getattr(self, "voice", None) is None:
+            return "Il me faut un micro pour cet entraînement."
+        lang = self.cfg.get("language", "fr")
+
+        def record():
+            self.voice.beep()
+            _t.sleep(0.2)
+            self.hud.set("listening", 0, "")
+            return self.voice.record_pcm(max_s=8.0, start_timeout=6.0)
+
+        def write(pcm):
+            try:
+                return wake.write_down(pcm, lang)
+            except Exception as e:
+                log.warning("entraînement : %s", e)
+                return ""
+
+        def show(t):
+            self.hud.set("speaking", 0, t)
+
+        def learn_wake(clips):
+            from . import reveil_perso
+            w = self.voice.wake
+            if getattr(w, "kind", "") != "oww" or "jarvis" not in w.name.lower():
+                return 0
+            return reveil_perso.learn(w.oww, clips)
+        games = [k.title() for k, _ in (_a.games() or [])][:2]
+        apps = (games + [a for a in type(self.voice).used_apps() if a.lower() not in (g.lower() for g in games)])[:3]
+        voiced = voiceid.active() and voiceid.ready()
+        msg = entrainement.run(self.say, record, self.voice.transcribe, write, apps, list(reversed(musique.past_requests()))[:2],
+                               voiceid.enroll if voiced else None, arret.STOP.is_set, show, learn_wake)
+        if getattr(self.voice.wake, "kind", "") == "oww":
+            self.voice.wake.load_mine()
+        self.voice.ear = wake.second_ear(self.cfg)  # les nouvelles formes servent tout de suite
+        type(self.voice)._vocab_cache = (0.0, "")
+        return msg
+
+    def train_from_settings(self) -> str:
+        """Bouton des Réglages : l'entraînement démarre dans la boucle d'écoute (le micro n'est ouvert qu'une fois)."""
+        if getattr(self, "voice", None) is None:
+            return "Micro indisponible : vérifie-le d'abord."
+        self._train_asked = True
+        self.voice.trigger.set()
+        return "C'est parti : écoute Jarvis et répète après lui (3 minutes, rien à lire)."
+
+    @staticmethod
+    def _owner_sure() -> bool:
+        """La voix apprise du propriétaire vient d'être reconnue nettement (pas juste au-dessus du seuil)."""
+        try:
+            from . import voiceid
+            return voiceid.active() and (voiceid.LAST["score"] or 0) >= 0.45
+        except Exception:
+            return False
+
     def forget_voice(self) -> str:
         from . import voiceid
-        if voiceid.forget():
+        from . import reveil_perso
+        mine = reveil_perso.forget()
+        (config.APP_DIR / "voix_profil.json").unlink(missing_ok=True)
+        if mine and getattr(getattr(self, "voice", None), "wake", None) is not None:
+            self.voice.wake.mine = None
+        if voiceid.forget() or mine:
             log.info("empreinte vocale supprimée")
             return "C'est oublié : j'écoute de nouveau tout le monde."
         return "Je n'avais pas encore appris votre voix."
@@ -863,7 +944,16 @@ class Jarvis:
                 else:
                     how = self.voice.wait_for_wake()
                 score = self.voice.last_score
-                log.info("réveil: %s (score %.2f)", how, score)
+                log.info("réveil: %s (score %.2f%s)", how, score, ", deuxième oreille" if getattr(self.voice, "trusted", False) else "")
+                if getattr(self, "_train_asked", False):
+                    self._train_asked = False
+                    try:
+                        self.voice.stream.stop(); self.voice.stream.close()
+                    except Exception:
+                        pass
+                    self.voice.stream = None
+                    self.say(self.train_voice())
+                    continue
                 follow_up = False
                 ducked = self._duck() if self.cfg.get("duck_music", True) else False
                 self.voice.beep()
@@ -885,8 +975,12 @@ class Jarvis:
                 fails, announced = 0, False
                 if how == "wake" and self.voice.needs_verify:
                     from .router import looks_like_command
-                    if not has_wake_word(text) and not looks_like_command(text):
-                        log.info("réveil incertain rejeté (pas de « Jarvis » entendu)")
+                    # rejeté seulement si RIEN ne confirme : ni la deuxième oreille, ni le mot, ni une commande, ni la voix
+                    # du propriétaire bien reconnue après un réveil correct (28/12 : Nico était reconnu à 0,50-0,57 et ses
+                    # phrases étaient quand même jetées)
+                    if not (getattr(self.voice, "trusted", False) or has_wake_word(text) or looks_like_command(text)
+                            or (score >= 0.3 and self._owner_sure() and len(text.split()) >= 2)):
+                        log.info("réveil incertain rejeté (pas de « Jarvis » entendu) : %s", _privacy(text, self.cfg))
                         self.hud.set("idle")
                         continue
                 if only_wake_word(text):  # juste « Hey Jarvis » : il répond et écoute la suite, sans l'IA
@@ -900,6 +994,7 @@ class Jarvis:
                     self.hud.set("idle")
                     self.hud.notify("Je n'ai rien entendu.", 3)
                     continue
+                self._suite = how == "suite"
                 follow_up = self.process(text)
             except Exception as e:
                 import time as _t
@@ -1039,6 +1134,7 @@ class Jarvis:
             "macros": lambda: (__import__("jarvis.macros", fromlist=["load"]).load(),
                                os.startfile(str(config.APP_DIR / "macros.json"))),
             "journal": lambda: logs(None, None),
+            "train": self.train_from_settings,
             "rollback": lambda: self.root.after(0, self._rollback),
             "uninstall": lambda: self.root.after(0, self._uninstall),
         })
@@ -1277,7 +1373,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered", "sons", "navigateur", "recherche", "surveille", "notifs", "traduction")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered", "sons", "navigateur", "recherche", "surveille", "notifs", "traduction", "jeux", "spotify", "discord_app", "comprendre", "entrainement", "reveil_perso", "reveil_moyenne")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()
@@ -1378,6 +1474,10 @@ def main():
     if len(sys.argv) >= 4 and sys.argv[1] == "--uilocate":  # mode Guide : où est l'élément (sans cliquer)
         from .uiclick import locate_cli
         locate_cli(sys.argv[2], " ".join(sys.argv[3:]))
+        return
+    if len(sys.argv) >= 4 and sys.argv[1] == "--uimod":  # Spotify (bouton Lire), appli Discord (vocal, micro)
+        from .uiclick import mod_cli
+        mod_cli(sys.argv[2], " ".join(sys.argv[3:]))
         return
     if len(sys.argv) >= 4 and sys.argv[1] in ("--uiread", "--uifill"):  # navigateur : lire la page / remplir un champ
         from . import navigateur

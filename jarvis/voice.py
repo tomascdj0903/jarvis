@@ -39,6 +39,8 @@ class Voice:
         self.stop_speech = threading.Event()
         self.load_wake()
         self.stop_words = None  # « stop » pendant la parole : prêt quelques secondes après le démarrage
+        self.ear = None  # deuxième oreille pour « Hey Jarvis » : prête en même temps
+        self.trusted = False  # le dernier réveil est sûr : la phrase n'est jamais rejetée
         threading.Thread(target=self._load_stop_words, daemon=True).start()
 
     on_notice = None  # fonction(texte) : prévenir à l'écran (mot de réveil impossible…)
@@ -73,8 +75,14 @@ class Voice:
         self.wake.reset()
         self.trigger.clear()
         self.stream = self._open(); self.stream.start()
-        ring = collections.deque(maxlen=int(self.wake.preroll_s * RATE / CHUNK))
+        ring = collections.deque(maxlen=int(max(self.wake.preroll_s, 3.0) * RATE / CHUNK))
         n, hot, k = 0, 0, 0
+        self.trusted = False
+        if getattr(self.wake, "mine", None):  # réglé sur sa voix : plus besoin d'un détecteur général trop sensible
+            thr = max(thr, 0.35)
+        ear = getattr(self, "ear", None) if getattr(self.wake, "kind", "") == "oww" and "jarvis" in self.wake.name.lower() else None
+        if ear:
+            ear.reset()
         thr = self.cfg["wake_threshold"]
         while True:
             data, _ = self.stream.read(CHUNK)
@@ -85,7 +93,8 @@ class Voice:
                 try:
                     self.load_wake()
                     self.wake.reset()
-                    ring = collections.deque(ring, maxlen=int(self.wake.preroll_s * RATE / CHUNK))
+                    ring = collections.deque(ring, maxlen=int(max(self.wake.preroll_s, 3.0) * RATE / CHUNK))
+                    ear = None
                     log.info("mot de réveil changé : « %s »", self.wake.name)
                 except Exception:
                     log.exception("mot de réveil")
@@ -104,11 +113,22 @@ class Voice:
                 self.on_state("idle", min(1.0, lvl / 3000))
             # déclenche sur un pic franc OU sur deux trames moyennement sûres d'affilée
             hot = hot + 1 if score >= thr * 0.6 else 0
+            heard = ear.feed(data[:, 0], lvl, self.noise) if ear else ""
+            if getattr(self.wake, "mine_hit", False):
+                heard = "sure"
+                log.info("« Hey Jarvis » reconnu : c'est ta façon de le dire")
+            if heard:
+                # « Hey Jarvis » écrit par la deuxième oreille : réveil sûr, même si la 1re note est basse (accent français)
+                self.last_score = max(self.last_score, 0.99 if heard == "sure" else 0.6)
+                self.trusted, self.needs_verify = True, True  # (needs_verify : la phrase déjà commencée est gardée)
+                self.preroll = list(ring)
+                self.preroll_command = False
+                return "wake"
             if score >= thr or hot >= 2:
                 peak = max(score, self.last_score)
                 # réveil incertain : on garde le mot de réveil dans l'audio pour le vérifier à la transcription
                 self.needs_verify = self.wake.verify or peak < max(0.5, thr * 2)
-                self.preroll = list(ring) if self.needs_verify else []
+                self.preroll = list(ring)[-int(self.wake.preroll_s * RATE / CHUNK):] if self.needs_verify else []
                 self.preroll_command = self.wake.command_said  # phrase déjà dite : on n'attend que le silence
                 return "wake"
 
@@ -211,7 +231,7 @@ class Voice:
     PROMPT = ("Jarvis, lance, mets, joue, ouvre, ferme, YouTube, YouTube Music, Spotify, Deezer, Discord, Chrome, "
               "musique suivante, volume.")
 
-    VOCAB_MAX, VOCAB_CHARS = 20, 300  # SES mots ajoutés au vocabulaire (Whisper : ~224 tokens), voir personal_words
+    VOCAB_MAX, VOCAB_CHARS = 26, 380  # SES mots ajoutés au vocabulaire (Whisper : ~224 tokens), voir personal_words
     _vocab_cache = (0.0, "")
 
     @classmethod
@@ -228,7 +248,13 @@ class Voice:
         if apps is None:
             apps = cls.used_apps() if cfg is not None else []
         own = list(apps)[:5]
+        mine = [w.strip() for w in re.split(r"[,;\n]+", str((cfg or {}).get("my_words") or "")) if w.strip()][:12]
         if cfg:
+            try:
+                from . import actions
+                own += [k for k, _ in (actions.games() or [])][:4]  # ses jeux installés
+            except Exception:
+                pass
             try:
                 from . import trajet
                 own += [name for name, _addr in trajet.others(cfg).values()][:4]
@@ -239,7 +265,7 @@ class Voice:
                 own.append(name)
         music = list(reversed(past))  # les plus récentes d'abord
         out = []
-        for item in music[:10] + own + music[10:]:
+        for item in mine + music[:10] + own + music[10:]:
             item = " ".join(re.sub(r"[,;]+", " ", str(item)).split())[:40]
             if not item or item.lower() in (x.lower() for x in out):
                 continue
@@ -387,6 +413,9 @@ class Voice:
         """« stop » pendant la parole : détecteur Vosk chargé en arrière-plan (petit modèle téléchargé une fois)."""
         from . import wake
         self.stop_words = wake.stop_words(self.cfg)
+        self.ear = wake.second_ear(self.cfg)
+        if self.ear:
+            log.info("deuxième oreille : prête%s", " (réglée sur ta voix)" if self.ear.forms else "")
 
     def _barge_in(self):
         """Pendant que Jarvis parle : le mot de réveil (« Hey Jarvis », openWakeWord) le coupe et il écoute la suite ;

@@ -99,3 +99,65 @@ try:
     print("TUILES FAÇON YOUTUBE MUSIC : OK")
 finally:
     proc.kill()
+
+# ---------- Spotify et Discord (journaux de Nico, 28/12) : pages avec les MÊMES noms de boutons que les vraies applis ----------
+from jarvis import discord_app, spotify  # noqa: E402
+
+
+def appli(title, body):
+    f = d / f"{title.split()[0]}.html"
+    f.write_text(f"<!doctype html><html lang=fr><head><meta charset=utf-8><title>{title}</title></head><body>{body}</body></html>",
+                 encoding="utf-8")
+    p = subprocess.Popen([chrome, f"--app={f.as_uri()}", f"--user-data-dir={d / title.split()[0]}", "--no-first-run",
+                          "--no-default-browser-check", "--window-size=900,700"])
+    for _ in range(80):
+        h = window(title)
+        if h:
+            time.sleep(1.5)
+            return p, h
+        time.sleep(0.5)
+    raise AssertionError(f"fenêtre {title} introuvable")
+
+
+def titre(h):
+    b = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(h, b, 256)
+    return b.value
+
+
+def bouton(nom, effet, extra=""):
+    return f'<button aria-label="{nom}" {extra} onclick="document.title=\'{effet}\'">▶</button>'
+
+
+# la barre du bas (« Lecture ») relancerait l'ANCIENNE musique : elle ne doit jamais être choisie
+p1, h1 = appli("Spotify Test", "<h2>Meilleur résultat</h2>" + bouton("Lire Béné de PNL", "JOUE Bene")
+               + "".join(bouton(f"Lire {t} de {a}", f"JOUE {t}") for t, a in (("Au DD", "PNL"), ("Béné (Remix)", "DJ Autre"), ("Da", "PNL")))
+               + "<footer>" + bouton("Lecture", "ANCIENNE") + "</footer>")
+try:
+    r = uiclick._run("uimod", __import__("json").dumps({"m": "spotify", "f": "play_cli", "a": {"hwnd": h1, "title": "Béné", "artist": "PNL"}}), 25)
+    time.sleep(0.8)
+    print("Spotify :", r, "| titre :", titre(h1))
+    assert titre(h1) == "JOUE Bene", (r, titre(h1))
+    print("SPOTIFY, LE BON BOUTON LIRE : OK")
+finally:
+    p1.kill()
+
+p2, h2 = appli("Discord Test", '<ul role="tree"><li role="treeitem" tabindex="0" aria-label="Les Potes">P</li>'
+               '<li role="treeitem" tabindex="0" aria-label="⋆⁺‧₊☽ Lunaria ☾₊‧⁺⋆" onclick="document.getElementById(\'s\').hidden=false">L</li></ul>'
+               '<div id="s" hidden><a href="#" role="button" aria-label="Vocal 1 (salon vocal), 0 utilisateur" onclick="document.title=\'VOCAL 1\';return false">1</a> '
+               '<a href="#" role="button" aria-label="Vocal 2 (salon vocal)" onclick="document.title=\'VOCAL 2\';return false">2</a></div>'
+               + bouton("Rendre muet", "MUET"))
+try:
+    call = lambda f, a: uiclick._run("uimod", __import__("json").dumps({"m": "discord_app", "f": f, "a": a}), 25)
+    msg = discord_app.join("vocal une", "l'unarrière", call=call, ready=lambda: h2)  # tel que transcrit chez Nico
+    time.sleep(0.8)
+    print("Discord :", msg, "| titre :", titre(h2))
+    assert titre(h2) == "VOCAL 1" and "Lunaria" in msg, (msg, titre(h2))
+    assert "Je ne trouve pas le serveur" in discord_app.join("vocal 1", "Kaamelott", call=call, ready=lambda: h2)
+    msg = discord_app.press("mute", call=call, ready=lambda: h2)
+    time.sleep(0.8)
+    print("Discord :", msg, "| titre :", titre(h2))
+    assert titre(h2) == "MUET" and "coupé" in msg, (msg, titre(h2))
+    print("DISCORD, SERVEUR + SALON VOCAL + MICRO : OK")
+finally:
+    p2.kill()
