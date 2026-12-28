@@ -12,7 +12,7 @@ import threading
 import unicodedata
 import uuid
 
-from . import config
+from . import annuler, config
 
 log = logging.getLogger("jarvis")
 FILE = config.APP_DIR / "taches.json"
@@ -42,15 +42,11 @@ def _norm(t: str) -> str:
 
 # ---------------------------------------------------------------- stockage
 def load():
-    try:
-        items = json.loads(FILE.read_text(encoding="utf-8"))
-        return items if isinstance(items, list) else []
-    except Exception:
-        return []
+    return config.read_json(FILE, list, list, lambda i: isinstance(i, dict) and {"id", "days", "time", "action"} <= set(i))
 
 
 def _save(items):
-    FILE.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
+    config.write_json(FILE, items)
 
 
 # ---------------------------------------------------------------- compréhension
@@ -199,6 +195,7 @@ def add(task, now=None) -> str:
                                            and i.get("detail") == item["detail"])]  # pas de doublon
         items.append(item)
         _save(items)
+    annuler.push(f"la tâche « {describe(item)} »", lambda: _save([i for i in load() if i["id"] != item["id"]]))
     extra = " Je préviens deux minutes avant : dites « annule l'arrêt » pour l'empêcher." if item["action"] in (
         "shutdown", "restart") else (" Je préviens une minute avant." if item["action"] == "sleep" else "")
     return f"C'est programmé : {describe(item)}.{extra}"
@@ -211,7 +208,7 @@ def list_text() -> str:
     return "Vos tâches : " + " ; ".join(describe(i) for i in items[:6]) + "."
 
 
-def remove(text: str) -> str:
+def remove(text: str, confirm=None) -> str:
     """« supprime la tâche de 22h », « annule la tâche éteindre », « supprime toutes mes tâches »."""
     t = re.sub(r"\b(de|d'|d) (\d)", r"a \2", _norm(text))  # « la tâche de 22h » -> « à 22h »
     items = load()
@@ -238,8 +235,11 @@ def remove(text: str) -> str:
         if len(gone) > 1 and not hm and kind not in LABELS:
             return "Plusieurs tâches correspondent, précisez l'heure. " + list_text()
         keep = [i for i in items if i not in gone]
+    if not keep and len(items) > 1 and confirm and not confirm(f"Je supprime tes {len(items)} tâches ?"):
+        return "D'accord, je les garde."
     with _lock:
         _save(keep)
+    annuler.push("la suppression de tâches", lambda: _save(items))
     n = len(items) - len(keep)
     return "Toutes vos tâches sont supprimées." if not keep and n > 1 else (
         f"Tâche supprimée." if n == 1 else f"{n} tâches supprimées.")
@@ -259,7 +259,7 @@ def handle(text: str, confirm=None):
                  r"^qu'est ce qui est programme$|^j'ai des taches( programmees)?$", t):
         return list_text()
     if re.search(r"^(supprime|efface|annule|enleve|retire)( la| les| ma| mes| toutes mes| toutes les)? (taches?|programmations?)\b", t):
-        return remove(t)
+        return remove(t, confirm)
     if _RECUR.search(t) and re.search(r"^(arrete|cesse|ne|n')\b|\bplus\b", t):  # « n'éteins plus l'ordi le soir »
         return remove(re.sub(r"^(arrete|cesse) (de |d')|^(ne |n')|\bplus\b", " ", t))
     task = parse(t)
@@ -288,12 +288,16 @@ def due(now=None):
         items = load()
         changed = False
         for i in items:
-            if now.weekday() not in i["days"] or i.get("last_run") == now.date().isoformat():
-                continue
             h, m = (int(x) for x in i["time"].split(":"))
-            start = dt.datetime.combine(now.date(), dt.time(h, m))
+            # le jour où elle devait partir : à 0 h 02, une tâche de 23 h 55 est celle d'HIER
+            day = (now - dt.timedelta(minutes=WINDOW_MIN)).date()
+            if dt.datetime.combine(now.date(), dt.time(h, m)) <= now:
+                day = now.date()
+            if day.weekday() not in i["days"] or i.get("last_run") == day.isoformat():
+                continue
+            start = dt.datetime.combine(day, dt.time(h, m))
             if start <= now < start + dt.timedelta(minutes=WINDOW_MIN):
-                i["last_run"] = now.date().isoformat()
+                i["last_run"] = day.isoformat()
                 out.append(dict(i))
                 changed = True
         if changed:
@@ -316,7 +320,11 @@ def run(task, say, notify):
     a = task["action"]
     log.info("tâche programmée : %s", describe(task))
     if a in ("shutdown", "restart"):
-        actions.system(a, delay=SHUTDOWN_DELAY)  # d'abord l'action Windows (annulable), puis la parole
+        res = str(actions.system(a, delay=SHUTDOWN_DELAY))  # d'abord l'action Windows (annulable), puis la parole
+        if res.startswith("Je n'ai pas"):
+            say(res)
+            return
+        annuler.plan(a, SHUTDOWN_DELAY)
         msg = (f"Il est {say_time(task['time'])} : j'{'éteins' if a == 'shutdown' else 'redémarre'} l'ordinateur "
                "dans deux minutes. Dites « annule l'arrêt » pour l'empêcher.")
         notify(msg, SHUTDOWN_DELAY)
@@ -327,6 +335,7 @@ def run(task, say, notify):
         tm.daemon = True
         _pending["sleep"] = tm
         tm.start()
+        annuler.plan(a, SLEEP_DELAY)
         msg = "Je mets l'ordinateur en veille dans une minute. Dites « annule l'arrêt » pour l'empêcher."
         notify(msg, SLEEP_DELAY)
         say(msg)

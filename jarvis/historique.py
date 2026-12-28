@@ -27,11 +27,35 @@ def add(request: str, reply: str, source="voix", cfg=None, when=None):
         return
     item = {"t": (when or dt.datetime.now()).isoformat(timespec="seconds"), "src": source,
             "req": privacy.redact(str(request or "")[:120], cfg), "rep": privacy.redact(str(reply or "")[:200], cfg)}
+    with _lock:  # ajouté à la fin (une coupure n'abîme que cette ligne) ; vieux échanges retirés une fois par jour
+        FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+        if _purged["day"] != (str(FILE), dt.date.today()):
+            _purged["day"] = (str(FILE), dt.date.today())
+            cut = (dt.datetime.now() - dt.timedelta(days=KEEP_DAYS)).isoformat()
+            _write([l for l in _read_lines() if l.get("t", "") >= cut])
+
+
+_purged = {"day": None}
+
+
+def _write(lines):
+    config.write_text(FILE, "".join(json.dumps(l, ensure_ascii=False) + "\n" for l in lines), backup=False)
+
+
+def purge(words) -> int:
+    """« Oublie que… » : retire les échanges qui contiennent TOUS ces mots. Renvoie le nombre retiré."""
+    from .dates import flat
+    words = [flat(w) for w in words if w]
+    if not words:
+        return 0
     with _lock:
         lines = _read_lines()
-        cut = (dt.datetime.now() - dt.timedelta(days=KEEP_DAYS)).isoformat()
-        lines = [l for l in lines if l.get("t", "") >= cut] + [item]
-        FILE.write_text("\n".join(json.dumps(l, ensure_ascii=False) for l in lines) + "\n", encoding="utf-8")
+        keep = [l for l in lines if not all(w in flat(f"{l.get('req', '')} {l.get('rep', '')}") for w in words)]
+        if len(keep) < len(lines):
+            _write(keep)
+        return len(lines) - len(keep)
 
 
 def _read_lines():
@@ -56,7 +80,9 @@ def last_exchanges(n=5) -> str:
     return "\n".join(out)
 
 
-def clear() -> str:
+def clear(confirm=None) -> str:
+    if confirm and FILE.exists() and not confirm("J'efface tout ton historique ?"):
+        return "D'accord, je le garde."
     with _lock:
         try:
             FILE.unlink()

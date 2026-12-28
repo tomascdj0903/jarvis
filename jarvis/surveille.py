@@ -13,6 +13,7 @@ import time
 
 import requests
 
+from . import config
 from .config import APP_DIR
 
 log = logging.getLogger("jarvis")
@@ -33,15 +34,11 @@ STOP = re.compile(r"\b(arrete|stop)\w* (de )?surveiller\b|\bne surveille plus\b|
 
 
 def load() -> list:
-    try:
-        return json.loads(FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    return config.read_json(FILE, list, list, lambda i: isinstance(i, dict) and "url" in i and "price" in i)
 
 
 def _save(items):
-    FILE.parent.mkdir(parents=True, exist_ok=True)
-    FILE.write_text(json.dumps(items[-MAX_ITEMS:], ensure_ascii=False, indent=1), encoding="utf-8")
+    config.write_json(FILE, items[-MAX_ITEMS:])
 
 
 def _num(s: str):

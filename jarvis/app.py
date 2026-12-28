@@ -18,10 +18,19 @@ _h = RotatingFileHandler(config.LOG_FILE, maxBytes=1_000_000, backupCount=2, enc
 _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
 logging.basicConfig(level=logging.INFO, handlers=[_h])
 from . import feedback as _feedback  # noqa: E402
+log = logging.getLogger("jarvis")
+from . import privacy as _privacy_mod  # noqa: E402
+if not any(isinstance(f, _privacy_mod.LogFilter) for f in log.filters):
+    log.addFilter(_privacy_mod.LogFilter())  # clés jamais écrites ; mots de la personne seulement si « journal détaillé »
 _feedback.install()  # mémorise les dernières actions, pour comprendre un « tu n'as pas cliqué dessus »
 log = logging.getLogger("jarvis")
 
 STARTUP_LNK = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup\Jarvis.lnk"
+def _norm_text(t):
+    from .router import _norm, _unwake
+    return _unwake(_norm(t))
+
+
 from .util import after_wake, is_yes, is_no, has_wake_word, strip_wake_word, only_wake_word, _privacy, session_locked  # noqa
 
 
@@ -213,6 +222,7 @@ class SpeechStream:
 class Jarvis:
     def __init__(self):
         self.cfg = config.load()
+        _privacy_mod.LOG_CFG = self.cfg
         self.root = tk.Tk()
         self.root.withdraw()
         try:
@@ -241,7 +251,7 @@ class Jarvis:
                     self.hud.set("idle")
 
     def _process(self, text, typed):
-        from . import arret
+        from . import annuler, arret
         arret.begin()  # nouvelle phrase : plus d'arrêt en cours, repère de la souris
         if not typed:  # « … la hauteur » puis « du mont Everest ? » : une pause a coupé la phrase en deux
             prev, prev_reply, at = getattr(self, "_last_voice", ("", "", 0.0))
@@ -259,8 +269,10 @@ class Jarvis:
         if vc:
             reply = {"learn": self.learn_voice, "train": self.train_voice}.get(vc, self.forget_voice)()
         else:
-            from . import revision
-            if revision.QUIZ.active() or revision.is_start(text) or revision.is_list(text):
+            from . import revision, urgence
+            # urgence, ou « stop » pendant que le PC va s'éteindre : avant l'interro, la traduction et tout le reste
+            first = urgence.check(text) or (annuler.pending() and annuler.refuse(_norm_text(text)))
+            if not first and (revision.QUIZ.active() or revision.is_start(text) or revision.is_list(text)):
                 reply = self.brain.ask(text)  # interro : TOUT ce qui est dit est une réponse (pas une commande)
                 follow_up = not typed and self.cfg.get("conversation_mode", True) and revision.QUIZ.active()
                 self._remember_action(text, reply, typed)
@@ -268,7 +280,7 @@ class Jarvis:
                 self._last_exchange = (text, reply)
                 return follow_up
             from . import traduction  # mode traduction en direct : chaque phrase traduite et dite dans la langue
-            tr = traduction.handle(text, lambda m: self.brain._call(m, tools=False))
+            tr = None if first else traduction.handle(text, lambda m: self.brain._call(m, tools=False))
             if tr is not None:
                 out, lang_voice = tr
                 self._say_in(out, lang_voice)
@@ -309,8 +321,11 @@ class Jarvis:
                     return False
         else:
             log.info("routeur local")
+            # Jarvis a posé une question (« Pour quelle heure ? »), ou le PC va s'éteindre : on écoute la suite sans « Hey Jarvis »
+            follow_up = not typed and self.cfg.get("conversation_mode", True) and ("?" in reply[-120:] or bool(annuler.pending()))
             try:  # l'IA voit aussi ce que le routeur a fait (« tu as oublié la luminosité » juste après)
-                self.brain.note(text, reply)
+                if not reply.startswith("C'est oublié"):
+                    self.brain.note(text, reply)
             except Exception:
                 pass
         self._remember_action(text, reply, typed)
@@ -363,6 +378,8 @@ class Jarvis:
             t = clean(text)
             if historique.QUERY.match(t) or historique.CLEAR.match(t):
                 return
+            if str(reply).startswith("C'est oublié"):  # ce qui est oublié ne doit pas rester ici
+                text, reply = "oublie un souvenir", "C'est oublié."
             src = "téléphone" if getattr(self._ctx, "quiet", False) else "écrit" if typed else "voix"
             historique.add(text, reply, src, self.cfg)
         except Exception:
@@ -694,7 +711,7 @@ class Jarvis:
 
     def show_error(self, msg):
         """Orbe rouge + message quelques secondes, puis retour en veille."""
-        self.hud.set("error", 0, f"Erreur : {str(msg)[:100]}")
+        self.hud.set("error", 0, f"Erreur : {_privacy_mod.redact(str(msg), getattr(self, 'cfg', None))[:100]}")  # jamais une clé à l'écran
 
     def say(self, text):
         from .util import adapt_address
@@ -703,7 +720,7 @@ class Jarvis:
             log.info("JARVIS (téléphone): %s", _privacy(text, self.cfg))
             self._ctx.said.append(text)
             return
-        log.info("JARVIS: %s", _privacy(text, self.cfg))
+        log.info("JARVIS: %s", "C'est oublié." if text.startswith("C'est oublié") else _privacy(text, self.cfg))
         self.hud.set("speaking", 0, text)
         if getattr(self, "voice", None) is None:  # sans micro ni voix : la réponse reste affichée dans la bulle
             import time as _t
@@ -776,7 +793,7 @@ class Jarvis:
             self.voice.beep()
             _t.sleep(0.2)
             self.hud.set("listening", 0, "")
-            return self.voice.record_pcm(max_s=8.0, start_timeout=6.0)
+            return self.voice.record_pcm(max_s=14.0, start_timeout=6.0)
 
         def write(pcm):
             try:
@@ -801,6 +818,10 @@ class Jarvis:
                                voiceid.enroll if voiced else None, arret.STOP.is_set, show, learn_wake)
         if getattr(self.voice.wake, "kind", "") == "oww":
             self.voice.wake.load_mine()
+        pace = entrainement.PACE["speech_pause"]
+        if pace and pace != self.cfg.get("speech_pause", "normal"):  # il fait des pauses en parlant : on attend plus longtemps
+            self.cfg["speech_pause"] = pace
+            config.save(self.cfg)
         self.voice.ear = wake.second_ear(self.cfg)  # les nouvelles formes servent tout de suite
         type(self.voice)._vocab_cache = (0.0, "")
         return msg
@@ -813,6 +834,25 @@ class Jarvis:
         self.voice.trigger.set()
         return "C'est parti : écoute Jarvis et répète après lui (3 minutes, rien à lire)."
 
+    def _my_echo(self, text) -> bool:
+        """En écoutant la suite, le micro a repris la fin de ma propre phrase (haut-parleurs forts)."""
+        a, b = _norm_text(text), _norm_text(getattr(self, "_last_voice", ("", "", 0))[1])
+        return len(a.split()) >= 2 and a in b
+
+    RESCUE_NAMES = {"config.json": "tes réglages", "rappels.json": "tes rappels", "memoire.json": "tes souvenirs", "taches.json": "tes tâches",
+                    "listes.json": "tes listes", "surveillances.json": "tes surveillances de prix"}
+
+    def _tell_rescued(self):
+        """Un fichier de données était abîmé (PC coupé pendant une écriture) : on le dit, au lieu de repartir de zéro en silence."""
+        names = [n for n in dict.fromkeys(config.RESCUED) if n.lstrip("!") in self.RESCUE_NAMES]
+        config.RESCUED.clear()
+        ok = [self.RESCUE_NAMES[n] for n in names if not n.startswith("!")]
+        lost = [self.RESCUE_NAMES[n[1:]] for n in names if n.startswith("!")]
+        if ok:
+            self.say(f"Un fichier était abîmé : j'ai repris {' et '.join(ok)} depuis ma copie de secours. Vérifie que rien ne manque.")
+        if lost:
+            self.say(f"Attention : {' et '.join(lost)} étaient abîmés et je n'ai pas pu les retrouver. Il faut les refaire.")
+
     @staticmethod
     def _owner_sure() -> bool:
         """La voix apprise du propriétaire vient d'être reconnue nettement (pas juste au-dessus du seuil)."""
@@ -824,6 +864,8 @@ class Jarvis:
 
     def forget_voice(self) -> str:
         from . import voiceid
+        if voiceid.active() and not self.confirm("J'oublie ta voix ? N'importe qui pourra alors me commander."):
+            return "D'accord, je la garde."
         from . import reveil_perso
         mine = reveil_perso.forget()
         (config.APP_DIR / "voix_profil.json").unlink(missing_ok=True)
@@ -928,6 +970,7 @@ class Jarvis:
             self.say(f"Systèmes en ligne. À votre service, {self.cfg['user_name']}.")
         self.hud.notify(f"Dites « {ww} », appuyez sur {hk} ou cliquez sur l'orbe. Cliquez sur cette bulle pour écrire.", 10)
         self._voice_tip()
+        self._tell_rescued()
         fails, announced, follow_up = 0, False, False
         self._maybe_briefing()
         while self.running:
@@ -997,6 +1040,10 @@ class Jarvis:
                     self.hud.notify("Je n'ai rien entendu.", 3)
                     continue
                 self._suite = how == "suite"
+                if self._suite and self._my_echo(text):
+                    log.info("écho de ma propre voix : ignoré")
+                    self.hud.set("idle")
+                    continue
                 follow_up = self.process(text)
             except Exception as e:
                 import time as _t
@@ -1375,7 +1422,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered", "sons", "navigateur", "recherche", "surveille", "notifs", "traduction", "jeux", "spotify", "discord_app", "comprendre", "entrainement", "reveil_perso", "reveil_moyenne")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered", "sons", "navigateur", "recherche", "surveille", "notifs", "traduction", "jeux", "spotify", "discord_app", "comprendre", "entrainement", "reveil_perso", "reveil_moyenne", "annuler", "dates", "urgence")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()

@@ -150,3 +150,40 @@ print(f"« Hey Jarvis », voix française : avant {before} | deuxième oreille {
 print(f"phrases pièges (« j'arrive », « j'arrête », « hé Charles », « le service ») : {false1 + false2 or 'aucun faux réveil'}")
 assert all(x == "sûr" for x in both) and sum(x == "sûr" for x in mine) >= 2 and not false1 and not false2
 print("HEY JARVIS AVEC ACCENT FRANÇAIS OK")
+
+# ---------- une pause au milieu de la phrase ne la coupe plus (audit du 28/12) : vraie boucle d'enregistrement, vrai Vosk ----------
+import types  # noqa: E402
+
+
+def enregistre(first, pause, second=None):
+    room = lambda s: (np.random.RandomState(2).randn(int(16000 * s)) * 20).astype(np.int16)
+    x = np.concatenate([room(.3), clips[first], room(pause)] + ([clips[second]] if second else []) + [room(8)])
+    t = [0.0]
+
+    class M:
+        i = 0
+        def start(self): pass
+        def stop(self): pass
+        def close(self): pass
+        def read(self, n):
+            self.i += n; t[0] += n / 16000
+            return x[self.i - n:self.i].reshape(-1, 1), False
+    v._open, v.stream, v.preroll, v.noise = M, None, [], 30.0
+    real, voice.time = voice.time, types.SimpleNamespace(time=lambda: t[0], sleep=lambda s: None)
+    try:
+        got = (len(v.record_command()) - 44) / 32000
+    finally:
+        voice.time = real
+    end = .3 + len(clips[first]) / 16000 + (pause + len(clips[second]) / 16000 if second else 0)
+    return got, end
+
+
+v.follow = wake.follow(v.cfg)
+assert v.follow, "le suivi de la phrase doit être prêt sur Windows x64"
+got, end = enregistre("pause1", 2.0, "pause2")
+print(f"« Rappelle-moi demain de… (2 s) …rappeler ma grand-mère » : parole finie à {end:.1f} s, enregistré {got:.1f} s | {v.follow.text()}")
+assert got >= end, "phrase coupée au milieu"
+got, end = enregistre("fini", 0)
+print(f"« Ouvre Spotify » : fini à {end:.1f} s, enregistré {got:.1f} s (pas d'attente en plus)")
+assert got - end < 1.6
+print("PAUSE AU MILIEU D'UNE PHRASE OK")

@@ -39,6 +39,7 @@ class Voice:
         self.stop_speech = threading.Event()
         self.load_wake()
         self.stop_words = None  # « stop » pendant la parole : prêt quelques secondes après le démarrage
+        self.follow = None  # écrit la phrase pendant qu'elle est dite, pour ne pas la couper au milieu
         self.ear = None  # deuxième oreille pour « Hey Jarvis » : prête en même temps
         self.trusted = False  # le dernier réveil est sûr : la phrase n'est jamais rejetée
         threading.Thread(target=self._load_stop_words, daemon=True).start()
@@ -132,8 +133,15 @@ class Voice:
                 self.preroll_command = self.wake.command_said  # phrase déjà dite : on n'attend que le silence
                 return "wake"
 
-    def record_command(self, max_s=9.0, silence_s=1.1, start_timeout=5.0) -> bytes:
-        """Continue sur le MÊME flux micro (aucune coupure après le réveil), s'arrête au silence."""
+    PAUSES = {"normal": 1.1, "slow": 2.2, "very_slow": 3.2}   # silence qui termine une phrase (Réglages › Voix)
+    LONG_S, HARD_S = 14.0, 30.0
+
+    def record_command(self, max_s=None, silence_s=None, start_timeout=5.0) -> bytes:
+        """Continue sur le MÊME flux micro (aucune coupure après le réveil), s'arrête au silence. Une pause au milieu d'une
+        phrase pas finie (« rappelle-moi de… ») est attendue jusqu'à 3,5 s, et une longue phrase n'est plus coupée à 9 s."""
+        cfg = getattr(self, "cfg", None) or {}
+        silence_s = silence_s or self.PAUSES.get(cfg.get("speech_pause", "normal"), 1.1)
+        follow, words, grew = getattr(self, "follow", None), "", 0.0
         st = getattr(self, "stream", None)
         own = st is None
         if own:
@@ -143,11 +151,33 @@ class Voice:
         if frames and not started and getattr(getattr(self, "wake", None), "kind", "") == "vosk":
             start_timeout = min(start_timeout, 3.0)  # la phrase est déjà dans le son gardé : pas 5 s d'attente
         self.preroll_command = False
+        try:
+            if follow:
+                follow.reset()
+                for f in frames:
+                    follow.feed(f[:, 0])
+        except Exception:
+            log.exception("suivi de la phrase")
+            follow = None
         t0 = time.time()
         try:
-            while time.time() - t0 < max_s:
+            while time.time() - t0 < (max_s or self.HARD_S):
                 data, _ = st.read(CHUNK)
                 frames.append(data.copy())
+                if follow:
+                    try:
+                        follow.feed(data[:, 0])
+                    except Exception:
+                        follow = None
+                if not max_s and time.time() - t0 > self.LONG_S:
+                    # au-delà de 14 s : seulement si la personne parle encore vraiment (pas la télé ou un ventilateur)
+                    if not follow:
+                        break
+                    now_words = follow.text()
+                    if now_words != words:
+                        words, grew = now_words, time.time()
+                    elif time.time() - max(grew, t0 + self.LONG_S) > 3:
+                        break
                 lvl = float(np.sqrt(np.mean(data.astype(np.float32) ** 2)))
                 self.on_state("listening", min(1.0, lvl / 3000))
                 speech = max(250.0, self.noise * 3.0)   # seuil adapté au micro et à la pièce
@@ -156,7 +186,8 @@ class Voice:
                 else:
                     silent += CHUNK / RATE
                 if started and silent >= silence_s:
-                    break
+                    if not (follow and silent < 3.5 and self._not_finished(follow)):
+                        break
                 if not started and time.time() - t0 > start_timeout:
                     break
         finally:
@@ -168,6 +199,14 @@ class Voice:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE)
             w.writeframes(np.concatenate(frames).tobytes())
         return buf.getvalue()
+
+    @staticmethod
+    def _not_finished(follow) -> bool:
+        from . import wake
+        try:
+            return wake.unfinished(follow.text())
+        except Exception:
+            return False
 
     def transcribe(self, wav: bytes) -> str:
         """Moteur choisi dans les Réglages : « auto » = Groq, puis local si Groq échoue (hors ligne, quota)."""
@@ -328,10 +367,10 @@ class Voice:
             return ""
         return text
 
-    def record_pcm(self, max_s=8.0, start_timeout=6.0) -> np.ndarray:
+    def record_pcm(self, max_s=12.0, start_timeout=6.0) -> np.ndarray:
         """Enregistre une phrase (jusqu'au silence) et renvoie l'audio brut 16 kHz (apprentissage de la voix)."""
         self.preroll = []
-        wav = self.record_command(max_s=max_s, silence_s=1.3, start_timeout=start_timeout)
+        wav = self.record_command(max_s=max_s, silence_s=2.4, start_timeout=start_timeout)
         return np.frombuffer(wav[44:], dtype=np.int16).copy()
 
     # ---------- parole ----------
@@ -414,6 +453,7 @@ class Voice:
         from . import wake
         self.stop_words = wake.stop_words(self.cfg)
         self.ear = wake.second_ear(self.cfg)
+        self.follow = wake.follow(self.cfg)
         if self.ear:
             log.info("deuxième oreille : prête%s", " (réglée sur ta voix)" if self.ear.forms else "")
 

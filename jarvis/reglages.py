@@ -24,6 +24,7 @@ VOICES = [("fr-FR-HenriNeural", "Henri (homme, défaut)"), ("fr-FR-RemyMultiling
           ("fr-FR-DeniseNeural", "Denise (femme)"), ("fr-FR-VivienneMultilingualNeural", "Vivienne (femme)"),
           ("en-GB-RyanNeural", "Ryan (anglais britannique, façon film)")]
 SERVICES = [("youtube", "YouTube"), ("youtube_music", "YouTube Music"), ("spotify", "Spotify (appli)"), ("deezer", "Deezer")]
+PAUSES = [("normal", "Normalement"), ("slow", "Avec des pauses (Jarvis attend 2 s)"), ("very_slow", "Avec de longues pauses (Jarvis attend 3 s)")]
 STTS = [("auto", "Auto : Groq, et locale si pas d'internet ou quota épuisé"),
         ("local", "Locale uniquement (rien n'est envoyé, puce IA ou processeur)"),
         ("groq", "Groq uniquement (en ligne)")]
@@ -33,6 +34,8 @@ STTS = [("auto", "Auto : Groq, et locale si pas d'internet ou quota épuisé"),
 AIDE = {
     "ENTRAÎNER JARVIS": "Jarvis dit une phrase, tu la répètes à ta façon : rien à lire. Il apprend comment TU dis « Hey Jarvis » et "
                         "retient les mots qu'il entend mal chez toi. Aussi à la voix : « entraîne-toi à ma voix ». Tout reste sur ce PC.",
+    "JE PARLE": "Si Jarvis te coupe la parole quand tu cherches tes mots, choisis « Avec des pauses ». L'entraînement à ta voix "
+                "le règle tout seul. Jarvis répond alors un peu moins vite.",
     "MES MOTS": "Les noms propres que Jarvis écrit mal (un ami, un serveur Discord, un artiste, un jeu) : écris-les ici, il les "
                 "reconnaîtra mieux à l'oral. Pas de mot de passe ni d'adresse.",
     "CLÉ GROQ": "C'est le cerveau de Jarvis (gratuit). « Obtenir » → connectez-vous avec Google → « Create API Key » "
@@ -159,13 +162,13 @@ def checks(cfg):
 TEXT_KEYS = ["groq_api_key", "gemini_api_key", "openrouter_api_key", "user_name", "home_city", "home_address",
              "work_address", "school_address", "other_places", "mail_address", "mail_password", "agenda_url",
              "pronote_url", "discord_token", "devoirs_url", "devoirs_time", "cours_key", "wake_word", "my_words"]
-CHOICE_KEYS = {"language": LANGS, "address": ADDRESS, "personality": PERSOS, "voice": VOICES, "music_service": SERVICES, "stt_engine": STTS}
+CHOICE_KEYS = {"language": LANGS, "address": ADDRESS, "personality": PERSOS, "voice": VOICES, "music_service": SERVICES, "stt_engine": STTS, "speech_pause": PAUSES}
 BOOL_KEYS = {"_autostart": True, "show_idle_orb": True, "conversation_mode": True, "duck_music": True,
              "morning_briefing": True, "discord_push": True, "devoirs_push": True, "log_utterances": False,
              "pause_when_locked": True, "send_reports": True, "send_journal_auto": True, "ollama_first": True, "track_usage": True, "index_files": True,
              "calm_ui": False}
 DEFAULTS = {"language": "fr", "address": "auto", "personality": "cash", "voice": "fr-FR-HenriNeural", "music_service": "youtube",
-            "stt_engine": "auto"}
+            "stt_engine": "auto", "speech_pause": "normal"}
 
 
 class _Ctx:

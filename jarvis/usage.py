@@ -50,8 +50,8 @@ def _load():
     global _data
     if _data is None:
         try:
-            _data = json.loads(FILE.read_text(encoding="utf-8"))
-        except Exception:
+            _data = config.read_json(FILE, dict, dict)
+        except OSError:
             _data = {}
     return _data
 
@@ -61,7 +61,7 @@ def _save():
     cut = (dt.date.today() - dt.timedelta(days=KEEP_DAYS)).isoformat()
     for k in [k for k in data if k < cut]:
         del data[k]
-    FILE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    config.write_json(FILE, data, indent=None)
     _dirty[0] = 0
 
 

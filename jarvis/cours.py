@@ -120,6 +120,8 @@ def slots(cfg, du, au):
     if not r.ok:
         raise CoursError(f"Planning partagé ne répond pas correctement ({r.status_code}).")
     d = _json(r)
+    if not isinstance(d, dict) or "creneaux" not in d:  # page cassée : « aucun créneau libre » serait faux
+        raise CoursError("Planning partagé a répondu n'importe quoi : réessaie dans quelques minutes.")
     return d.get("creneaux") or [], d.get("duree_minutes") or 90, d.get("regles") or []
 
 
@@ -270,7 +272,19 @@ def book(cfg, text, confirm, today=None):
              f"{say_slot(hit['debut'], hit.get('fin'), today)} ?")
     if not confirm(q):
         return "D'accord, je ne réserve rien."
-    r = _call(cfg, "POST", "/api/nico/reservations", json={"debut": want.isoformat()})
+    try:
+        r = _call(cfg, "POST", "/api/nico/reservations", json={"debut": want.isoformat()})
+    except CoursError as e:
+        if "refusée" in str(e):
+            return str(e)
+        try:  # la réponse s'est perdue : la demande est peut-être passée quand même, on regarde avant de parler
+            now, _d, _r = slots(cfg, day, day)
+            if any(not c.get("libre") and c.get("reservation_id") and _dt(c["debut"]) == want for c in now):
+                return f"C'est réservé : {say_slot(hit['debut'], hit.get('fin'), today)}. (La réponse avait tardé, j'ai vérifié.)"
+            return "La réservation n'est pas passée : Planning partagé n'a pas répondu. Redemande-moi dans une minute."
+        except CoursError:
+            return ("Je ne sais pas si la réservation est passée : Planning partagé ne répond plus. Vérifie plus tard avec "
+                    "« quand est mon prochain cours ? » avant de redemander.")
     d = _json(r)
     if r.status_code in (200, 201):
         msg = f"C'est réservé : {say_slot(d.get('debut') or hit['debut'], d.get('fin') or hit.get('fin'), today)}."
@@ -297,7 +311,10 @@ def cancel(cfg, confirm, today=None):
     c = mine[0]
     if not confirm(f"J'annule ton cours {say_slot(c['debut'], c.get('fin'), today)} ?"):
         return "D'accord, ton cours est gardé."
-    r = _call(cfg, "DELETE", f"/api/nico/reservations/{c['reservation_id']}")
+    try:
+        r = _call(cfg, "DELETE", f"/api/nico/reservations/{c['reservation_id']}")
+    except CoursError as e:
+        return f"{e} Je ne sais pas si le cours est annulé : redemande « quand est mon prochain cours ? » dans une minute."
     if r.ok:
         return f"Cours {say_slot(c['debut'], None, today)} annulé."
     if r.status_code == 404:

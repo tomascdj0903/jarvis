@@ -34,8 +34,10 @@ def _fetch(url, what="agenda", max_age=300):
         raise AgendaError(f"Je n'arrive pas à joindre votre {what} ({e.__class__.__name__}).")
     if r.status_code in (401, 403, 404):
         raise AgendaError(f"L'adresse de votre {what} est refusée : recopiez le lien au format iCal.")
-    if not r.ok or b"BEGIN:VCALENDAR" not in r.content[:2000]:
-        raise AgendaError(f"Le lien de votre {what} n'est pas un agenda iCal (il doit finir par .ics).")
+    if not r.ok:
+        raise AgendaError(f"Votre {what} ne répond pas pour le moment (erreur {r.status_code}). Réessayez plus tard.")
+    if b"BEGIN:VCALENDAR" not in r.content[:2000]:
+        raise AgendaError(f"Le lien de votre {what} n'a pas donné un agenda iCal : vérifiez qu'il finit par .ics, ou réessayez plus tard.")
     cal = icalendar.Calendar.from_ical(r.content)
     _cache[url] = (time.time(), cal)
     return cal

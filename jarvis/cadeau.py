@@ -21,7 +21,7 @@ KEYS = ("groq_api_key", "gemini_api_key", "openrouter_api_key")
 DRAFT_FILE = "cadeau_brouillon.json"  # mode cadeau des Réglages : le cadeau en cours, clés chiffrées (DPAPI)
 # réglages conseillés pour quelqu'un qui découvre Jarvis (choix de Tomas : « seulement les importants activés »)
 RECOMMENDED = {"language": "fr", "address": "auto", "personality": "complice", "voice": "fr-FR-HenriNeural",
-               "music_service": "youtube", "stt_engine": "auto", "wake_word": "Hey Jarvis", "wake_threshold": 0.35,
+               "music_service": "youtube", "stt_engine": "auto", "speech_pause": "normal", "wake_word": "Hey Jarvis", "wake_threshold": 0.35,
                "_autostart": True, "show_idle_orb": True, "conversation_mode": True, "duck_music": True,
                "morning_briefing": False, "calm_ui": False, "ollama_first": True, "discord_push": True,
                "devoirs_push": True, "devoirs_time": "17:30", "pause_when_locked": True, "send_reports": True,
@@ -402,7 +402,7 @@ def save_draft(values: dict, message: str = "", de: str = ""):
             if vals.get(k):
                 vals[k] = config._protect(vals[k])
     data = {"jarvis_brouillon": 1, "values": vals, "message": str(message or "")[:400], "de": str(de or "")[:40]}
-    _draft_path().write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    config.write_json(_draft_path(), data)
 
 
 def forget_draft():

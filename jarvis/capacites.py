@@ -15,6 +15,7 @@ DOMAINES = [
     ("Organisation", ["Rappelle-moi dans 20 minutes de sortir le linge", "Minuteur 10 minutes",
                       "Lance un pomodoro (technique pour réviser : 25 min de travail, 5 min de pause)",
                       "Ajoute du lait et des œufs à la liste de courses", "Lis ma liste de courses",
+                      "Mets un réveil à 7 h", "Décale le rappel à 11 heures", "Annule ça (défait la dernière action)",
                       "Tous les soirs à 22 h, éteins l'ordi", "Retiens que Léa aime les sushis"]),
     ("Mails, agenda, devoirs", ["J'ai des nouveaux mails ?", "Lis le dernier mail de Léa", "Qu'est-ce que j'ai demain ?",
                                 "À quelle heure je commence lundi ?", "Je finis à quelle heure ?",

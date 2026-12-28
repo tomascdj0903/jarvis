@@ -209,6 +209,11 @@ body.cadeau [data-pc] { display: none !important; }
           <div class="ligne"><button class="btn o" data-outil="train">Commencer l'entraînement (3 min, rien à lire)</button></div>
         </div>
         <div class="carte verre">
+          <h2>Mon rythme</h2><p class="sous">Le temps que Jarvis te laisse quand tu fais une pause.</p>
+          <label class="lb" data-label="JE PARLE…" for="f-pause"></label>
+          <select id="f-pause" data-k="speech_pause" data-list="speech_pause"></select>
+        </div>
+        <div class="carte verre">
           <h2>Mes mots</h2><p class="sous">Les noms que Jarvis doit reconnaître : amis, serveurs, artistes, jeux…</p>
           <label class="lb" data-label="MES MOTS, SÉPARÉS PAR DES VIRGULES" for="f-mots"></label>
           <input class="champ" id="f-mots" data-k="my_words" maxlength="300" placeholder="Ex. : Lunaria, Gazo, Kaamelott">

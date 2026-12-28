@@ -288,6 +288,53 @@ class Ear:
         return ""
 
 
+# ---------- phrase finie, ou la personne cherche ses mots ? (audit du 28/12 : une pause de 1,5 s coupait la phrase) ----------
+_OPEN_END = re.compile(r"(?:^|\s)(?:de|d'|du|des|le|la|les|l'|un|une|à|a|au|aux|et|ou|pour|dans|sur|avec|sans|chez|vers|que|qu'|qui|mon|ma|mes|ton|ta|tes|"
+                       r"son|sa|ses|ce|cet|cette|en|par|mais|donc|alors|comme|si|je|tu|il|on|me|te|se|est|sont|c'est|euh|heu|hum|ben|bah|très|plus|entre|"
+                       r"numéro|vingt|deux|trois|cent|quatre)$")
+_BARE = re.compile(r"^(?:(?:et|hé|hey|ok|dis|bon|alors)\s)*(?:jarvis\s)?(?:s'il te plaît\s)?(?:(?:est-ce que\s)?(?:tu peux|tu pourrais|peux-tu|je veux|je voudrais|j'aimerais)\s)?"
+                   r"(?:rappelle(?:-| )?(?:moi)?|lance|ouvre|ferme|mets|met|ajoute|cherche|écris|envoie|dis(?:-| )?moi|montre(?:-| )?moi|joue|note|retiens|"
+                   r"rejoins|prends|fais|va|clique|explique(?:-| )?moi|tu peux|est-ce que|quel|quelle|comment|pourquoi|combien)?$")
+
+
+def unfinished(text: str) -> bool:
+    """« rappelle-moi de… », « mets le volume à… », « lance… » : la phrase n'est pas finie, on attend la suite."""
+    t = " ".join(str(text or "").lower().split())
+    return bool(t) and bool(_OPEN_END.search(t) or _BARE.match(t)) and not re.fullmatch(r"(?:et |hé |hey |ok |dis )?jarvis", t)
+
+
+class Follow:
+    """Écrit la phrase PENDANT qu'elle est dite (Vosk, hors ligne) : seulement pour savoir si elle est finie."""
+
+    def __init__(self, lang: str, model=None):
+        from vosk import KaldiRecognizer
+        self.rec = KaldiRecognizer(model or _model(lang), 16000)
+        self.reset()
+
+    def reset(self):
+        self.rec.Reset()
+        self.done, self.part = "", ""
+
+    def feed(self, pcm16):
+        if self.rec.AcceptWaveform(pcm16.tobytes()):
+            self.done = (self.done + " " + json.loads(self.rec.Result()).get("text", "")).strip()
+            self.part = ""
+
+    def text(self) -> str:
+        self.part = json.loads(self.rec.PartialResult()).get("partial", "")
+        return (self.done + " " + self.part).strip()
+
+
+def follow(cfg):
+    if not vosk_available() or cfg.get("language", "fr") not in VOSK:
+        return None
+    try:
+        return Follow(cfg.get("language", "fr"))
+    except Exception as e:
+        log.info("suivi de la phrase indisponible : %s", e)
+        return None
+
+
 def write_down(pcm, lang: str = "fr") -> str:
     """Ce que Vosk écrit pour un petit enregistrement (entraînement à la voix), sans internet."""
     from vosk import KaldiRecognizer

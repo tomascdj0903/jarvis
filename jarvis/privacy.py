@@ -6,6 +6,7 @@ carte bancaire et IBAN sont remplacés par « [masqué] ». Les clés de l'utili
 sont aussi masquées mot pour mot. Idée reprise d'OpenUltron (Apache 2.0), adaptée au français.
 Limite : la détection se fait par motifs, un format de secret inhabituel peut passer.
 """
+import logging
 import re
 
 HIDDEN = "[masqué]"
@@ -97,3 +98,88 @@ def redact(text, cfg=None) -> str:
 
 def looks_secret(text, cfg=None) -> bool:
     return bool(text) and redact(text, cfg) != str(text)
+
+
+# ---------------------------------------------------------------- journal : jamais les mots de la personne
+# Audit du 28/12/2026 : « journal détaillé » décoché, les recherches, textes dictés et noms y étaient quand même (lignes
+# « outil … », « spotify « … » », « hypothèse… »), et ce journal part tout seul quand une erreur arrive.
+LOG_CFG = None      # réglages en cours (posés par app.py) ; inconnus = on masque
+_QUOTED = re.compile(r"«[^»]*»?|\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\\n]{3,})'")
+_TOOL_LINE = re.compile(r"^outil (\S+) .*? -> (.*)$", re.S)
+_BAD = re.compile(r"(?i)introuvable|je ne trouve|impossible|n'arrive|erreur|refus|annul|pas r[ée]ussi|n'ai pas")
+_TITLES = re.compile(r"^(page lue|surveillance ajoutée|titre trouvé pour .*?|recherche dans [^:]+|transcription ignorée.*?|hypothèses? .*?|jeu|spotify .*?|"
+                     r"discord : rejoindre.*?|phrase recollée.*?|infos du jour.*?|deuxième oreille|appli) ?:? .*$", re.S)
+_KEEP_QUOTES = ("mot de réveil", "« Hey Jarvis »", "« stop »", "fenêtre «", "clé", "modèle")
+
+
+def scrub_log(msg: str) -> str:
+    """Ligne du journal sans rien de ce que la personne a dit, écrit ou lu."""
+    m = _TOOL_LINE.match(msg)
+    if m:
+        return f"outil {m.group(1)} -> {'échec' if _BAD.search(m.group(2)) else 'ok'} (<{len(m.group(2))} caractères>)"
+    if msg.startswith(_KEEP_QUOTES):
+        return msg
+    m = _TITLES.match(msg)
+    if m:
+        return m.group(1).split(" «")[0] + " : …"
+    return _QUOTED.sub(lambda q: "« … »" if q.group(0)[0] == "«" else '"…"', msg)
+
+
+class LogFilter(logging.Filter):
+    """Posé sur le journal de Jarvis : clés toujours masquées ; mots de la personne masqués sauf « journal détaillé »."""
+
+    def filter(self, record):
+        try:
+            cfg = LOG_CFG
+            if cfg is None:
+                from . import config
+                cfg = config.load()
+            msg = redact(record.getMessage(), cfg)
+            if not cfg.get("log_utterances") and not getattr(record, "public", False):
+                msg = scrub_log(msg)
+            record.msg, record.args = msg, ()
+            if record.exc_info and record.exc_info[1] is not None:  # une erreur peut contenir une clé ou une adresse
+                e = record.exc_info[1]
+                clean = redact(str(e), cfg)
+                if clean != str(e) or not cfg.get("log_utterances"):
+                    import traceback
+                    tb = "".join(traceback.format_tb(record.exc_info[2])[-6:])
+                    record.msg += f"\n{tb}{type(e).__name__}: {clean if cfg.get('log_utterances') else _QUOTED.sub('…', clean)[:300]}"
+                    record.exc_info = record.exc_text = None
+        except Exception:
+            record.msg, record.args, record.exc_info = "(ligne du journal illisible)", (), None
+        return True
+
+
+def purge_log(words) -> int:
+    """Retire du journal (et de ses anciennes copies) les lignes qui contiennent TOUS ces mots."""
+    from . import config
+    from .dates import flat
+    words = [flat(w) for w in words if w]
+    if not words:
+        return 0
+    n = 0
+    handlers = [h for h in logging.getLogger().handlers + logging.getLogger("jarvis").handlers
+                if str(getattr(h, "baseFilename", "")) == str(config.LOG_FILE)]
+    for h in handlers:
+        h.acquire()
+    try:
+        for h in handlers:
+            if getattr(h, "stream", None):
+                h.stream.close()
+                h.stream = None  # rouvert tout seul à la prochaine ligne
+        for p in [config.LOG_FILE] + [config.LOG_FILE.with_name(config.LOG_FILE.name + f".{i}") for i in (1, 2)]:
+            try:
+                lines = p.read_text(encoding="utf-8", errors="replace").splitlines(True)
+            except OSError:
+                continue
+            keep = [x for x in lines if not all(w in flat(x) for w in words)]
+            if len(keep) < len(lines):
+                n += len(lines) - len(keep)
+                config.write_text(p, "".join(keep), backup=False)
+    finally:
+        for h in handlers:
+            if getattr(h, "stream", None) is None:
+                h.stream = h._open()
+            h.release()
+    return n

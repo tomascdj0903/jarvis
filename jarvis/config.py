@@ -2,6 +2,8 @@
 import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Jarvis"
@@ -78,6 +80,7 @@ DEFAULTS = {
     "duck_music": True,
     "morning_briefing": True,
     "stt_engine": "auto",
+    "speech_pause": "normal",  # normal | slow | very_slow : temps laissé quand la personne fait une pause en parlant
     "planning_url": "https://planning-partage-xi.vercel.app",
     "discord_token": "",        # bot Discord personnel (contrôle depuis le téléphone), chiffré comme les autres clés
     "discord_owner_id": "",     # le seul compte Discord auquel Jarvis obéit (relié par un code)
@@ -134,11 +137,10 @@ def _unprotect(v: str) -> str:
 
 def load() -> dict:
     cfg = dict(DEFAULTS)
-    if CONFIG_FILE.exists():
-        try:
-            cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
-        except Exception:
-            pass
+    try:
+        cfg.update(read_json(CONFIG_FILE, {}, dict))
+    except OSError:
+        pass
     if cfg.get("wake_threshold") == 0.5:  # migration v1.0 -> plus sensible
         cfg["wake_threshold"] = 0.35
     for n in ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"):
@@ -159,13 +161,85 @@ def load() -> dict:
     return cfg
 
 
-def write_json(path, data) -> None:
-    """Écrit un fichier de données d'un seul coup : une coupure au milieu ne laisse jamais un fichier à moitié écrit."""
+# ---------- données : jamais un fichier à moitié écrit (audit du 28/12 : PC coupé pendant une écriture = tout perdu) ----------
+_file_lock = threading.RLock()
+RESCUED = []   # fichiers retrouvés grâce à la copie de secours : dit à l'utilisateur au démarrage (app.py)
+
+
+def write_text(path, text: str, backup=True) -> None:
+    """Écrit à côté, force le disque, puis échange d'un coup. L'ancien contenu (s'il est lisible) reste dans « .bak »."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    with _file_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            if backup and path.exists() and path.stat().st_size > 2:
+                try:
+                    bak = path.with_name(path.name + ".bak")
+                    old = path.with_name(path.name + ".bak.tmp")
+                    old.write_bytes(path.read_bytes())
+                    os.replace(old, bak)
+                except OSError:
+                    pass
+            for i in range(6):  # l'antivirus garde parfois le fichier ouvert une fraction de seconde
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError:
+                    if i == 5:
+                        raise
+                    time.sleep(0.05 * (i + 1))
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+
+
+def write_json(path, data, indent=1, backup=True) -> None:
+    write_text(path, json.dumps(data, ensure_ascii=False, indent=indent), backup)
+
+
+def read_json(path, default, kind=None, item=None):
+    """Lit un fichier de données. Abîmé (coupure, disque plein) : il est mis de côté (« .abime ») et la copie « .bak »
+    est reprise. kind = type attendu (list, dict) ; item(x) = élément d'une liste utilisable (les autres sont ignorés)."""
+    path = Path(path)
+
+    def load(p):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        if kind and not isinstance(d, kind):
+            raise ValueError(f"{type(d).__name__} au lieu de {kind.__name__}")
+        return [x for x in d if item(x)] if item and isinstance(d, list) else d
+    with _file_lock:
+        bak = path.with_name(path.name + ".bak")
+        try:
+            return load(path)
+        except FileNotFoundError:
+            return default() if callable(default) else default
+        except OSError:
+            raise
+        except ValueError as e:
+            import logging
+            log = logging.getLogger("jarvis")
+            log.error("fichier de données abîmé : %s (%s)", path.name, type(e).__name__)
+            try:
+                os.replace(path, path.with_name(path.name + ".abime"))  # gardé, au cas où
+            except OSError:
+                pass
+            try:
+                d = load(bak)
+                path.write_bytes(bak.read_bytes())
+                RESCUED.append(path.name)
+                log.warning("données reprises de la copie de secours : %s", path.name)
+                return d
+            except (OSError, ValueError):
+                RESCUED.append("!" + path.name)
+                return default() if callable(default) else default
 
 
 def save(cfg: dict) -> None:
@@ -174,7 +248,7 @@ def save(cfg: dict) -> None:
         for k in SECRETS:
             if data.get(k):
                 data[k] = _protect(data[k])
-    CONFIG_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_json(CONFIG_FILE, data, indent=2)
 
 
 def has_brain(cfg: dict) -> bool:

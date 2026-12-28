@@ -155,6 +155,42 @@ def _com():
     return comtypes, enum, name_key, IPolicyConfig, GUID
 
 
+def master_volume(value=None):
+    """Volume général en % (lu sur la sortie par défaut), après l'avoir réglé si value est donné. None = pas lisible."""
+    try:
+        comtypes, enum, _, _, GUID = _com()
+        from comtypes import COMMETHOD, HRESULT, IUnknown
+        from ctypes import POINTER, c_float, c_int, c_uint, c_void_p
+
+        class IAudioEndpointVolume(IUnknown):
+            _iid_ = GUID("{5CDF2C82-841E-4546-9722-0CF74078229A}")
+            _methods_ = [COMMETHOD([], HRESULT, "RegisterControlChangeNotify", (["in"], c_void_p)),
+                         COMMETHOD([], HRESULT, "UnregisterControlChangeNotify", (["in"], c_void_p)),
+                         COMMETHOD([], HRESULT, "GetChannelCount", (["out"], POINTER(c_uint))),
+                         COMMETHOD([], HRESULT, "SetMasterVolumeLevel", (["in"], c_float), (["in"], c_void_p)),
+                         COMMETHOD([], HRESULT, "SetMasterVolumeLevelScalar", (["in"], c_float), (["in"], c_void_p)),
+                         COMMETHOD([], HRESULT, "GetMasterVolumeLevel", (["out"], POINTER(c_float))),
+                         COMMETHOD([], HRESULT, "GetMasterVolumeLevelScalar", (["out"], POINTER(c_float))),
+                         COMMETHOD([], HRESULT, "SetChannelVolumeLevel", (["in"], c_uint), (["in"], c_float), (["in"], c_void_p)),
+                         COMMETHOD([], HRESULT, "SetChannelVolumeLevelScalar", (["in"], c_uint), (["in"], c_float), (["in"], c_void_p)),
+                         COMMETHOD([], HRESULT, "GetChannelVolumeLevel", (["in"], c_uint), (["out"], POINTER(c_float))),
+                         COMMETHOD([], HRESULT, "GetChannelVolumeLevelScalar", (["in"], c_uint), (["out"], POINTER(c_float))),
+                         COMMETHOD([], HRESULT, "SetMute", (["in"], c_int), (["in"], c_void_p)),
+                         COMMETHOD([], HRESULT, "GetMute", (["out"], POINTER(c_int)))]
+        dev = enum.GetDefaultAudioEndpoint(0, 1)
+        iid = IAudioEndpointVolume._iid_
+        raw = dev.Activate(ctypes.byref(iid), comtypes.CLSCTX_ALL, None)
+        vol = ctypes.cast(raw, POINTER(IAudioEndpointVolume))
+        if value is not None:
+            vol.SetMasterVolumeLevelScalar(max(0.0, min(1.0, float(value) / 100)), None)
+            if value > 0:
+                vol.SetMute(0, None)
+        return round(vol.GetMasterVolumeLevelScalar() * 100)
+    except Exception as e:
+        log.info("volume non lisible (%s)", type(e).__name__)
+        return None
+
+
 def outputs():
     """[(id, nom, est_par_défaut)] des sorties audio branchées."""
     comtypes, enum, key, _, _ = _com()

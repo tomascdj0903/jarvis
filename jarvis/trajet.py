@@ -232,7 +232,7 @@ def geocode(q: str, near=None, countries="", far=False):
                 log.info("lieu trouvé avec « %s » au lieu de « %s »", v, q)
             c[key] = list(hit)
             try:
-                CACHE.write_text(json.dumps(dict(list(c.items())[-300:]), ensure_ascii=False), encoding="utf-8")
+                config.write_json(CACHE, dict(list(c.items())[-300:]), indent=None, backup=False)
             except OSError:
                 pass
             return hit

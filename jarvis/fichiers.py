@@ -14,6 +14,7 @@ import unicodedata
 from pathlib import Path
 
 from . import sons
+from . import config
 from .config import APP_DIR
 
 log = logging.getLogger("jarvis")
@@ -285,7 +286,7 @@ def _opened(path: str):
     if len(d) > 2000:
         d = dict(sorted(d.items(), key=lambda kv: -kv[1])[:1500])
     try:
-        OPENS.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        config.write_json(OPENS, d, indent=None, backup=False)
     except OSError:
         pass
 

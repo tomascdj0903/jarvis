@@ -143,7 +143,8 @@ def _set_aside(model, status, text="", now=None):
         try:
             import json
             keep = {k: v for k, v in _skip.items() if v > now and v - now > SKIP_429_S}
-            _skip_file().write_text(json.dumps(keep), encoding="utf-8")
+            from . import config
+            config.write_json(_skip_file(), keep, backup=False)
         except Exception:
             pass
     elif status == 429:

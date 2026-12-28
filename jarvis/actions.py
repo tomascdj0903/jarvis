@@ -10,7 +10,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import config
+from . import annuler, config
 
 log = logging.getLogger("jarvis")
 user32 = ctypes.windll.user32 if os.name == "nt" else None
@@ -174,12 +174,32 @@ def media(action: str) -> str:
             "stop": "Lecture arrêtée.", "play_pause": "Lecture/pause basculée."}[action]
 
 
+def _level(value=None):
+    """Volume lu (et réglé) directement auprès de Windows ; None si ce n'est pas possible."""
+    if os.name != "nt":
+        return None
+    from . import fenetres
+    return fenetres.master_volume(value)
+
+
 def volume(action: str, steps: int = 5) -> str:
     if action == "mute":
         _press(VK["mute"])
+        annuler.push("le son coupé", lambda: _press(VK["mute"]))
         return "Son coupé/rétabli."
     if action in ("up", "down"):
-        _press(VK["volume_" + action], max(1, min(int(steps), 50)))
+        n = max(1, min(int(steps), 50))
+        before = _level()
+        if before is not None:
+            want = max(0, min(100, before + (2 * n if action == "up" else -2 * n)))
+            now = _level(want)
+            if now is None or abs(now - want) > 3:
+                return "Je n'ai pas réussi à changer le volume."
+            annuler.push("le volume", lambda: f"Volume remis à {_level(before)} %.")
+            return f"Volume à {now} %." + (" C'est le maximum." if now >= 100 else " C'est le minimum." if now <= 0 else "")
+        _press(VK["volume_" + action], n)
+        other = "down" if action == "up" else "up"
+        annuler.push("le volume", lambda: _press(VK["volume_" + other], n))
         return f"Volume {'augmenté' if action == 'up' else 'baissé'}."
     return "Action volume inconnue."
 
@@ -187,30 +207,46 @@ def volume(action: str, steps: int = 5) -> str:
 def set_volume(percent: int) -> str:
     """Volume exact : 50 crans vers le bas (0 %), puis remontée (1 cran = 2 %)."""
     p = max(0, min(100, int(percent)))
+    before = _level()
+    if before is not None:
+        now = _level(p)
+        if now is None or abs(now - p) > 3:  # relu après coup : jamais « réglé » sans l'être
+            return "Je n'ai pas réussi à régler le volume."
+        annuler.push("le volume", lambda: f"Volume remis à {_level(before)} %.")
+        return f"Volume réglé à {now if abs(now - p) > 1 else p} %."
     _press(VK["volume_down"], 50)
     _press(VK["volume_up"], round(p / 2))
     return f"Volume réglé à {p} %."
 
 
-def set_brightness(percent: int) -> str:
+def _lum():
+    r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness"],
+                       capture_output=True, text=True, creationflags=0x08000000)
+    try:
+        return int((r.stdout or "").split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def set_brightness(percent: int, undo=True) -> str:
     """Luminosité de l'écran intégré (portable) via WMI. Les écrans externes ne sont pas pilotables ainsi."""
     p = max(0, min(100, int(percent)))
+    before = _lum() if undo else None
     r = subprocess.run(["powershell", "-NoProfile", "-Command",
                         f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods)"
                         f".WmiSetBrightness(1,{p})"], capture_output=True, text=True, creationflags=0x08000000)
     if r.returncode != 0 or "Exception" in (r.stderr or ""):
         return "Impossible de régler la luminosité de cet écran."
+    if before is not None:
+        annuler.push("la luminosité", lambda: set_brightness(before, undo=False))
     return f"Luminosité réglée à {p} %."
 
 
 def brightness(direction: str, step: int = 20) -> str:
     """« Monte / baisse la luminosité » : lit la valeur actuelle (WMI) et ajoute ou retire 20 %."""
-    r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness"],
-                       capture_output=True, text=True, creationflags=0x08000000)
-    try:
-        now = int((r.stdout or "").split()[0])
-    except (ValueError, IndexError):
+    now = _lum()
+    if now is None:
         return "Impossible de régler la luminosité de cet écran."
     return set_brightness(now + (step if direction == "up" else -step))
 
@@ -603,9 +639,15 @@ def close_app(name: str) -> str:
     exe = cands[0]
     subprocess.run(["taskkill", "/IM", exe], capture_output=True, creationflags=0x08000000)  # douce
     time.sleep(2.5)
+    nice = exe.removesuffix(".exe")
     if exe in _procs():
+        if any(w[1] == exe for w in _windows()):  # fenêtre encore là : il demande sûrement d'enregistrer, on ne force JAMAIS
+            return f"{nice} est encore ouvert : il attend sans doute que tu enregistres ton travail. Je n'ai pas forcé."
         subprocess.run(["taskkill", "/IM", exe, "/F"], capture_output=True, creationflags=0x08000000)
-    return f"{exe.removesuffix('.exe')} fermé."
+        time.sleep(0.6)
+        if exe in _procs():
+            return f"Je n'ai pas réussi à fermer {nice}."
+    return f"{nice} fermé."
 
 
 def list_apps(query: str = "") -> str:
@@ -719,27 +761,46 @@ def open_last_screenshot() -> str:
 
 
 # ---------- Système ----------
+def _shutdown(*args, code=False):
+    r = subprocess.run(["shutdown", *args], capture_output=True, creationflags=0x08000000)
+    return r.returncode if code else r.returncode == 0
+
+
+def _span(s: int) -> str:
+    return f"{s} secondes" if s < 120 else f"{round(s / 60)} minutes" if s < 5400 else f"{round(s / 3600, 1):g} heures".replace(".", ",")
+
+
 def system(action: str, delay: int = 30) -> str:
     if action == "lock":
-        user32.LockWorkStation()
+        if not user32.LockWorkStation():  # 0 = refusé par Windows
+            return "Je n'ai pas réussi à verrouiller la session."
         return "Session verrouillée."
     if action == "screenshot":
         return screenshot("screen")
     if action == "shutdown":
-        subprocess.run(["shutdown", "/s", "/t", str(delay)], creationflags=0x08000000)
-        return f"Arrêt dans {delay} secondes. Dites « annule l'arrêt » pour annuler."
+        if not _shutdown("/s", "/t", str(delay)):
+            return "Je n'ai pas réussi à programmer l'arrêt : Windows a refusé."
+        return f"Arrêt dans {_span(delay)}. Dites « stop » ou « annule » pour l'empêcher."
     if action == "restart":
-        subprocess.run(["shutdown", "/r", "/t", str(delay)], creationflags=0x08000000)
-        return f"Redémarrage dans {delay} secondes."
+        if not _shutdown("/r", "/t", str(delay)):
+            return "Je n'ai pas réussi à programmer le redémarrage : Windows a refusé."
+        return f"Redémarrage dans {_span(delay)}. Dites « stop » pour l'empêcher."
     if action == "cancel_shutdown":
-        subprocess.run(["shutdown", "/a"], creationflags=0x08000000)
-        return "Arrêt annulé."
+        code = _shutdown("/a", code=True)
+        if code == 1116:  # Windows : aucun arrêt en cours
+            return "Aucun arrêt n'était prévu."
+        return "Arrêt annulé." if code == 0 else "Je n'ai pas réussi à annuler l'arrêt : enregistre vite ton travail."
     if action == "sleep":  # VRAIE veille (rundll32 SetSuspendState part en veille prolongée si elle est activée)
-        subprocess.Popen(["powershell", "-NoProfile", "-Command",
-                          "Add-Type -AssemblyName System.Windows.Forms; Start-Sleep 2; "
-                          "[System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"],
-                         creationflags=0x08000000)
-        return "Mise en veille de l'ordinateur."
+        def run():  # la réponse de Windows n'arrive qu'après la phrase : un refus est annoncé ensuite
+            r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                "Add-Type -AssemblyName System.Windows.Forms; Start-Sleep 2; "
+                                "[System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"],
+                               capture_output=True, text=True, creationflags=0x08000000)
+            if r.returncode or "False" in (r.stdout or ""):
+                _problem("Windows a refusé la mise en veille.")
+        import threading
+        threading.Thread(target=run, daemon=True).start()
+        return "Je mets l'ordinateur en veille."
     return "Action système inconnue."
 
 
@@ -750,7 +811,8 @@ def now() -> str:
 
 
 def web_search(query: str) -> str:
-    open_url(f"https://www.google.com/search?q={query}")
+    import urllib.parse
+    open_url("https://www.google.com/search?q=" + urllib.parse.quote_plus(str(query)))
     return f"Recherche « {query} » ouverte."
 
 
@@ -818,8 +880,12 @@ def type_text(text: str, submit: bool = False) -> str:
     """Tape du texte dans la fenêtre active (presse-papiers + Ctrl+V), puis Entrée si submit."""
     if text.strip() == "" and "\n" in text:
         _press(0x0D); return "Entrée."
-    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
-                   input=text, text=True, creationflags=0x08000000)
+    if not user32.GetForegroundWindow():
+        return "Je n'ai pas pu écrire : aucune fenêtre n'est devant."
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
+                       input=text, text=True, creationflags=0x08000000)
+    if r.returncode:
+        return "Je n'ai pas pu écrire : Windows a refusé le presse-papiers."
     time.sleep(0.15)
     user32.keybd_event(0x11, 0, 0, 0); user32.keybd_event(0x56, 0, 0, 0)
     user32.keybd_event(0x56, 0, 2, 0); user32.keybd_event(0x11, 0, 2, 0)

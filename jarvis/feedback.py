@@ -81,9 +81,20 @@ def check_complaint(cfg, text, prev_text, prev_reply):
     return True
 
 
+_STREET = re.compile(r"(?i)\b\d{1,4}(?: ?(?:bis|ter))?,? (?:rue|avenue|av\.?|boulevard|bd|place|chemin|impasse|all[ée]e|route|quai|cours|square|r[ée]sidence)\b"
+                     r"(?: (?:de|du|des|la|le|les|d'|l')*[\w'’-]+){1,5}")
+_HEALTH = re.compile(r"(?i)\b(d[ée]pression|cancer|sida|vih|grossesse|enceinte|avortement|antid[ée]presseurs?|psychiatre|psychologue|psy|anxi[ée]t[ée]|"
+                     r"m[ée]dicaments?|traitement|maladie|allergique|dyslexi\w+|handicap\w*|suicid\w+|h[ôo]pital|docteur [\w-]+|dr\.? [\w-]+)\b")
+_CODE = re.compile(r"(?i)\b(code|digicode|mot de passe|mdp|pin|num[ée]ro)\b([^.,;]{0,25}?)\b(?=[\w-]*\d)([\w-]{3,})")
+
+
 def mask(text: str) -> str:
-    """Retire ce qui pourrait identifier quelqu'un : e-mails, numéros, liens, chemins personnels."""
-    t = str(text or "")[:200]
+    """Retire ce qui pourrait identifier quelqu'un ou le gêner : secrets, e-mails, numéros, adresses, santé, liens, chemins."""
+    from .privacy import redact
+    t = redact(str(text or ""))[:200]
+    t = _STREET.sub("<adresse>", t)
+    t = _CODE.sub(lambda m: m.group(1) + m.group(2) + "<code>", t)
+    t = _HEALTH.sub("<santé>", t)
     t = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>", t)
     t = re.sub(r"https?://\S+", "<lien>", t)
     t = re.sub(r"[A-Za-z]:\\Users\\[^\\\s]+", r"C:\\Users\\<moi>", t)
@@ -112,6 +123,12 @@ def _install_id(cfg):
 def record(cfg, kind, phrase, detail):
     """Note l'erreur ; l'envoie si elle revient (2e fois en 7 jours), une seule fois par jour et par erreur."""
     try:
+        if not cfg.get("log_utterances"):
+            # rapport envoyé tout seul : aucun mot de la personne sans « journal détaillé » (audit du 28/12/2026)
+            detail = "« … »" if kind == "correction" else re.sub(r"«[^»]*»|\"[^\"]*\"", "« … »", str(detail))
+            for w in {w for w in re.findall(r"[\wà-ÿ'-]{4,}", str(phrase or "").lower())}:
+                detail = re.sub(rf"(?i)\b{re.escape(w)}\b", "…", detail)
+            phrase = f"<{len(str(phrase or '').split())} mots>" if phrase else ""
         sig = _signature(kind, detail)
         now = datetime.datetime.now()
         with _lock:
@@ -129,7 +146,8 @@ def record(cfg, kind, phrase, detail):
                 and cfg.get("send_reports", True)
             rows.append({"t": now.isoformat(timespec="seconds"), "kind": kind, "sig": sig,
                          "phrase": mask(phrase), "detail": mask(detail)[:400], "sent": send})
-            LOCAL.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows[-500:]) + "\n", encoding="utf-8")
+            from . import config
+            config.write_text(LOCAL, "\n".join(json.dumps(r, ensure_ascii=False) for r in rows[-500:]) + "\n", backup=False)
         if send:
             body = {"install_id": _install_id(cfg), "version": __version__, "kind": kind, "signature": sig[:120],
                     "phrase": mask(phrase), "detail": mask(detail)[:400], "occurrences": len(week) + 1}
@@ -158,7 +176,7 @@ def _auto_journal(cfg, kind, phrase):
         _last_auto["t"] = now
     body = {"install_id": _install_id(cfg), "version": __version__, "kind": "journal",
             "signature": "journal-auto:" + datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "phrase": f"auto ({kind}) : {mask(phrase)}"[:300], "detail": journal_text(), "occurrences": 1}
+            "phrase": f"auto ({kind}) : {mask(phrase) if cfg.get('log_utterances') else '…'}"[:300], "detail": journal_text(), "occurrences": 1}
     threading.Thread(target=_post, args=(body,), daemon=True).start()
     return True
 

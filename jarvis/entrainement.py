@@ -100,6 +100,27 @@ def to_wav(pcm) -> bytes:
     return buf.getvalue()
 
 
+PACE = {"speech_pause": ""}   # rythme mesuré au dernier entraînement (app.py le met dans les réglages)
+
+
+def longest_pause(pcm, rate=16000) -> float:
+    """La plus longue pause AU MILIEU de la phrase, en secondes."""
+    x = np.asarray(pcm, dtype=np.float32)
+    n = rate // 20
+    if len(x) < n * 6:
+        return 0.0
+    lv = np.sqrt((x[:len(x) // n * n].reshape(-1, n) ** 2).mean(1))
+    on = np.where(lv > max(150.0, np.percentile(lv, 20) * 3, lv.max() * 0.1))[0]
+    return float(np.diff(on).max() - 1) * 0.05 if len(on) > 1 else 0.0
+
+
+def pace(clips) -> str:
+    """« normal », « slow » ou « very_slow », d'après ses vraies pauses (la 3e plus longue : une hésitation isolée ne compte pas)."""
+    p = sorted((longest_pause(c) for c in clips), reverse=True)
+    ref = p[min(2, len(p) - 1)] if p else 0.0
+    return "very_slow" if ref >= 1.6 else "slow" if ref >= 0.75 else "normal"
+
+
 def run(say, record, transcribe, write, apps=(), music=(), enroll=None, stop=lambda: False, show=lambda t: None,
         learn_wake=None) -> str:
     """say(texte) parle ; record() -> son de la phrase répétée ; transcribe(wav) -> texte ; write(pcm) -> ce que la
@@ -161,9 +182,9 @@ def run(say, record, transcribe, write, apps=(), music=(), enroll=None, stop=lam
             enroll([c for c in clips if len(c) >= 16000])
         except Exception as e:
             log.warning("entraînement : empreinte de voix gardée telle quelle (%s)", e)
-    old = {}
     from . import wake
     old = wake.profile()
+    PACE["speech_pause"] = pace(clips) if len(clips) >= 4 else ""
     keep = list(dict.fromkeys(list(old.get("forms") or []) + forms))[-8:]
     config.write_json(config.APP_DIR / "voix_profil.json", {"forms": keep, "date": dt.date.today().isoformat(), "reveil": f"{heard_ok}/5",
                                                             "phrases": f"{first}/{done}", "appris": len(learned)})
@@ -175,6 +196,8 @@ def run(say, record, transcribe, write, apps=(), music=(), enroll=None, stop=lam
         msg += f" J'ai appris {n} chose{'s' if n > 1 else ''} sur ta façon de parler, je m'en servirai tout de suite."
     msg += " Maintenant, je reconnais ta façon de dire « Hey Jarvis »." if mine else \
         " Par contre, je n'ai pas bien entendu tes « Hey Jarvis » : refais l'entraînement au calme." if learn_wake else ""
+    if PACE["speech_pause"] in ("slow", "very_slow"):
+        msg += " J'ai remarqué que tu fais des pauses en parlant : je te laisserai plus de temps."
     if done and first < done * 0.6:
         msg += " Ton micro est peut-être un peu loin ou bruyant : essaie de le rapprocher, puis refais l'entraînement."
     return msg

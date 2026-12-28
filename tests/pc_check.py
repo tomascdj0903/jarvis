@@ -201,4 +201,28 @@ assert buf.value == "Jarvis Test Lecture", buf.value
 pa.kill(); pb.kill()
 print("   sorties audio :", FN.list_outputs())
 print("   « mets le son sur le casque » :", FN.set_output("casque"))
+
+# 9. audit du 28/12 : volume relu après réglage, extinction VRAIMENT programmée puis annulée par « stop »
+from jarvis import annuler as AN, router as RT  # noqa: E402
+lvl = FN.master_volume()
+print("9. volume lu :", lvl)
+if lvl is not None:
+    print("  ", A.set_volume(30), "| relu :", FN.master_volume())
+    assert abs(FN.master_volume() - 30) <= 2
+    print("  ", AN.undo(), "| relu :", FN.master_volume())
+    assert abs(FN.master_volume() - lvl) <= 2
+RT.route.confirm = lambda q: True
+try:
+    r = RT.route("Éteins l'ordinateur dans 60 minutes")
+    print("  ", r)
+    assert r.startswith("Arrêt dans 60 minutes"), r
+    r = RT.route("Stop !")
+    print("   « Stop ! » :", r)
+    assert r == "Arrêt annulé.", r
+    r = A.system("cancel_shutdown")
+    print("   plus rien à annuler :", r)
+    assert r == "Aucun arrêt n'était prévu.", r
+finally:
+    subprocess.run(["shutdown", "/a"], capture_output=True)
+print("EXTINCTION ANNULÉE PAR « STOP » OK")
 print("OUTILS PC OK")

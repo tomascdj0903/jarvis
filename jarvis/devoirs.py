@@ -13,6 +13,7 @@ from html.parser import HTMLParser
 import requests
 
 from . import __version__
+from . import config
 from .config import APP_DIR
 
 log = logging.getLogger("jarvis")
@@ -164,7 +165,7 @@ def _sent_today() -> bool:
 
 def _mark_sent():
     try:
-        STATE.write_text(json.dumps({"last": dt.date.today().isoformat()}), encoding="utf-8")
+        config.write_json(STATE, {"last": dt.date.today().isoformat()}, backup=False)
     except OSError:
         pass
 
