@@ -86,7 +86,7 @@ def transcribe(cfg, audio: bytes, name="vocal.ogg", mime="audio/ogg") -> str:
             from . import gemini
             return gemini.transcribe(cfg["gemini_api_key"], audio, cfg.get("language", "fr"), mime)
         raise RuntimeError("il faut une clé Groq ou Gemini pour les messages vocaux")
-    for model in dict.fromkeys((cfg.get("stt_model") or "whisper-large-v3-turbo", "whisper-large-v3-turbo")):
+    for model in ("whisper-large-v3", "whisper-large-v3-turbo"):
         r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", timeout=30,
                           headers={"Authorization": f"Bearer {key}"}, files={"file": (name, audio, mime)},
                           data={"model": model, "language": cfg.get("language", "fr"), "temperature": "0"})

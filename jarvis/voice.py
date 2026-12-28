@@ -174,6 +174,9 @@ class Voice:
                 return gemini.transcribe(self.cfg["gemini_api_key"], wav, lang)
             raise
 
+    STT_MODELS = ("whisper-large-v3", "whisper-large-v3-turbo")
+    _stt_cool = {}  # modèle -> heure jusqu'à laquelle il est à court
+
     def _wake_hint(self) -> str:
         name = getattr(self, "wake_name", "Hey Jarvis")
         return "" if "jarvis" in name.lower() else f"{name}, "
@@ -188,14 +191,19 @@ class Voice:
                                        # un nom inconnu (« Danyl ») devenait « Dua Lipa », et un son flou recopiait la liste
                                        # + les musiques que CETTE personne a déjà demandées (« Josman » chez qui l'écoute)
                                        "prompt": f"{self._wake_hint()}{self.vocabulary()}"})
-        r = post(self.cfg["stt_model"])
-        if r.status_code in (400, 404) and "model" in r.text.lower():
-            for alt in ("whisper-large-v3-turbo", "whisper-large-v3"):
-                if alt != self.cfg["stt_model"]:
-                    r = post(alt)
-                    if r.ok:
-                        self.cfg["stt_model"] = alt
-                        break
+        # le plus PRÉCIS d'abord (large-v3), puis turbo : chacun a son quota gratuit (100 phrases / jour, 28/12/2026)
+        now = time.time()
+        order = [m for m in self.STT_MODELS if Voice._stt_cool.get(m, 0) <= now] or list(self.STT_MODELS)
+        for m in order:
+            r = post(m)
+            if r.ok:
+                break
+            if r.status_code == 429:
+                day = any(w in r.text.lower() for w in ("per day", "rpd", "asd", "daily"))
+                Voice._stt_cool[m] = now + (3600 if day else 60)
+                log.warning("transcription %s à court : modèle suivant", m)
+            elif not (r.status_code in (400, 404) and "model" in r.text.lower()):
+                break
         if r.status_code >= 400:
             raise RuntimeError(f"Transcription {r.status_code} : {r.text[:150]}")
         return r.json().get("text", "").strip()

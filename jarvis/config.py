@@ -40,9 +40,9 @@ def known_folder(name: str) -> str:
 
 DEFAULTS = {
     "groq_api_key": "",
-    "llm_model": "llama-3.3-70b-versatile",
+    "llm_model": "openai/gpt-oss-120b",
     "read_notifications": False,  # annoncer les nouvelles notifications Windows (« annonce mes notifications »)
-    "stt_model": "whisper-large-v3-turbo",
+    "stt_model": "whisper-large-v3",
     "voice": "fr-FR-HenriNeural",
     "language": "fr",
     "personality": "cash",

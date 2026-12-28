@@ -221,15 +221,20 @@ _ALTS: dict[str, list] = {}   # nom -> toutes les cibles trouvées (raccourci, a
 
 
 def scan_apps() -> dict:
-    """Indexe les raccourcis du menu Démarrer, du Bureau et les jeux Steam."""
+    """Indexe les raccourcis du menu Démarrer, du Bureau (même déplacé dans OneDrive), de la barre des tâches, les
+    applis du Store, les applis web installées et les jeux (Steam, Epic)."""
+    from . import config
+    pins = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Internet Explorer\Quick Launch\User Pinned"
     roots = [
         Path(os.environ.get("ProgramData", r"C:\ProgramData")) / r"Microsoft\Windows\Start Menu\Programs",
         Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs",
+        Path(config.known_folder("Desktop")),  # chez Nico, le Bureau est dans OneDrive : Spotify « introuvable »
         Path.home() / "Desktop",
         Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
+        pins / "TaskBar", pins / "StartMenu",  # « le Spotify qui est dans ma barre des tâches »
     ]
     apps, alts = {}, {}
-    for root in roots:
+    for root in dict.fromkeys(roots):
         if root.exists():
             for p in root.rglob("*"):
                 if p.suffix.lower() in (".lnk", ".url") and "uninstall" not in p.stem.lower() \
@@ -262,21 +267,74 @@ def scan_apps() -> dict:
     # Applis du Microsoft Store / Xbox (WhatsApp, Netflix, Minecraft…)
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
                             "Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }"],
-                           capture_output=True, text=True, timeout=20, creationflags=0x08000000)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+                           creationflags=0x08000000)
         for line in r.stdout.splitlines():
-            if "|" in line and "!" in line:  # AppID des applis Store
+            if "|" in line and "!" not in line:  # appli classique ou appli web installée (Chrome / Edge)
+                nm, aid = line.rsplit("|", 1)
+                k, aid = nm.strip().lower(), aid.strip()
+                if k and aid and not aid.lower().startswith(("http:", "https:")) \
+                        and not re.search(r"uninstall|désinstaller|\.(?:txt|html?|pdf|chm|url)$", f"{k} {aid.lower()}"):
+                    tgt = f"shell:AppsFolder\\{aid}"
+                    apps.setdefault(k, tgt)
+                    alts.setdefault(k, []).append(tgt)
+            elif "|" in line:  # AppID des applis Store
                 nm, aid = line.rsplit("|", 1)
                 k, tgt = nm.strip().lower(), f"shell:AppsFolder\\{aid.strip()}"
                 apps[k] = tgt                         # l'appli Store enregistrée passe avant un vieux raccourci
                 alts.setdefault(k, []).insert(0, tgt)
     except Exception:
         pass
+    for k, proto in (("spotify", "spotify"), ("steam", "steam"), ("discord", "discord")):
+        # installée d'une façon inhabituelle, sans raccourci : Windows sait quand même l'ouvrir par son lien « spotify: »
+        if not any(k in name for name in apps) and _protocol(proto):
+            apps[k] = {"steam": "steam://open/main", "discord": "discord://-/"}.get(k, f"{proto}:")
     _APPS.clear()
     _APPS.update(apps)
     _ALTS.clear()
     _ALTS.update(alts)
     return apps
+
+
+def _protocol(name: str) -> bool:
+    """Un programme installé s'occupe-t-il des liens « name: » ?"""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, name) as k:
+            winreg.QueryValueEx(k, "URL Protocol")
+        for sub in (rf"{name}\shell\open\command", rf"{name}\shell"):
+            try:
+                winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, sub))
+                return True
+            except OSError:
+                pass
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{name}"):
+            return True  # appli du Store
+    except (ImportError, OSError):
+        return False
+
+
+_scanned = [0.0]
+
+
+def _rescan() -> bool:
+    """Appli introuvable : elle a peut-être été installée depuis le démarrage de Jarvis. Liste refaite (au plus toutes
+    les 20 s). True si elle a changé."""
+    if time.time() - _scanned[0] < 20:
+        return False
+    _scanned[0] = time.time()
+    before = set(_APPS)
+    try:
+        scan_apps()
+    except Exception:
+        log.exception("liste des applis")
+        return False
+    new = set(_APPS) - before
+    if new:
+        log.info("applis nouvelles : %s", ", ".join(sorted(new))[:200])
+    return bool(new)
 
 
 def _find_app(name: str):
@@ -479,6 +537,8 @@ def open_app(name: str) -> str:
         if found:
             return found
         # 6. nom MAL ENTENDU (« dis corde ») : appli installée qui sonne pareil, sinon hypothèses de l'IA vérifiées
+        if _rescan():
+            return open_app(name)
         heard = _sounds_app(n)
         if heard and heard != n:
             return open_app(heard)

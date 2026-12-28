@@ -1047,22 +1047,22 @@ def test_rotation_ia():
     try:
         cfg = dict(config.DEFAULTS, groq_api_key="g", llm_model="openai/gpt-oss-120b", auto_model=False)
         b = brain.Brain(cfg, print, lambda q: True)
-        assert b.ask("bonjour") == "Réponse de llama-3.3-70b-versatile.", "Groq : modèle suivant quand l'un est à court"
+        assert b.ask("bonjour") == "Réponse de openai/gpt-oss-20b.", "Groq : modèle suivant quand l'un est à court"
         assert b.cfg["llm_model"] == "openai/gpt-oss-120b", "le modèle choisi dans les réglages reste le même"
         left = brain._COOL[("Groq", "openai/gpt-oss-120b")] - __import__("time").time()
         assert 3000 < left <= 3600, "quota du jour : mis de côté une heure"
         calls.clear()
-        assert b.ask("et maintenant ?") == "Réponse de llama-3.3-70b-versatile."
+        assert b.ask("et maintenant ?") == "Réponse de openai/gpt-oss-20b."
         assert ("api.groq.com", "openai/gpt-oss-120b") not in calls, "modèle à court sauté directement"
         state["ollama"] = "là"  # Ollama installé et lancé : il répond en premier
         calls.clear()
         assert b.ask("salut") == "Réponse locale." and calls[0][0].startswith("127.0.0.1"), calls
         assert not any(h == "api.groq.com" for h, _ in calls), "Groq pas appelé"
         b.cfg["ollama_first"] = False
-        assert b.ask("salut") == "Réponse de llama-3.3-70b-versatile.", "option décochée : Ollama en dernier secours"
+        assert b.ask("salut") == "Réponse de openai/gpt-oss-20b.", "option décochée : Ollama en dernier secours"
         b.cfg["ollama_first"] = True
         state["ollama"] = "lent"
-        assert b.ask("salut") == "Réponse de llama-3.3-70b-versatile.", "Ollama trop lent : l'IA en ligne répond"
+        assert b.ask("salut") == "Réponse de openai/gpt-oss-20b.", "Ollama trop lent : l'IA en ligne répond"
         calls.clear()
         b.ask("encore")
         assert not any(h.startswith("127.0.0.1") for h, _ in calls), "Ollama en panne : pas réessayé la minute suivante"
@@ -1079,7 +1079,7 @@ def test_rotation_ia():
             assert b.ask("salut") == "Réponse locale."
             assert brain._COOL.get("OllamaLent", 0) > clock[0] + 1700, "lenteur notée pour 30 min"
             calls.clear()
-            assert b.ask("salut") == "Réponse de llama-3.3-70b-versatile.", "IA en ligne en premier après un Ollama lent"
+            assert b.ask("salut") == "Réponse de openai/gpt-oss-20b.", "IA en ligne en premier après un Ollama lent"
             assert not any(h.startswith("127.0.0.1") for h, _ in calls)
         finally:
             brain.time.time = real
@@ -4055,6 +4055,7 @@ def test_sons_proches():
         A._hwnds = lambda: set()
         A.focus_app = lambda k: None
         A.switch_window = A.open_bookmark = lambda n: None
+        A.scan_apps = lambda: A._APPS  # le faux catalogue ci-dessus reste celui du « PC »
         S.HYPOTHESES["fn"] = None
         assert A.open_app("dis corde") == "discord ouvert." and launched == ["discord"]
         assert "introuvable" in A.open_app("bidule")  # sons trop différents, pas d'IA : rien d'inventé
@@ -4167,11 +4168,11 @@ def test_ce_qui_manquait():
                  "explique-moi la photosynthèse en détail s'il te plaît"):
         assert not B.is_light(hard, B.pick_tools(hard)), hard
     b2 = B.Brain.__new__(B.Brain)
-    b2.cfg, b2._groq_ids = {"llm_model": "llama-3.3-70b-versatile"}, set(B.PREFERRED)
+    b2.cfg, b2._groq_ids = {"llm_model": "openai/gpt-oss-120b"}, set(B.PREFERRED)
     b2._light = True
-    assert b2._groq_models()[:2] == [B.LIGHT_MODEL, "llama-3.3-70b-versatile"]
+    assert b2._groq_models()[:2] == [B.LIGHT_MODEL, "openai/gpt-oss-120b"]
     b2._light = False
-    assert b2._groq_models()[0] == "llama-3.3-70b-versatile"
+    assert b2._groq_models()[0] == "openai/gpt-oss-120b"
     # 3. navigateur : remplir un champ par son nom (phrase gardée telle quelle), lire toute la page
     from jarvis import navigateur as N, uiclick as U
     assert N.parse_fill("remplis le champ e-mail avec tomas@exemple.fr") == ("e-mail", "tomas@exemple.fr")
@@ -4269,6 +4270,81 @@ def test_ce_qui_manquait():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
     assert "traduction.handle(text" in src and "notifs.start(" in src and "surveille.start(" in src
     print("ce qui manquait (flux, petite IA, page, recherche, prix, notifications, traduction) OK")
+
+
+def test_accents_et_reponses_vides():
+    """Journaux de Nico (26/12) : « BÃ©nÃ© de PNL » cherché sur Spotify, « nâest pas installÃ© » (flux lu en latin-1),
+    et « Je n'ai rien pu faire » à répétition (gpt-oss dépensait ses 250 tokens à réfléchir). Testé avec un VRAI serveur
+    qui, comme Groq, n'annonce pas l'encodage."""
+    import http.server, json as _j, threading as _th
+    import requests as rq
+    from jarvis import brain as B
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            seen.append(_j.loads(self.rfile.read(int(self.headers["content-length"]))))
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")  # pas de charset
+            self.end_headers()
+            args = _j.dumps({"query": "Béné de PNL"}, ensure_ascii=False)
+            deltas = [{"content": "Spotify n’est pas là, Léa. "}, {"content": "C’est noté\u202f!"},
+                      {"tool_calls": [{"index": 0, "id": "c", "function": {"name": "play_music", "arguments": args}}]}]
+            for d in deltas:
+                self.wfile.write(b"data: " + _j.dumps({"choices": [{"delta": d}]}, ensure_ascii=False).encode() + b"\n\n")
+            self.wfile.write(b"data: [DONE]\n\n")
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    _th.Thread(target=srv.serve_forever, daemon=True).start()
+    real, old = B.API_URL, B.requests.post
+    s = rq.Session()
+    s.trust_env = False
+    try:
+        B.API_URL = f"http://127.0.0.1:{srv.server_port}/v1"
+        b = B.Brain(dict(config.DEFAULTS, groq_api_key="g"), print, lambda q: True)
+        said = []
+        b.on_sentence, B.requests.post = said.append, s.post
+        msg = b._read_stream(b._post([{"role": "user", "content": "x"}], tools=False))
+        assert said == ["Spotify n’est pas là, Léa."], said
+        assert msg["content"].endswith("C’est noté\u202f!") and "Ã" not in msg["content"] and "â" not in msg["content"]
+        assert _j.loads(msg["tool_calls"][0]["function"]["arguments"])["query"] == "Béné de PNL"
+        assert seen[0]["reasoning_effort"] == "low" and seen[0]["max_tokens"] >= 800  # de la place pour répondre
+    finally:
+        B.API_URL, B.requests.post = real, old
+        srv.shutdown()
+    assert B.model_opts("qwen/qwen3.8-27b")["reasoning_effort"] == "none" and "reasoning_effort" not in B.model_opts("autre")
+    assert not any("llama" in m or "kimi" in m for m in B.PREFERRED + [B.LIGHT_MODEL, config.DEFAULTS["llm_model"]])
+    # transcription : le modèle précis d'abord ; à court de quota (429), l'autre prend le relais tout de suite
+    sys.modules.setdefault("sounddevice", type(sys)("sounddevice"))
+    from jarvis import voice as V
+    tried = []
+
+    class R:
+        def __init__(self, code):
+            self.status_code, self.ok, self.text = code, code == 200, "Rate limit reached: requests per day (RPD)"
+
+        def json(self):
+            return {"text": " Lance Béné de PNL. "}
+
+    def post(url, data=None, **k):
+        tried.append(data["model"])
+        return R(429 if data["model"] == "whisper-large-v3" else 200)
+    v = V.Voice.__new__(V.Voice)
+    v.cfg = dict(config.DEFAULTS, groq_api_key="g")
+    old, V.requests.post = V.requests.post, post
+    V.Voice._stt_cool.clear()
+    try:
+        assert v._transcribe_groq(b"x") == "Lance Béné de PNL." and tried == ["whisper-large-v3", "whisper-large-v3-turbo"]
+        assert v._transcribe_groq(b"x") and tried[-1] == "whisper-large-v3-turbo" and len(tried) == 3  # pas réessayé
+    finally:
+        V.requests.post = old
+        V.Voice._stt_cool.clear()
+    # applis : Bureau OneDrive, barre des tâches, applis classiques du menu Démarrer, liste refaite si introuvable
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "actions.py"), encoding="utf-8").read()
+    assert 'config.known_folder("Desktop")' in src and '"TaskBar"' in src and "if _rescan():" in src
+    print("accents intacts, réponses jamais vides, transcription à deux modèles, applis mieux trouvées OK")
 
 
 def test_hasard_et_stop():
@@ -4914,5 +4990,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_ce_qui_manquait(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_ce_qui_manquait(); test_accents_et_reponses_vides(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

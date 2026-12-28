@@ -17,8 +17,19 @@ from . import actions, dossiers, musique, wake, agenda, assistant, fichiers, his
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODELS_URL = "https://api.groq.com/openai/v1/models"
 # Ordre de préférence (tous gèrent l'appel d'outils chez Groq)
-PREFERRED = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "openai/gpt-oss-20b",
-             "moonshotai/kimi-k2-instruct", "qwen/qwen3-32b", "llama-3.1-8b-instant"]
+# (28/12/2026 : Groq a retiré tous les modèles Llama, Kimi et Qwen 3 32B ; gratuit = 100 demandes / jour PAR modèle)
+PREFERRED = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
+
+
+def model_opts(model: str) -> dict:
+    """Réglages propres aux modèles qui « réfléchissent » : leur réflexion compte dans max_tokens. Avec 250, gpt-oss
+    dépensait tout à réfléchir et la réponse revenait VIDE (« Je n'ai rien pu faire », journaux du 26/12)."""
+    m = str(model or "").lower()
+    if "gpt-oss" in m:
+        return {"reasoning_effort": "low", "include_reasoning": False, "max_tokens": 900}
+    if "qwen3" in m:
+        return {"reasoning_effort": "none", "max_tokens": 400}
+    return {"max_tokens": 250}
 
 
 class GroqError(Exception):
@@ -281,7 +292,7 @@ def pick_tools(*texts):
     return [t for t in TOOLS if t["function"]["name"] in want]
 
 
-LIGHT_MODEL = "llama-3.1-8b-instant"  # Groq le plus rapide, avec SON quota gratuit (garde celui du gros modèle)
+LIGHT_MODEL = "openai/gpt-oss-20b"  # Groq le plus rapide, avec SON quota gratuit (garde celui du gros modèle)
 HARD = re.compile(r"\b(pourquoi|explique|expliquer|comment (ca )?(marche|fonctionne)|compare|difference|resume|redige|"
                   r"ecris|calcule|traduis|aide moi|conseille|analyse|corrige|plan|strategie|developpe|detaille)\b")
 
@@ -460,7 +471,8 @@ class Brain:
         return chat[0]
 
     def _post(self, messages, tools=True):
-        body = {"model": self.cfg["llm_model"], "messages": messages, "temperature": 0.4, "max_tokens": 250}
+        body = {"model": self.cfg["llm_model"], "messages": messages, "temperature": 0.4}
+        body.update(model_opts(self.cfg["llm_model"]) if not getattr(self, "_plain_opts", False) else {"max_tokens": 1500})
         if tools:
             body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
         if getattr(self, "on_sentence", None):
@@ -478,7 +490,10 @@ class Brain:
         emit = getattr(self, "on_sentence", None)
         if not hasattr(r, "headers") or "text/event-stream" not in (r.headers.get("content-type") or ""):
             return r.json()["choices"][0]["message"]  # pas un flux (vieux serveur) : réponse entière
-        for line in r.iter_lines(decode_unicode=True):
+        for line in r.iter_lines():
+            # TOUJOURS en UTF-8 : sans « charset » annoncé, requests lisait en latin-1 (« Béné » -> « BÃ©nÃ© » cherché
+            # tel quel sur Spotify, « n\u2019est » dit de travers ; vu dans les journaux du 26/12)
+            line = line.decode("utf-8", "replace") if isinstance(line, bytes) else line
             if not line or not line.startswith("data:"):
                 continue
             data = line[5:].strip()
@@ -697,6 +712,9 @@ class Brain:
             if "not in request" in r.text.lower() and getattr(self, "tools", TOOLS) is not TOOLS:
                 self.tools = TOOLS  # il voulait un outil qu'on n'avait pas envoyé : on les envoie tous
             r = self._post(messages, tools)  # le modèle a raté un paramètre d'outil : on redemande une fois
+        if r.status_code == 400 and "reasoning" in r.text.lower() and not getattr(self, "_plain_opts", False):
+            self._plain_opts = True  # réglage de réflexion refusé par ce modèle : on s'en passe
+            r = self._post(messages, tools)
         if r.status_code in (400, 404) and "model" in r.text.lower() and "tool call" not in r.text.lower():
             # modèle retiré ou inaccessible : on en choisit un autre et on le garde
             from . import config

@@ -288,11 +288,11 @@ def wiki_answer(question: str, cfg, sysmsg: str) -> str:
     prompt = (f"Question : {question}\n\nExtraits de Wikipédia :\n{ctx}\n\n"
               "Réponds à la question avec ces extraits seulement. S'ils ne contiennent pas la réponse, réponds exactement : RIEN")
     key = (cfg.get("groq_api_key") or "").strip()
-    for model in ("openai/gpt-oss-120b", "llama-3.3-70b-versatile") if key else ():
+    for model in ("openai/gpt-oss-120b", "openai/gpt-oss-20b") if key else ():
         try:
             r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=30,
                               headers={"Authorization": f"Bearer {key}"},
-                              json={"model": model, "max_tokens": 600, "messages": [
+                              json={"model": model, "max_tokens": 1500, "reasoning_effort": "low", "messages": [
                                   {"role": "system", "content": sysmsg}, {"role": "user", "content": prompt}]})
             if r.ok:
                 txt = (r.json()["choices"][0]["message"].get("content") or "").strip()

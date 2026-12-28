@@ -6,7 +6,7 @@ import re
 
 import requests
 
-PREFERRED = ["meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"]
+PREFERRED = ["qwen/qwen3.8-27b"]  # seul modèle Groq gratuit qui voit les images (28/12/2026)
 
 
 def _model(key):
@@ -18,7 +18,7 @@ def _model(key):
         for m in PREFERRED:
             if m in ids:
                 return m
-        vis = [i for i in ids if any(k in i.lower() for k in ("llama-4", "vision", "-vl", "scout", "maverick", "llava"))]
+        vis = [i for i in ids if any(k in i.lower() for k in ("qwen3.", "llama-4", "vision", "-vl", "scout", "maverick", "llava"))]
         if vis:
             return sorted(vis)[0]
     except Exception:
@@ -36,7 +36,8 @@ def _ask_image(cfg, prompt, b64, max_tokens=300):
     if gm:
         r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=40,
                           headers={"Authorization": f"Bearer {gk}"},
-                          json={"model": gm, "max_tokens": max_tokens, "temperature": 0, "messages": msg})
+                          json={"model": gm, "max_tokens": max(max_tokens, 400), "temperature": 0, "messages": msg,
+                                **({"reasoning_effort": "none"} if "qwen3" in gm else {})})
         if r.ok:
             return r.json()["choices"][0]["message"]["content"].strip()
         errors.append(f"Groq {r.status_code}")
