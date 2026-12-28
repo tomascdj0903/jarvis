@@ -51,6 +51,12 @@ YT, YTM, DEF = "youtube", "youtube_music", "youtube"
 CASES = {
     # phrases réelles mal comprises avant 2.2.34 (tests/data/phrases_reelles.txt)
     "Stop la musique.": "PAUSE",
+    # audit du 28/12 : phrases devinées de travers par la correction des fautes (jamais un clic deviné)
+    "T'as l'heure ?": None,
+    "take a screenshot": None,
+    "Mets la musique en pause.": "PAUSE",
+    "mé la musike en pose": "PAUSE",
+    "Lance la musique que j'aime": None,
     # journal du 19/12 : « au hasard » = un titre choisi par Jarvis (l'IA ouvrait seulement YouTube Music)
     "Est-ce que tu peux me lancer une musique sur Youtube Musique au hasard ?": "RANDOMMUSIC:youtube_music",
     "Mets une musique au hasard.": "RANDOMMUSIC:youtube",

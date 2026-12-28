@@ -438,6 +438,8 @@ RULES = [
      lambda m: actions.media("previous")),
     (r"^(stop+e?|chut+|tais toi|taisez vous|silence|ca suffit|arrete( toi)?|stop+ jarvis|jarvis stop+)( stp| merci)?$",
      lambda m: _hush()),
+    # (« mets la musique en pause » cherchait une musique appelée « en pause »)
+    (r"^(?:mets?|passe) (?:la |le |ma |cette )?(?:musique|chanson|son|video|lecture) (?:en|sur) pause$", lambda m: actions.pause_music()),
     (r"^(mets? (en )?|fais )?pause$|^(arrete|stoppe?|stop|coupe)( la| le)? (musique|lecture|video)( stp)?$",
      lambda m: actions.pause_music()),
     # « lance une musique sur YouTube Music au hasard » (19/12 : l'IA avait seulement ouvert YouTube Music)
@@ -642,6 +644,8 @@ def _music(m):
     if m.group("verb") == "lance" and re.match(r"(le |la )?(dernier|derniere|nouveau|nouvelle) (titre|son|morceau|chanson|single|clip) d", raw):
         return actions.play_music(_q(raw), config.load().get("music_service", "youtube"))
     song = SONG.match(raw)
+    if song and song.group("q").split()[0] in ("que", "qu'", "qui", "dont", "ou"):
+        return None  # « lance la musique que j'aime » : l'IA sait laquelle, ce n'est pas un titre
     if song and m.group("verb") in ("lance", "mets", "joue") and song.group("q").split()[0] not in ("de", "suivante", "precedente"):
         return actions.play_music(song.group("q"), config.load().get("music_service", "youtube"))
     from . import comprendre
@@ -842,6 +846,8 @@ def _sure(cand):
     """Phrase devinée : seulement un réglage connu, une appli / un jeu reconnu ou une demande qui dit « musique ». Jamais
     « mets <n'importe quoi> » : « là c'est bon, t'as vu » (discussion) lançait une musique appelée « bon t'as vu »."""
     from . import comprendre
+    if re.match(r"^(clique|clic|appuie|tape|ecris|selectionne|choisis)\b", cand):
+        return None  # jamais un clic ni une frappe devinés : « t'as l'heure ? » cliquait sur l'heure (audit du 28/12)
     res = _rules(cand, music=False)
     m = re.match(r"^(lance|ouvre|mets|joue|ferme|allume|rallume|relance) (.+)$", cand)
     if res is not None or not m:
