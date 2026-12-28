@@ -4505,6 +4505,13 @@ def test_bugs_de_nico():
         C.FILE, config.APP_DIR = real_files
     # --- confirmation : silence ou réponse floue = on redemande ; un vrai « non » n'est jamais redemandé
     from jarvis.util import is_yes, is_no
+    # audit du 28/12 : « bonjour » validait l'extinction (n'importe quelle phrase courte sans « non »)
+    for a in ("Bonjour.", "Quoi ?", "hein", "euh", "j'ai faim", "Sous-titres réalisés par", "mets du Jul", "tu fais quoi là", "oui bonsoir à tous",
+              "ok on y va", "yes we can", "il a dit oui", "c'est ça le problème", "vas-y passe la balle", "c'est bon pour moi", "attends", "...", ""):
+        assert not is_yes(a), a
+    for a in ("Oui.", "oui oui", "Ouais vas-y", "ok", "D'accord.", "Oui, éteins-le.", "oui s'il te plaît", "oui merci Jarvis", "bien sûr", "Vas-y.",
+              "je confirme", "oui oui c'est bon", "oui éteins l'ordi", "Oui, fais-le.", "carrément", "ouè"):
+        assert is_yes(a), a
     assert is_yes("ouai") and is_yes("Vazy") and is_no("non") and not is_no("") and not is_no("euh attends")
     app = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis", "app.py"), encoding="utf-8").read()
     assert "oui ou non ?" in app and "self._owner_sure()" in app and 'sys.argv[1] == "--uimod"' in app

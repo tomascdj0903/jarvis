@@ -2,18 +2,32 @@
 
 
 YES = ("oui", "ouais", "confirme", "vas-y", "vas y", "ok", "okay", "d'accord", "affirmatif", "yes", "go", "valide",
-       "ouai", "ouaip", "oué", "wé", "ouè", "ouii", "wi", "vasy", "vazy", "yep", "yes", "carrément", "exact", "bien sûr", "fais-le",
+       "ouai", "ouaip", "oué", "wé", "ouè", "ouii", "wi", "vasy", "vazy", "yep", "yes", "carrément", "exactement", "bien sûr", "fais-le",
        "fait-le", "je confirme", "c'est ça", "c'est bon")
 NO = ("non", "pas", "annule", "arrête", "arrete", "stop", "surtout pas", "jamais", "no")
 
 
+# Mots permis autour du « oui » : politesse, hésitation, ou l'ordre répété (« oui éteins-le », « oui ferme l'ordi »)
+AROUND = set("""jarvis hey s'il s'il te vous plaît plait stp svp merci bien sûr sur euh bah ben bon allez alors je j' tu peux le la les
+ l' moi toi l'ordi l'ordinateur ordi pc mon ton éteins eteins éteint éteindre ferme fermer lance ouvre redémarre redemarre supprime efface
+ déplace range réserve reserve envoie programme annule-le mets veille en fais fait faire maintenant tout de suite oui""".split())
+
+
 def is_yes(ans: str) -> bool:
-    """Oui franc et court ; toute négation l'emporte (« non pas ok » = non)."""
+    """Oui franc et court, et RIEN d'autre ; toute négation l'emporte (« non pas ok » = non).
+    Avant le 28/12/2026, n'importe quelle phrase de 6 mots passait pour un oui (« bonjour » éteignait le PC)."""
     import re
-    words = re.findall(r"[a-zà-ÿ'-]+", ans.lower())
-    if not words or any(w in NO for w in words):
+    text = " ".join(re.findall(r"[a-zà-ÿ'-]+", str(ans or "").lower()))
+    words = text.split()
+    if not words or len(words) > 8 or any(w in NO for w in words):
         return False
-    return len(words) <= 6 and any(w in YES or " ".join(words).startswith(w) for w in YES)
+    rest, said = f" {text} ", False
+    for y in sorted(YES, key=len, reverse=True):
+        if f" {y} " in rest:
+            said, rest = True, rest.replace(f" {y} ", "  ").replace("  ", " ")
+            rest = f" {rest.strip()} "
+    left = [p for w in rest.split() for p in w.split("-") if p]
+    return said and all(w in AROUND or w in YES for w in left)
 
 
 def is_no(ans: str) -> bool:
