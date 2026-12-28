@@ -96,19 +96,32 @@ def join_cli(a: dict) -> dict:
     root, end = auto.ControlFromHandle(a["hwnd"]), time.time() + 14
     server = ""
     if a.get("server"):
-        items = [c for c in _named(root, end) if c.ControlType in (auto.ControlType.TreeItemControl, auto.ControlType.ListItemControl)
-                 and not VOICE_CH.search(plain(c.Name))]
-        i = closest(a["server"], [c.Name for c in items])
+        i, items, tries = None, [], time.time() + 8
+        while True:  # Discord construit sa liste pour l'accessibilité APRÈS notre 1re demande : on relit jusqu'à la voir
+            items = [c for c in _named(root, end) if c.ControlType in (auto.ControlType.TreeItemControl, auto.ControlType.ListItemControl)
+                     and not VOICE_CH.search(plain(c.Name))]
+            i = closest(a["server"], [c.Name for c in items])
+            # liste lue deux fois sans ce serveur : il n'y est pas, inutile d'attendre plus
+            if i is not None or time.time() > tries or (len(items) >= 2 and time.time() > tries - 5.5):
+                break
+            time.sleep(0.5)
         if i is None:
             return {"result": None, "why": "server", "seen": [TAIL.sub("", c.Name).strip()[:40] for c in items[:12]]}
         server = TAIL.sub("", items[i].Name).strip()
         _go(items[i])
         time.sleep(1.2)
-    chans = []
+    chans, item, opened = [], (items[i] if a.get("server") else None), time.time()
+    end = max(end, opened + 7)
     while time.time() < end:
         chans = [c for c in _named(root, end) if VOICE_CH.search(plain(c.Name))]
         if chans:
             break
+        if item is not None and time.time() - opened > 1.5:  # le serveur n'a pas réagi au clic « sans souris » : vrai clic
+            try:
+                item.Click(simulateMove=False, waitTime=0)
+            except Exception:
+                pass
+            item = None
         time.sleep(0.5)
     if not chans:
         return {"result": None, "why": "none", "server": server}
@@ -130,9 +143,14 @@ def button_cli(a: dict) -> dict:
             time.sleep(0.8)
     except Exception:
         pass
-    ctrls = [c for c in _named(auto.ControlFromHandle(a["hwnd"]), time.time() + 10)
-             if c.ControlType in (auto.ControlType.ButtonControl, auto.ControlType.CheckBoxControl)]
-    names = [plain(c.Name) for c in ctrls]
+    ctrls, names, tries = [], [], time.time() + 6
+    while time.time() < tries:  # même attente : la page n'est pas lisible tout de suite
+        ctrls = [c for c in _named(auto.ControlFromHandle(a["hwnd"]), time.time() + 10)
+                 if c.ControlType in (auto.ControlType.ButtonControl, auto.ControlType.CheckBoxControl)]
+        names = [plain(c.Name) for c in ctrls]
+        if any(r.match(n) for n in names for r in (MUTE, UNMUTE, LEAVE)):
+            break
+        time.sleep(0.5)
     rx, other = {"mute": (MUTE, UNMUTE), "unmute": (UNMUTE, MUTE), "leave": (LEAVE, None)}[a["what"]]
 
     def state(c):

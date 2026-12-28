@@ -152,6 +152,11 @@ try:
     msg = discord_app.join("vocal une", "l'unarrière", call=call, ready=lambda: h2)  # tel que transcrit chez Nico
     time.sleep(0.8)
     print("Discord :", msg, "| titre :", titre(h2))
+    if titre(h2) != "VOCAL 1":  # pour comprendre : ce que Windows voit vraiment dans la page
+        import uiautomation as _au
+        for c, _ in _au.WalkControl(_au.ControlFromHandle(h2), maxDepth=40):
+            if c.Name:
+                print("   vu :", c.ControlTypeName, repr(c.Name[:60]))
     assert titre(h2) == "VOCAL 1" and "Lunaria" in msg, (msg, titre(h2))
     assert "Je ne trouve pas le serveur" in discord_app.join("vocal 1", "Kaamelott", call=call, ready=lambda: h2)
     msg = discord_app.press("mute", call=call, ready=lambda: h2)
