@@ -90,6 +90,16 @@ def strip_wake_word(text: str) -> str:
     return _strip_wake(text) or text
 
 
+def after_wake(text: str) -> str:
+    """Réveil sûr : les 3 s gardées avant le réveil peuvent contenir la fin d'une discussion (« On mange à midi. Hey Jarvis,
+    lance Spotify ») -> on ne garde que ce qui suit le premier « Jarvis »."""
+    import re
+    m = re.search(r"(?:\b(?:hey|hé|he|eh|et|ok|okay|dis|salut|a|à)\W+)?\b(?:d?jarvis|jervis|jarvi|javis|jarvice|jarviz)\b\W*", text or "", re.I)
+    if not m or len(text[:m.start()].split()) > 12:
+        return text
+    return "Jarvis, " + text[m.end():] if text[m.end():].strip() else "Hey Jarvis"
+
+
 def only_wake_word(text: str) -> bool:
     """La phrase n'est QUE le mot de réveil (« Et Jarvis. », « Hey Jarvis ? ») : rien à demander à l'IA."""
     import re
@@ -98,7 +108,7 @@ def only_wake_word(text: str) -> bool:
 
 def _strip_wake(text: str) -> str:
     import re
-    t = re.sub(r"^\W*((hey|hé|he|eh|et|ok|okay|dis|salut|j['’]ai|j['’]|ai|chez|e)\W*)?\w*(jarvis|jervis|jarvi|service)\w*\W*", "", text,
+    t = re.sub(r"^\W*((hey|hé|he|eh|et|ok|okay|dis|salut|j['’]ai|j['’]|ai|chez|e|a|à|ah|oh)\W*)?\w*(jarvis|jervis|jarvi|javis|service)\w*\W*", "", text,
                flags=re.I).strip()
     if t == text.strip() and _WAKE["core"]:
         # le nom choisi, accents ignorés : on enlève autant de mots que le nom en compte (avec « hey » / « ok »)

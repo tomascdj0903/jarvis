@@ -78,12 +78,12 @@ class Voice:
         ring = collections.deque(maxlen=int(max(self.wake.preroll_s, 3.0) * RATE / CHUNK))
         n, hot, k = 0, 0, 0
         self.trusted = False
+        thr = self.cfg["wake_threshold"]
         if getattr(self.wake, "mine", None):  # réglé sur sa voix : plus besoin d'un détecteur général trop sensible
             thr = max(thr, 0.35)
         ear = getattr(self, "ear", None) if getattr(self.wake, "kind", "") == "oww" and "jarvis" in self.wake.name.lower() else None
         if ear:
             ear.reset()
-        thr = self.cfg["wake_threshold"]
         while True:
             data, _ = self.stream.read(CHUNK)
             ring.append(data.copy())

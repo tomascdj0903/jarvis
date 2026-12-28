@@ -4505,6 +4505,29 @@ def test_bugs_de_nico():
         C.FILE, config.APP_DIR = real_files
     # --- confirmation : silence ou réponse floue = on redemande ; un vrai « non » n'est jamais redemandé
     from jarvis.util import is_yes, is_no
+    from jarvis.util import after_wake, only_wake_word, strip_wake_word
+    assert strip_wake_word(after_wake("On mange à midi. Hey Jarvis, lance Spotify.")) == "lance Spotify."
+    assert only_wake_word(after_wake("ouais grave. Et Jarvis.")) and after_wake("Lance Spotify") == "Lance Spotify"
+    assert strip_wake_word("Et Javis, mets PNL") == "mets PNL" and strip_wake_word("A Jarvis, démute-moi") == "démute-moi"
+    # la boucle d'écoute elle-même (28/12, contrôle Windows : plantait juste après l'entraînement)
+    from jarvis import voice as VO
+
+    class FakeWake:
+        kind, name, preroll_s, verify, command_said, mine, mine_hit = "oww", "Hey Jarvis", 1.5, False, False, object(), False
+        def reset(self): self.n = 0
+        def feed(self, pcm):
+            self.n += 1
+            self.mine_hit = self.n == 4
+            return 0.0
+
+    class Mic:
+        def start(self): pass
+        def read(self, n): return np.zeros((n, 1), np.int16), False
+    import threading as _th
+    v = VO.Voice.__new__(VO.Voice)
+    v.cfg = dict(config.DEFAULTS); v.wake_cfg = W.current(v.cfg); v.wake, v.ear, v.trigger = FakeWake(), None, _th.Event()
+    v.speaking, v.paused, v.last_score, v.noise, v.on_state, v._open = _th.Event(), False, 0.0, 100.0, lambda *a: None, Mic
+    assert v.wait_for_wake() == "wake" and v.trusted and v.needs_verify and len(v.preroll) == 4
     # audit du 28/12 : « bonjour » validait l'extinction (n'importe quelle phrase courte sans « non »)
     for a in ("Bonjour.", "Quoi ?", "hein", "euh", "j'ai faim", "Sous-titres réalisés par", "mets du Jul", "tu fais quoi là", "oui bonsoir à tous",
               "ok on y va", "yes we can", "il a dit oui", "c'est ça le problème", "vas-y passe la balle", "c'est bon pour moi", "attends", "...", ""):

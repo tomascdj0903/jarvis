@@ -22,7 +22,7 @@ _feedback.install()  # mémorise les dernières actions, pour comprendre un « t
 log = logging.getLogger("jarvis")
 
 STARTUP_LNK = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup\Jarvis.lnk"
-from .util import is_yes, is_no, has_wake_word, strip_wake_word, only_wake_word, _privacy, session_locked  # noqa
+from .util import after_wake, is_yes, is_no, has_wake_word, strip_wake_word, only_wake_word, _privacy, session_locked  # noqa
 
 
 # ---------- Écran de démarrage ----------
@@ -983,6 +983,8 @@ class Jarvis:
                         log.info("réveil incertain rejeté (pas de « Jarvis » entendu) : %s", _privacy(text, self.cfg))
                         self.hud.set("idle")
                         continue
+                if how == "wake" and getattr(self.voice, "trusted", False):
+                    text = after_wake(text)
                 if only_wake_word(text):  # juste « Hey Jarvis » : il répond et écoute la suite, sans l'IA
                     log.info("USER: %s (mot de réveil seul)", _privacy(text, self.cfg))
                     self.say("Oui ?")
