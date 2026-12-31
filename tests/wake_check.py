@@ -155,8 +155,8 @@ print("HEY JARVIS AVEC ACCENT FRANÇAIS OK")
 import types  # noqa: E402
 
 
-def enregistre(first, pause, second=None):
-    room = lambda s: (np.random.RandomState(2).randn(int(16000 * s)) * 20).astype(np.int16)
+def enregistre(first, pause, second=None, bruit=2):
+    room = lambda s: (np.random.RandomState(bruit).randn(int(16000 * s)) * 20).astype(np.int16)
     x = np.concatenate([room(.3), clips[first], room(pause)] + ([clips[second]] if second else []) + [room(8)])
     t = [0.0]
 
@@ -183,6 +183,9 @@ assert v.follow, "le suivi de la phrase doit être prêt sur Windows x64"
 got, end = enregistre("pause1", 2.0, "pause2")
 print(f"« Rappelle-moi demain de… (2 s) …rappeler ma grand-mère » : parole finie à {end:.1f} s, enregistré {got:.1f} s | {v.follow.text()}")
 assert got >= end, "phrase coupée au milieu"
+for b in range(3, 11):  # d'autres bruits de fond : Vosk efface parfois le « de » pendant le silence (31/12)
+    got, end = enregistre("pause1", 2.0, "pause2", b)
+    assert got >= end, f"phrase coupée au milieu (bruit {b}) : {v.follow.text()}"
 got, end = enregistre("fini", 0)
 print(f"« Ouvre Spotify » : fini à {end:.1f} s, enregistré {got:.1f} s (pas d'attente en plus)")
 assert got - end < 1.6

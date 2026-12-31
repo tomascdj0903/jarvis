@@ -30,6 +30,22 @@ def is_yes(ans: str) -> bool:
     return said and all(w in AROUND or w in YES for w in left)
 
 
+ORDERS = {"ferm": "ferme fermer fermes fermez", "lanc": "lance lancer lances lancez", "ouvr": "ouvre ouvrir ouvres ouvrez",
+          "déplac": "déplace déplacer deplace", "rang": "range ranger ranges", "réserv": "réserve réserver reserve"}
+
+
+def confirms(question: str, ans: str) -> bool:
+    """Oui à CETTE question : « oui », « Aïe Jarvis, je confirme » (« Hey Jarvis » mal transcrit), ou l'ordre répété (« ferme » à « Je
+    dois fermer Discord. Vous confirmez ? », Nico 30/12). Jamais l'ordre répété pour ce qui est grave (éteindre, supprimer, effacer)."""
+    import re
+    ans = strip_wake_word(str(ans or "")).strip()
+    if is_yes(ans):
+        return True
+    words = re.findall(r"[a-zà-ÿ]+", ans.lower())
+    said = next((v.split() for k, v in ORDERS.items() if re.search(rf"\b{k}", str(question).lower())), [])
+    return bool(said) and 1 <= len(words) <= 4 and any(w in said for w in words) and all(w in said or w in AROUND for w in words)
+
+
 def is_no(ans: str) -> bool:
     """Un vrai « non » (à distinguer d'une réponse vide ou mal entendue : là, on redemande)."""
     import re
@@ -90,6 +106,19 @@ def strip_wake_word(text: str) -> str:
     return _strip_wake(text) or text
 
 
+def speaks_to_me(text: str) -> bool:
+    """La phrase ressemble à une demande (un ordre ou une question), pas à un bout de discussion. Sert quand le réveil est
+    incertain : Nico, 29/12, « Pas de témoins, bah c'est témoins » (dit à ses amis) recevait une réponse."""
+    from .comprendre import VERBS, _near
+    ws = _plain(text).replace("'", " ").split()
+    if len(ws) < 2:
+        return False
+    first = [w for w in ws[:6] if w not in ("euh", "bah", "alors", "bon", "hey", "et", "s", "il", "te", "plait", "ok", "oui", "allez")][:3]
+    ask = ("quel", "quelle", "quels", "quelles", "quand", "comment", "combien", "pourquoi", "ou", "qui", "que", "qu", "quoi", "est", "peux", "peut", "pourrais",
+           "veux", "voudrais", "aimerais", "envie", "besoin", "faut", "donne", "trouve", "raconte", "explique", "aide", "fais", "dis", "skip")
+    return any(w in VERBS or _near(w, VERBS) for w in first[:2]) or any(w in ask for w in first)
+
+
 def after_wake(text: str) -> str:
     """Réveil sûr : les 3 s gardées avant le réveil peuvent contenir la fin d'une discussion (« On mange à midi. Hey Jarvis,
     lance Spotify ») -> on ne garde que ce qui suit le premier « Jarvis »."""
@@ -108,7 +137,7 @@ def only_wake_word(text: str) -> bool:
 
 def _strip_wake(text: str) -> str:
     import re
-    t = re.sub(r"^\W*((hey|hé|he|eh|et|ok|okay|dis|salut|j['’]ai|j['’]|ai|chez|e|a|à|ah|oh)\W*)?\w*(jarvis|jervis|jarvi|javis|service)\w*\W*", "", text,
+    t = re.sub(r"^\W*(?:(?:aïe|aie|aille|allez|hey|hé|eh|bon|ah|oh)\W+)*((hey|hé|he|eh|et|ok|okay|dis|salut|j['’]ai|j['’]|ai|chez|e|a|à|ah|oh)\W*)?\w*(jarvis|jervis|jarvi|javis|service)\w*\W*", "", text,
                flags=re.I).strip()
     if t == text.strip() and _WAKE["core"]:
         # le nom choisi, accents ignorés : on enlève autant de mots que le nom en compte (avec « hey » / « ok »)

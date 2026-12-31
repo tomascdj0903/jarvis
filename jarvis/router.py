@@ -17,7 +17,7 @@ def _norm(t: str) -> str:
     return re.sub(r"[^\w\s']", " ", t).strip()
 
 
-WAKE = r"^((hey|he|hey|eh|et|ok|okay|dis|salut|ah|oh|bon|a|e|allez|j'ai|ai) )*jarvis\b[ ,]*"
+WAKE = r"^((hey|he|hey|aie|aille|eh|et|ok|okay|dis|salut|ah|oh|bon|a|e|allez|j'ai|ai) )*jarvis\b[ ,]*"
 POLITE = [
     r"^(est ce que |est-ce que )?(tu peux|tu pourrais|peux tu|pourrais tu|tu veux bien|veux tu) ",
     r"^(?:j'ai envie d'|j'aimerais qu'on |tu peux m'|peux tu m')", r"^(je veux|je voudrais|j'aimerais|j'ai envie de|on va|on peut|vas y) ",
@@ -853,6 +853,44 @@ def _weather(t):
         return None  # l'IA prendra le relais
 
 
+SAID = {"text": "", "t": 0.0}  # dernière phrase de Jarvis (posée par app.say) : « lesquelles ? » -> « Spotify et Steam »
+_SND = r"(?:son|sons|volume|musique)"
+_ON = r"(?: (?:sur|de|dans|du) (?:la |le |l'|mon |ma )?(?:spotify|youtube music|youtube|deezer|discord|musique|pc|ordi|ordinateur|chrome|jeu))"
+
+
+def _tidy(t: str) -> str:
+    """Phrases dites avec un détail de trop, ramenées à l'ordre connu (journal de Nico, 29/12)."""
+    # « augmente un peu le son sur Spotify » lançait la chanson « Juste un peu »
+    m = re.match(rf"^(monte|augmente|hausse|baisse|diminue|reduis|remonte|descends)((?: un peu| encore| beaucoup)*) (?:le |la |du )?{_SND}"
+                 rf"((?: un peu| encore| beaucoup)*){_ON}?((?: un peu| encore| beaucoup)*)$", t)
+    if m:
+        up = m.group(1) in ("monte", "augmente", "hausse", "remonte")
+        return ("monte" if up else "baisse") + " le son" + (" encore" if "encore" in t else "")
+    m = re.match(rf"^((?:coupe|mute|remets|mets|regle|monte|baisse) (?:le |la )?(?:son|volume)){_ON}((?: (?:a|au|sur) .+)?)$", t)
+    if m:
+        return m.group(1) + m.group(2)
+    if re.match(r"^(?:mets?|fais|mettre) (?:la |en |sur |une |le )?pause$", t):
+        return "mets pause"  # « mets la pause » lançait une chanson « La pause »
+    # « lance la musique qui est actuellement en écoute » = lecture, pas un titre
+    if re.match(r"^(?:lance|remets|mets|reprends|relance|joue|continue) (?:la |ma |le |mon )?(?:musique|chanson|son|titre|morceau|lecture)"
+                r" (?:qui (?:est|etait|joue|jouait|tournait)\b.*|(?:actuellement |deja )?en (?:cours|ecoute|lecture)\b.*|actuelle?|d'avant|que j'ecoutais.*|la ou .+)$", t):
+        return "mets musique"
+    return t
+
+
+def _playlist(t: str):
+    """« lance Boîtier de Oboy sur la playlist rap », « sur la playlist rap, lance Boîtier de Oboy » : le titre est lancé, et Jarvis dit
+    qu'il ne sait pas le prendre DANS la playlist (avant : PowerShell ouvert, ou toute la phrase cherchée)."""
+    name = r"(?:la |ma |mon |l')?(?:playlists?|play list|album)(?: qui s'appelle| de| du)? "
+    m = re.match(rf"^(?:lance|mets|joue|ecoute) (?P<q>.+?) (?:sur|dans|de) {name}(?P<p>.+)$", t) or \
+        re.match(rf"^(?:sur|dans) {name}(?P<p>.+?) (?:lance|mets|joue|ecoute)(?: moi)? (?P<q>.+)$", t)
+    if not m or re.match(r"^(?:la |une |de la |les )?(?:musiques?|chansons?|titres?|sons?|morceaux?|playlist)(?: au hasard)?$", m.group("q")):
+        return None
+    svc = re.search(r" (?:sur|dans) (youtube music|youtube|spotify|deezer)$", m.group("p"))
+    res = actions.play_music(_q(m.group("q")), SERVICES[svc.group(1)] if svc else config.load().get("music_service", "youtube"))
+    return f"{res} Par contre, je ne sais pas encore choisir un titre à l'intérieur d'une playlist."
+
+
 def _open(name):
     res = actions.open_app(name)
     return None if "introuvable" in res else res  # sinon on laisse l'IA chercher mieux
@@ -886,6 +924,17 @@ NEGATED = re.compile(
     rf"\b(?:je (?:ne |n')?(?:veux|voulais|voudrais) pas (?:que tu|qu'on|de)|(?:il )?(?:ne )?faut (?:surtout )?pas (?:que tu )?|evite (?:de |d')|je (?:ne )?t'ai pas (?:dit|demande) (?:de |d')|"
     rf"je (?:ne )?t'ai (?:jamais|rien) (?:dit|demande))|"
     rf"^(?:arrete|cesse) (?:de |d')(?:me |m'|le |la |les |l')?{_INF}\b")
+
+
+def _instead(text: str) -> str:
+    """« Ne fais pas X, fais Y » : la partie à faire (« » s'il n'y en a pas, ou si elle est refusée elle aussi)."""
+    parts = re.split(r"[,.;!]+\s*|\b(?:mais|plut[oô]t)\b", text)
+    for i in range(1, len(parts)):
+        rest = ", ".join(p.strip() for p in parts[i:] if p.strip())
+        n = _norm(rest)
+        if re.match(rf"(?:et |juste |seulement )*{_IMP}\b", n) and len(n.split()) > 1 and not re.search(r"\b(pas|plus|jamais|rien|non)\b", n):
+            return re.sub(r"(?i)^(?:et|juste|seulement)\s+", "", rest)
+    return ""
 
 
 def _declined(t: str):
@@ -969,7 +1018,8 @@ def _route(text: str):
     t = clean(text)
     res = _declined(n)
     if res is not None:
-        return res
+        rest = "" if annuler.pending() else _instead(text)  # « Lance pas Discord sur Spotify, lance Discord » (Nico, 28/12)
+        return _route(rest) if rest else res
     try:
         res = _edit_reminder(t)
     except Exception as e:
@@ -997,6 +1047,19 @@ def _route(text: str):
         pass
     if not t:
         return None
+    try:  # « lance Discord est Steam », « ferme Discord, Opera GX et Steam », « ferme toutes les applis » : AVANT les musiques
+        from . import applis
+        res = applis.handle(t, SAID["text"] if time.time() - SAID["t"] < 60 else "", getattr(route, "confirm", None))
+        if res is not None:
+            return res
+    except Exception as e:
+        import logging
+        logging.getLogger("jarvis").exception("applis")
+        return _failed(t, e)
+    t = _tidy(t)
+    res = _playlist(t)
+    if res is not None:
+        return res
     try:  # « fais une recherche approfondie sur … » : dossier avec sources (Gemini + Google, gratuit)
         from . import recherche
         q = recherche.topic(text)

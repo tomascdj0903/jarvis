@@ -105,22 +105,30 @@ def play_cli(a: dict) -> dict:
     except Exception:
         pass
     root = auto.ControlFromHandle(hwnd)
-    end, seen = time.time() + a.get("wait", 9), 0
+    end, seen, last_error = time.time() + a.get("wait", 9), 0, ""
     while time.time() < end:
         buttons, rows = [], []
-        for c, _d in auto.WalkControl(root, includeTop=False, maxDepth=60):
-            if time.time() > end:
-                break
-            try:
-                name = c.Name
-                if not name or len(name) > 200:
+        try:
+            for c, _d in auto.WalkControl(root, includeTop=False, maxDepth=60):
+                if time.time() > end:
+                    break
+                try:
+                    name = c.Name
+                    if not name or len(name) > 200:
+                        continue
+                    if c.ControlType == auto.ControlType.ButtonControl:
+                        buttons.append((c, name))
+                    elif title and _words(name) == _words(title):
+                        rows.append(c)
+                except Exception:
                     continue
-                if c.ControlType == auto.ControlType.ButtonControl:
-                    buttons.append((c, name))
-                elif title and _words(name) == _words(title):
-                    rows.append(c)
+        except Exception as e:  # la page se recharge pendant la lecture (« COMError … aucun des abonnés », Nico 29/12) : on relit
+            last_error = f"{type(e).__name__}: {str(e)[:80]}"
+            time.sleep(0.4)
+            try:
+                root = auto.ControlFromHandle(hwnd)
             except Exception:
-                continue
+                pass
         seen = max(seen, len(buttons))
         i = pick([n for _, n in buttons], title, artist)
         if i is not None:
@@ -128,7 +136,12 @@ def play_cli(a: dict) -> dict:
             try:
                 c.GetInvokePattern().Invoke()
             except Exception:
-                c.Click(simulateMove=False, waitTime=0)
+                try:
+                    c.Click(simulateMove=False, waitTime=0)
+                except Exception as e:  # bouton remplacé entre-temps : on le recherche
+                    last_error = f"{type(e).__name__}: {str(e)[:80]}"
+                    time.sleep(0.3)
+                    continue
             return {"result": name[:80], "how": "bouton"}
         if rows and time.time() > end - 4:  # pas de bouton : double-clic sur la ligne du titre
             c = rows[0]
@@ -136,7 +149,7 @@ def play_cli(a: dict) -> dict:
             c.DoubleClick(simulateMove=False, waitTime=0)
             return {"result": c.Name[:80], "how": "ligne"}
         time.sleep(0.5)
-    return {"result": None, "buttons": seen}
+    return {"result": None, "buttons": seen, **({"raté": last_error} if last_error else {})}
 
 
 # ---------- lancer ----------
@@ -205,6 +218,8 @@ def play(query: str, resolver=resolve, opener=_open, window=_window, press=None,
         log.warning("spotify : %s", e)
         res = {}
     log.info("spotify « %s » -> %s : %s", query, said, res)
+    if not res.get("result") and artist != "titres likes" and not artist:  # rien dans le catalogue : on ne dit pas « j'ai trouvé »
+        return f"Je ne trouve pas {said} : j'ai peut-être mal entendu. Redis-moi le titre et l'artiste."
     if not res.get("result"):
         return f"J'ai trouvé {said} sur Spotify, mais je n'arrive pas à appuyer sur lecture. Clique sur le bouton vert."
     for _ in range(14):

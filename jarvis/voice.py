@@ -147,6 +147,7 @@ class Voice:
         if own:
             st = self._open(); st.start()
         frames = list(getattr(self, "preroll", []))
+        hanging = ""  # phrase restée en suspens au début du silence (« rappelle-moi demain DE »)
         silent, started = 0.0, bool(getattr(self, "preroll_command", False) and frames)
         if frames and not started and getattr(getattr(self, "wake", None), "kind", "") == "vosk":
             start_timeout = min(start_timeout, 3.0)  # la phrase est déjà dans le son gardé : pas 5 s d'attente
@@ -182,11 +183,14 @@ class Voice:
                 self.on_state("listening", min(1.0, lvl / 3000))
                 speech = max(250.0, self.noise * 3.0)   # seuil adapté au micro et à la pièce
                 if lvl > speech:
-                    started, silent = True, 0.0
+                    started, silent, hanging = True, 0.0, ""
                 else:
                     silent += CHUNK / RATE
+                    # le petit mot final est parfois EFFACÉ par Vosk pendant le silence (« de » disparaît) : on s'en souvient
+                    if follow and started and 0.5 <= silent < silence_s and self._not_finished(follow):
+                        hanging = follow.text()
                 if started and silent >= silence_s:
-                    if not (follow and silent < 3.5 and self._not_finished(follow)):
+                    if not (follow and silent < 3.5 and (self._not_finished(follow) or hanging and len(follow.text()) <= len(hanging) + 1)):
                         break
                 if not started and time.time() - t0 > start_timeout:
                     break

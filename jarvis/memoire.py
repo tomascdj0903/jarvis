@@ -16,7 +16,7 @@ _lock = threading.Lock()
 
 _START = r"^\W*(?:(?:hey|he|hé|ok|dis|et)\W+)?(?:jarvis\W+)?(?:s'il te pla[iî]t\W+)?"
 REMEMBER = re.compile(_START + r"(?:retiens(?: bien)?|souviens[- ]toi|rappelle[- ]toi|m[ée]morise|garde en (?:t[êe]te|m[ée]moire)|"
-                      r"n'oublie (?:pas|jamais)|note bien|sache)\s+(?:bien\s+)?(?:que|qu')\s*(?P<f>.+)$", re.I)
+                      r"n'oublie (?:pas|jamais)|note bien|(?:[^.?!]{0,40}, )?sache)\s+(?:bien\s+)?(?:que|qu')\s*(?P<f>.+)$", re.I)
 FORGET = re.compile(_START + r"(?:oublie|efface|supprime)\s+(?:le fait\s+)?(?:que|qu')\s*(?P<f>.+)$", re.I)
 FORGET_ALL = re.compile(r"^(oublie|efface|supprime|vide|reinitialise)( moi)? (tout ce que tu sais (sur|de) moi|"
                         r"tous (mes|tes) souvenirs|ta memoire|toute ta memoire|tout ce que tu as retenu)$")

@@ -769,6 +769,13 @@ class Brain:
             front = None
         if front:
             return a.watch(query, front)
+        try:  # « lance Discord et Steam » : des applis, jamais une chanson de ce nom
+            from . import applis
+            p = applis.plan(f"lance {query}") if not a.is_music_phrase(said) else None
+            if p and p[0] == "ouvre" and not p[2] and p[1] and not any(x in applis.MUSIC for x in p[1]):
+                return " ".join(a.open_app(x) for x in p[1])
+        except Exception:
+            log.exception("applis ou musique")
         return a.play_music(query, self.cfg.get("music_service", "youtube"))
 
     def _from_user(self, name, args, said) -> bool:
@@ -808,7 +815,7 @@ class Brain:
                     "open_website": f"ouvrir {site}" + (" (l'adresse contient des informations)" if re.search(r"[?&=]", args.get("url", "")) else ""), "open_path": f"ouvrir {Path(args.get('path', '')).stem}",
                     "organize_downloads": "ranger vos téléchargements"}.get(name, f"{name} {args.get('action', '')}")
             if not self.confirm(self._t("confirm").format(what=what)):
-                return "Action annulée par l'utilisateur."
+                return "D'accord, je ne fais rien."
         cfg = self.cfg
         table = {
             "open_app": lambda: a.open_app(args["name"]),

@@ -377,7 +377,14 @@ def _find_app(name: str):
     if n in _APPS:
         return n, _APPS[n]
     words = [w for w in n.split() if len(w) > 1]
-    cands = [k for k in _APPS if n in k] or ([k for k in _APPS if all(w in k for w in words)] if words else [])
+    from . import jeux
+    if jeux.norm(n) in jeux.SHORT:  # « cod » = Call of Duty, jamais Visual Studio Code
+        k = jeux.match(n, list(_APPS))
+        return (k, _APPS[k]) if k else (None, None)
+
+    def has(w, k):  # au DÉBUT d'un mot : « ell » n'est pas dans « powershell »
+        return re.search(rf"(?<!\w){re.escape(w)}", k)
+    cands = [k for k in _APPS if has(n, k)] or ([k for k in _APPS if all(has(w, k) for w in words)] if words else [])
     if cands:
         best = min(cands, key=len)
         return best, _APPS[best]
@@ -394,13 +401,21 @@ def _sounds_app(n: str):
         log.info("appli : « %s » sonne comme « %s » (%.2f)", n, key, score)
         return key
 
+    # appli DÉCRITE (« le truc des appels vidéo » -> Teams) : là, l'IA a le droit de proposer un nom qui sonne autrement
+    described = re.match(r"^(?:le |la |l'|mon |un )?(?:truc|machin|chose|logiciel|programme|appli\w*|outil|site)\b", n)
+    if len(n.split()) > (8 if described else 4):
+        return None  # une phrase entière n'est pas un nom d'appli mal entendu
+
     def installed(h):
         h = h.lower().strip()
         if len(h) < 3:
             return None
-        if h in _APPS:
-            return h
-        return _find_app(h)[0] or sons.closest(h, names, 0.9)[0]
+        key = h if h in _APPS else _find_app(h)[0] or sons.closest(h, names, 0.9)[0]
+        # l'IA propose, mais ça doit RESSEMBLER à ce qui a été dit (Nico, 29/12 : une musique demandée ouvrait PowerShell)
+        if key and not described and max(sons.sounds_like(n, h), sons.sounds_like(n, key)) < 0.5:
+            log.info("hypothèse écartée (ne ressemble pas) : %s", key)
+            return None
+        return key
     return sons.verified(n, "appli", installed)[1]
 
 
@@ -620,6 +635,43 @@ def _procs():
     return {line.split('","')[0].strip('"').lower() for line in r.stdout.splitlines() if line}
 
 
+# nom dit -> programme, quand Windows l'appelle autrement (« ferme Opera GX » : « aucun programme ouvert », Nico 30/12)
+EXES = {"opera gx": "opera", "opera": "opera", "edge": "msedge", "microsoft edge": "msedge", "google chrome": "chrome", "word": "winword",
+        "excel": "excel", "powerpoint": "powerpnt", "outlook": "outlook", "bloc notes": "notepad", "bloc-notes": "notepad", "call of duty": "cod",
+        "roblox": "robloxplayerbeta", "roblox player": "robloxplayerbeta", "minecraft": "javaw", "epic games": "epicgameslauncher",
+        "epic games launcher": "epicgameslauncher", "ea": "eadesktop", "ubisoft connect": "upc", "visual studio code": "code", "obs": "obs64",
+        "obs studio": "obs64", "steam": "steam", "whatsapp": "whatsapp.root", "teams": "ms-teams", "vlc": "vlc", "firefox": "firefox"}
+
+
+def exe_of(name: str) -> str:
+    n = name.lower().strip().removesuffix(".exe")
+    return EXES.get(n, n.replace(" ", "")) + ".exe"
+
+
+def open_programs() -> dict:
+    """{programme: nom à dire} des applis qui ont une fenêtre (jamais Windows ni Jarvis)."""
+    names = {v + ".exe": k for k, v in reversed(list(EXES.items()))}
+    out = {}
+    for _hwnd, exe, title in _windows():
+        if exe and title and exe not in PROTECTED and exe not in ("applicationframehost.exe", "textinputhost.exe", "systemsettings.exe",
+                                                                  "nvidia overlay.exe", "msedgewebview2.exe"):
+            out.setdefault(exe, names.get(exe, exe.removesuffix(".exe")).capitalize())
+    return out
+
+
+def close_programs(exes: list) -> list:
+    """Croix de chaque fenêtre (jamais forcé). Renvoie ceux qui sont encore ouverts."""
+    for hwnd, exe, _title in _windows():
+        if exe in exes and exe not in PROTECTED:
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    for _ in range(10):
+        time.sleep(0.5)
+        left = {w[1] for w in _windows()} & set(exes)
+        if not left:
+            return []
+    return [e for e in exes if e in left]
+
+
 def close_app(name: str) -> str:
     """Ferme UN programme : nom d'exe exact (ou exact sans espaces), jamais un processus système.
     Fermeture douce d'abord (comme la croix), forcée seulement si le programme ne répond pas."""
@@ -627,7 +679,7 @@ def close_app(name: str) -> str:
     if len(want) < 3:
         return "Nom de programme trop court, précisez lequel fermer."
     procs = _procs()
-    cands = [p for p in procs if p.removesuffix(".exe") in (want, want.replace(" ", ""))]
+    cands = [p for p in procs if p.removesuffix(".exe") in (want, want.replace(" ", ""))] or [p for p in procs if p == exe_of(want)]
     if not cands:  # nom de fenêtre (ex. « word » -> winword.exe)
         wins = [w for w in _windows() if want in w[2].lower() and w[1]]
         cands = sorted({w[1] for w in wins})

@@ -15,6 +15,7 @@ import zipfile
 from pathlib import Path
 
 from . import config
+from .sons import phon
 
 log = logging.getLogger("jarvis")
 
@@ -182,7 +183,24 @@ class StopWords:
             raise ValueError("aucun mot d'arrêt dans le dictionnaire")
         self.rec = KaldiRecognizer(m, 16000, json.dumps(self.phrases + ["[unk]"], ensure_ascii=False))  # accents tels quels
         self.rec.SetWords(True)
-        self.heard = ""
+        self.heard, self.conf = "", 0.0
+        self.free = KaldiRecognizer(m, 16000)  # tous les mots du français : il relit, sans être obligé de choisir un mot d'arrêt
+        self.last = []
+
+    def sure(self, spoken: str = "") -> bool:
+        """Le même son relu avec TOUT le vocabulaire : est-ce bien ce mot, tout seul ? (31/12/2026 : la grammaire réduite entendait
+        « chut » ou « arrête » dans une discussion, 19 fois par heure de voix, et coupait Jarvis chez Nico.)"""
+        self.free.Reset()
+        self.free.AcceptWaveform(b"".join(self.last))
+        said = set(_low(spoken).split())
+        ws = [w for w in _low(json.loads(self.free.FinalResult()).get("text") or "").split() if w not in said and w not in CALLS]
+        key = lambda t: phon(re.sub(r"[^a-zà-ÿ]", "", t))
+        # confirmé par le son, ou mot très sûr dit SEUL (« chut » est si court que le français libre écrit « tu », et le bruit ajoute un mot)
+        ok = len(ws) <= len(self.heard.split()) + 1 and bool(ws) and key(_low(self.heard)) in key("".join(ws)) \
+            or len(ws) <= len(self.heard.split()) + 1 and self.conf >= 0.95
+        if not ok:
+            log.info("« %s » pendant la parole : pas confirmé, ignoré", self.heard)
+        return ok
 
     def judge(self, items, spoken: str = "") -> bool:
         words = [w.get("word", "") for w in items]
@@ -195,15 +213,17 @@ class StopWords:
         if re.search(rf"(^| ){re.escape(text)}( |$)", _low(spoken)):
             log.info("« %s » entendu mais Jarvis le disait lui-même : ignoré", text)
             return False
-        self.heard = text
+        self.heard, self.conf = text, min(float(w.get("conf", 0)) for w in items)
         return True
 
     def feed(self, pcm16, spoken: str = "") -> bool:
+        self.last = (self.last + [pcm16.tobytes()])[-max(1, 40000 // max(1, len(pcm16))):]  # les 2,5 dernières secondes
         if not self.rec.AcceptWaveform(pcm16.tobytes()):
             return False
-        return self.judge(json.loads(self.rec.Result()).get("result") or [], spoken)
+        return self.judge(json.loads(self.rec.Result()).get("result") or [], spoken) and self.sure(spoken)
 
     def reset(self):
+        self.last = []
         self.rec.Reset()
 
 

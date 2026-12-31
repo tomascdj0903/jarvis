@@ -31,7 +31,7 @@ def _norm_text(t):
     return _unwake(_norm(t))
 
 
-from .util import after_wake, is_yes, is_no, has_wake_word, strip_wake_word, only_wake_word, _privacy, session_locked  # noqa
+from .util import after_wake, speaks_to_me, confirms, is_yes, is_no, has_wake_word, strip_wake_word, only_wake_word, _privacy, session_locked  # noqa
 
 
 # ---------- Écran de démarrage ----------
@@ -716,6 +716,9 @@ class Jarvis:
     def say(self, text):
         from .util import adapt_address
         text = adapt_address(text, self.cfg)  # réglage « Tutoiement » : les phrases toutes faites passent au « tu »
+        from . import router
+        import time as _now
+        router.SAID.update(text=text, t=_now.time())  # « lesquelles ? » -> « Spotify et Steam »
         if getattr(self._ctx, "quiet", False):  # commande venue du téléphone : la réponse part dans Discord
             log.info("JARVIS (téléphone): %s", _privacy(text, self.cfg))
             self._ctx.said.append(text)
@@ -742,14 +745,14 @@ class Jarvis:
         self.say(question)
         self.voice.beep()
         ans = self.voice.listen(owner_only=True).lower()
-        ok = is_yes(ans) and not self.voice.rejected  # une autre voix ne peut pas confirmer
+        ok = confirms(question, ans) and not self.voice.rejected  # une autre voix ne peut pas confirmer
         if not ok and not self.voice.rejected and not is_no(ans):
             # rien entendu, ou réponse pas claire (« éteins le PC », 27/12 : deux « oui » perdus) : on redemande une fois
             log.info("CONFIRM: pas compris (%s), je redemande", _privacy(ans, self.cfg) or "silence")
             self.say("Je n'ai pas bien entendu : oui ou non ?")
             self.voice.beep()
             ans = self.voice.listen(owner_only=True).lower()
-            ok = is_yes(ans) and not self.voice.rejected
+            ok = confirms(question, ans) and not self.voice.rejected
         log.info("CONFIRM: %s%s", "oui" if ok else "non", " (voix non reconnue)" if self.voice.rejected else "")
         return ok
 
@@ -1022,7 +1025,7 @@ class Jarvis:
                     # du propriétaire bien reconnue après un réveil correct (28/12 : Nico était reconnu à 0,50-0,57 et ses
                     # phrases étaient quand même jetées)
                     if not (getattr(self.voice, "trusted", False) or has_wake_word(text) or looks_like_command(text)
-                            or (score >= 0.3 and self._owner_sure() and len(text.split()) >= 2)):
+                            or (score >= 0.3 and self._owner_sure() and speaks_to_me(text))):
                         log.info("réveil incertain rejeté (pas de « Jarvis » entendu) : %s", _privacy(text, self.cfg))
                         self.hud.set("idle")
                         continue

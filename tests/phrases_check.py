@@ -85,7 +85,8 @@ def outcome(route, p):
         return f"PLANTAGE {e.__class__.__name__}: {e}"
     if r is None:
         return "IA"
-    r = re.sub(r"\d", "#", str(r))
+    r = re.sub(r"\b1er\b", "##", str(r))  # « le 1er janvier » : le résultat attendu ne doit pas dépendre du jour du test
+    r = re.sub(r"\d", "#", r)
     r = re.sub(r"\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b", "<jour>", r)
     r = re.sub(r"\b(janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)\b", "<mois>", r)
     r = re.sub(r"^(Bonjour|Bonsoir)\b", "Bonjour", r)

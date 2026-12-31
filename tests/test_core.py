@@ -5295,6 +5295,45 @@ def test_methodes_existent():
     print("méthodes de Jarvis toutes présentes OK")
 
 
+def test_journal_de_nico_31():
+    """Journal de Nico (29-31/12/2026) : « lance Discord et Steam » ouvrait Spotify, « Aïe Jarvis, je confirme » n'était pas un oui, une
+    discussion recevait une réponse, « chut » entendu à tort coupait Jarvis, Spotify qui se recharge faisait échouer la lecture."""
+    import json, subprocess, types
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run([sys.executable, os.path.join(here, "applis_check.py")], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    assert r.returncode == 0 and "APPLIS OK" in r.stdout, r.stdout[-1500:] + r.stderr[-1500:]
+    from jarvis.util import confirms, speaks_to_me, strip_wake_word
+    q = "Je dois fermer discord. Tu confirmes ?"
+    for a in ("oui", "hey jarvis, ferme.", "aïe aïe aïe jarvis, je confirme.", "ferme", "ferme-le"):
+        assert confirms(q, a), a
+    for a in ("non", "ferme pas", "bonjour", "", "ferme la porte", "ferme la fenêtre"):
+        assert not confirms(q, a), a
+    assert not confirms("J'éteins l'ordinateur maintenant ?", "éteins") and not confirms("J'efface tout ton historique ?", "efface")
+    assert strip_wake_word("Aïe aïe aïe Jarvis, lance Steam") == "lance Steam"
+    for t in ("Pas de témoins, bah c'est témoins, témoins.", "mais non c'est pas ça", "j'ai trop faim là"):
+        assert not speaks_to_me(t), t
+    for t in ("ferme toutes les poches", "tu peux fermer discord", "quel temps fait-il", "lence spotifaille", "Allez skip de musique"):
+        assert speaks_to_me(t), t
+    from jarvis import memoire, wake
+    assert memoire.REMEMBER.match("En tout cas, en août, sache que Lisa sera avec toi").group("f") == "Lisa sera avec toi"
+    # « chut » reconnu par la petite grammaire : relu avec tout le français avant de couper Jarvis
+    sw = wake.StopWords.__new__(wake.StopWords)
+    sw.last = [b"x"]
+    sw.free = types.SimpleNamespace(Reset=lambda: None, AcceptWaveform=lambda b: None, FinalResult=lambda: json.dumps({"text": sw.t}))
+    for heard, conf, free, want in (("chut", 1.0, "on a perdu la partie parce que tu", False), ("chut", 1.0, "tu", True), ("arrête", 0.8, "arrête", True),
+                                    ("arrête", 0.8, "il faut que tu arrêtes de faire ça", False), ("stop", 0.75, "", False),
+                                    ("tais toi", 0.8, "tais-toi", True)):
+        sw.heard, sw.conf, sw.t = heard, conf, free
+        assert sw.sure() is want, (heard, conf, free)
+    # catalogue muet : on ne dit pas « j'ai trouvé »
+    from jarvis import spotify
+    r = spotify.play("poutier de oboi", resolver=lambda q: None, opener=lambda *a: True, window=lambda: 1, press=lambda a: {"result": None}, playing=lambda: None,
+                     sleep=lambda s: None)
+    assert "Je ne trouve pas" in r and "J'ai trouvé" not in r, r
+    print("journal de Nico du 31/12 (plusieurs applis, oui, discussion, fausses coupures, Spotify) OK")
+
+
 def test_modules_dans_exe():
     """Chaque module de jarvis/ doit être importé par une vraie instruction import (PyInstaller ne voit pas
     importlib.import_module) : sinon il manque dans le .exe et l'auto-test bloque la mise à jour (vu en 2.2.34)."""
@@ -5316,5 +5355,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_ce_qui_manquait(); test_accents_et_reponses_vides(); test_bugs_de_nico(); test_top10_audit(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_ce_qui_manquait(); test_accents_et_reponses_vides(); test_bugs_de_nico(); test_journal_de_nico_31(); test_top10_audit(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")
