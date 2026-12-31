@@ -658,7 +658,10 @@ def _close(name):
         return None
     if name in getattr(actions, "WEB_APPS", {}):  # un site (YouTube, Netflix…) : son onglet, jamais tout le navigateur
         return actions.close_tab(name)
-    return actions.close_app(name)
+    res = actions.close_app(name)
+    if str(res).endswith("fermé."):  # « annule ça » la rouvre
+        annuler.push(f"la fermeture de {name}", lambda: _open(name))
+    return res
 
 
 def _cancel_stop():
@@ -765,7 +768,10 @@ def comprendre_control(s):
 def _music(m):
     raw = re.sub(r" (au hasard|aleatoirement|n'importe laquelle)$", "", m.group("q").strip())  # « mets PNL au hasard »
     svc = m.group("svc")
-    if re.fullmatch(r"(?:l[ea]s?|ca|tout|moi)", raw):
+    if m.group("verb") == "joue" and not svc and re.match(r"(?i)^(?:à|au|aux) ", original(raw)) and not re.search(r" (?:hasard|fond)$", raw):
+        game = re.sub(r"^(?:a|au|aux) ", "", raw)  # « joue à cache-cache » : un jeu, jamais une chanson
+        return _open(game) if _app_like(game) else None
+    if re.fullmatch(r"(?:l[ea]s?|ca|tout|moi|bien|mieux|serieusement|normalement|pas)", raw):
         return None  # « mets-le. » : le quoi ?
     level = re.match(r"^(?:le |la )?(?:a|au|sur) (\d{1,3})(?: ?%| pour ?cent)?$", raw)
     if level:  # « mets-le à 50 » (journal du 27/12 : « le a 50 » cherché comme une musique)
@@ -1047,6 +1053,15 @@ def _route(text: str):
         pass
     if not t:
         return None
+    try:  # « oublie mon téléphone », « on m'a volé mon téléphone »
+        from . import verrou
+        res = verrou.handle(text)
+        if res is not None:
+            return res
+    except Exception as e:
+        import logging
+        logging.getLogger("jarvis").exception("téléphone")
+        return _failed(t, e)
     try:  # « lance Discord est Steam », « ferme Discord, Opera GX et Steam », « ferme toutes les applis » : AVANT les musiques
         from . import applis
         res = applis.handle(t, SAID["text"] if time.time() - SAID["t"] < 60 else "", getattr(route, "confirm", None))

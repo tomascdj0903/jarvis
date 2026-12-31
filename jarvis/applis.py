@@ -183,6 +183,10 @@ def close_all(keep: str, confirm):
     if not (confirm and confirm(f"Je ferme {shown} ?")):
         return "D'accord, je ne ferme rien."
     left = actions.close_programs(list(names))
+    from . import annuler
+    shut = [n.lower() for e, n in names.items() if e not in left]
+    if shut:
+        annuler.push("la fermeture des applis", lambda: " ".join(actions.open_app(n) for n in shut))
     if left:
         return f"C'est fait, sauf {', '.join(names[e] for e in left)} : il attend sans doute que vous enregistriez votre travail."
     return "C'est fait, tout est fermé."

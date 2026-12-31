@@ -1,5 +1,5 @@
 """Petites fonctions pures (testables sans interface)."""
-
+import re
 
 YES = ("oui", "ouais", "confirme", "vas-y", "vas y", "ok", "okay", "d'accord", "affirmatif", "yes", "go", "valide",
        "ouai", "ouaip", "oué", "wé", "ouè", "ouii", "wi", "vasy", "vazy", "yep", "yes", "carrément", "exactement", "bien sûr", "fais-le",
@@ -34,13 +34,23 @@ ORDERS = {"ferm": "ferme fermer fermes fermez", "lanc": "lance lancer lances lan
           "déplac": "déplace déplacer deplace", "rang": "range ranger ranges", "réserv": "réserve réserver reserve"}
 
 
+# ce qui ne se rattrape pas : là, « oui oui » (télé), « allez go » ou « d'accord merci » (dits à quelqu'un d'autre) ne suffisent pas
+GRAVE = re.compile(r"(?i)\b(?:j'éteins|je redémarre|éteindre|redémarrer|en veille|j'efface|je supprime|je vide|j'oublie|supprimer|effacer|vider)\b")
+
+
+def _clear_yes(ans: str) -> bool:
+    """Un seul oui, clair : « oui », « oui Jarvis », « oui vas-y », « je confirme », « oui éteins l'ordi »."""
+    ws = re.findall(r"[a-zà-ÿ']+", ans.lower())
+    return len(ws) == len(set(ws)) and not {"merci", "allez", "go", "yes", "bien", "sûr", "bon"} & set(ws)
+
+
 def confirms(question: str, ans: str) -> bool:
     """Oui à CETTE question : « oui », « Aïe Jarvis, je confirme » (« Hey Jarvis » mal transcrit), ou l'ordre répété (« ferme » à « Je
     dois fermer Discord. Vous confirmez ? », Nico 30/12). Jamais l'ordre répété pour ce qui est grave (éteindre, supprimer, effacer)."""
     import re
     ans = strip_wake_word(str(ans or "")).strip()
     if is_yes(ans):
-        return True
+        return not GRAVE.search(str(question)) or _clear_yes(ans)
     words = re.findall(r"[a-zà-ÿ]+", ans.lower())
     said = next((v.split() for k, v in ORDERS.items() if re.search(rf"\b{k}", str(question).lower())), [])
     return bool(said) and 1 <= len(words) <= 4 and any(w in said for w in words) and all(w in said or w in AROUND for w in words)
@@ -179,6 +189,10 @@ def speakable(text: str) -> str:
     t = re.sub(r"(?<=\w)[\u2010\u2011\u2012](?=\w)", "-", t)      # puis‑je -> puis-je
     t = re.sub(r"\s[\u2013\u2014-]{1,2}\s", ", ", t)                 # tirets de phrase -> pause
     t = t.replace("…", ".").replace("...", ".").replace("°C", " degrés").replace("°", " degrés")
+    n = r"(?<=[\w)²³%€])\s*{}\s*(?=[-−(]?[\w(])"  # « 5 < 7 », « 2 × 3 = 6 » : dits, au lieu d'être effacés
+    for sign, word in (("<=|≤", "inférieur ou égal à"), (">=|≥", "supérieur ou égal à"), ("!=|≠", "différent de"), ("<", "inférieur à"), (">", "supérieur à"),
+                       ("={1,3}|≈", "égale"), ("[×✕]", "fois"), ("÷", "divisé par")):
+        t = re.sub(n.replace("{}", f"(?:{sign})") if sign not in ("<", ">") else r"(?<=[\w)²³%€])\s+" + sign + r"\s+(?=[-−(]?[\w(])", f" {word} ", t)
     t = re.sub(r"[«»\"“”„*#_`~|\\\[\]{}<>^=]", " ", t)
     t = re.sub(r"\s*[()]\s*", ", ", t)
     t = re.sub(r"(?<=[a-zà-ÿ])/(?=[a-zà-ÿ])", " ou ", t)
@@ -232,7 +246,11 @@ _TU_IMPERATIVE = {
     "collez": "colle", "copiez": "copie", "tapez": "tape", "écrivez": "écris", "donnez": "donne", "lancez": "lance",
     "activez": "active", "autorisez": "autorise", "renseignez": "renseigne", "remplissez": "remplis",
     "fermez": "ferme", "excusez": "excuse", "rapprochez": "rapproche", "reformulez": "reformule",
+    "prenez": "prends", "reprenez": "reprends", "mettez": "mets", "remettez": "remets", "venez": "viens", "revenez": "reviens", "tenez": "tiens",
+    "voyez": "vois", "faites": "fais", "refaites": "refais", "répondez": "réponds", "finissez": "finis", "lisez": "lis", "relisez": "relis",
+    "éteignez": "éteins", "sortez": "sors", "suivez": "suis", "envoyez": "envoie", "soyez": "sois", "ayez": "aie", "promettez": "promets",
 }
+_NOT_EZ = {"assez", "chez", "nez", "rez", "rendez", "suez", "fez", "raz"}  # finissent par « ez » sans être un ordre
 _MASC_E = {"message", "téléphone", "compte", "programme", "problème", "système", "groupe", "service", "site", "mode",
            "code", "nombre", "titre", "modèle", "rendez-vous", "fichier", "dossier", "journal", "ordinateur", "micro",
            "casque", "écran", "navigateur", "réglage", "cache", "disque", "bureau", "agenda", "trajet", "volume",
@@ -254,8 +272,7 @@ def _ton(word):
 def tutoyer(text: str) -> str:
     """« Vous avez 2 mails, dites « lis-les » pour votre résumé » -> « Tu as 2 mails, dis « lis-les » pour ton résumé »."""
     import re
-    if not text or "vous" not in text.lower() and "votre" not in text.lower() and "vos " not in text.lower() \
-            and not any(re.search(rf"\b{v}\b", text, re.I) for v in _TU_IMPERATIVE):
+    if not text or not re.search(r"\b(?:vous|votre|vos|faites|dites|\w{2,}ez)\b", text, re.I):
         return text
     t = text
     for a, b in _TU_VERBS:
@@ -263,14 +280,16 @@ def tutoyer(text: str) -> str:
     t = re.sub(r"\b(vous)\s+confirmez\b", lambda m: _cap(m.group(1), "tu confirmes"), t, flags=re.I)
     t = re.sub(r"\b(chez|pour|avec|à|de|sans|comme|après|avant|sur) vous\b", r"\1 toi", t, flags=re.I)
     t = re.sub(r"\b(je|il|elle|on|ça|cela) vous\b", r"\1 te", t, flags=re.I)
-    t = re.sub(r"\bvous\s+(\w+?)ez\b", lambda m: _cap(m.group(0), f"tu {m.group(1)}es"), t, flags=re.I)
-    t = re.sub(r"\b(\w+)ez-vous\b", lambda m: _cap(m.group(0), f"{m.group(1)}es-tu"), t, flags=re.I)
+    t = re.sub(r"(?<!-)\bvous\s+(?!chez\b|assez\b)(\w+?)ez\b", lambda m: _cap(m.group(0), f"tu {m.group(1)}es"), t, flags=re.I)
+    t = re.sub(r"\b(?!rendez-)(\w+)ez-vous\b", lambda m: _cap(m.group(0), f"{m.group(1)}es-tu"), t, flags=re.I)
     for a, b in _TU_IMPERATIVE.items():
         t = re.sub(rf"\b{a}\b", lambda m, b=b: _cap(m.group(0), b), t, flags=re.I)
+    # les autres ordres (« utilisez », « sélectionnez », « redemandez-moi ») : verbes réguliers, on retire le « z »
+    t = re.sub(r"\b([a-zà-ÿ]{3,}e)z\b", lambda m: m.group(0) if m.group(0).lower() in _NOT_EZ else m.group(1), t, flags=re.I)
     t = re.sub(r"\bvotre\s+([\wéèêàâîôûç'-]+)", lambda m: _cap(m.group(0), f"{_ton(m.group(1))} {m.group(1)}"), t, flags=re.I)
     t = re.sub(r"\bvos\b", lambda m: _cap(m.group(0), "tes"), t, flags=re.I)
-    t = re.sub(r"\bvous\b", lambda m: _cap(m.group(0), "tu"), t, flags=re.I)
-    return t
+    t = re.sub(r"(?<!rendez-)\bvous\b", lambda m: _cap(m.group(0), "tu"), t, flags=re.I)
+    return re.sub(r"\b(je|il|elle|on|ça|cela) te (?=[aeiouyéèêàâîôû])", r"\1 t'", t, flags=re.I)  # « je vous aide » -> « je t'aide »
 
 
 def adapt_address(text: str, cfg) -> str:

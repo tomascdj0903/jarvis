@@ -292,6 +292,11 @@ class Bot:
                 self.send(ch, HELP)
                 return
             if re.fullmatch(r"(envoie |montre |fais )?(moi )?(l'|une |la )?(ecran|écran|capture( d'(ecran|écran))?|screenshot)", t):
+                from . import verrou
+                gate = verrou.phone_gate(self.cfg, text)
+                if gate:  # code secret du téléphone : l'écran du PC est privé
+                    self.send(ch, gate[0])
+                    return
                 self.typing(ch)
                 self.send_file(ch, "Voici l'écran du PC.", screenshot_png(), "ecran.png")
                 return

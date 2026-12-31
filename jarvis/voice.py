@@ -147,6 +147,7 @@ class Voice:
         if own:
             st = self._open(); st.start()
         frames = list(getattr(self, "preroll", []))
+        self._early, guess = None, None  # sans Vosk (PC ARM) : la phrase est transcrite pendant le silence, pour savoir si elle est finie
         hanging = ""  # phrase restée en suspens au début du silence (« rappelle-moi demain DE »)
         silent, started = 0.0, bool(getattr(self, "preroll_command", False) and frames)
         if frames and not started and getattr(getattr(self, "wake", None), "kind", "") == "vosk":
@@ -183,13 +184,21 @@ class Voice:
                 self.on_state("listening", min(1.0, lvl / 3000))
                 speech = max(250.0, self.noise * 3.0)   # seuil adapté au micro et à la pièce
                 if lvl > speech:
-                    started, silent, hanging = True, 0.0, ""
+                    started, silent, hanging, guess = True, 0.0, "", None
                 else:
                     silent += CHUNK / RATE
                     # le petit mot final est parfois EFFACÉ par Vosk pendant le silence (« de » disparaît) : on s'en souvient
                     if follow and started and 0.5 <= silent < silence_s and self._not_finished(follow):
                         hanging = follow.text()
-                if started and silent >= silence_s:
+                if started and silent >= silence_s and not follow and not max_s:
+                    if guess is None:
+                        guess = self._peek(frames)
+                    if guess["done"] and guess["text"] is not None and not self._unfinished(guess["text"]):
+                        self._early = guess["text"]  # déjà transcrite : pas de 2e envoi, pas d'attente en plus
+                        break
+                    if silent >= 3.5:
+                        break
+                elif started and silent >= silence_s:
                     if not (follow and silent < 3.5 and (self._not_finished(follow) or hanging and len(follow.text()) <= len(hanging) + 1)):
                         break
                 if not started and time.time() - t0 > start_timeout:
@@ -198,11 +207,38 @@ class Voice:
             try: st.stop(); st.close()
             except Exception: pass
             self.stream = None
+        return self._wav(frames)
+
+    @staticmethod
+    def _wav(frames) -> bytes:
         buf = io.BytesIO()
         with wave.open(buf, "wb") as w:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(RATE)
             w.writeframes(np.concatenate(frames).tobytes())
         return buf.getvalue()
+
+    def _peek(self, frames) -> dict:
+        """Transcrit en arrière-plan ce qui est déjà dit, pendant que le micro continue. Une autre voix que celle du propriétaire
+        n'est jamais envoyée. text = None : on ne sait pas (hors ligne…), on laisse alors 3,5 s."""
+        got = {"done": False, "text": None}
+        frames = list(frames)
+
+        def run():
+            try:
+                from . import voiceid
+                pcm = np.concatenate(frames)[:, 0]
+                if not (getattr(self, "_owner_only", False) and voiceid.active() and not voiceid.is_owner(pcm, self.cfg.get("voice_id_threshold"))):
+                    got["text"] = self.transcribe(self._wav(frames))
+            except Exception as e:
+                log.info("phrase finie ? transcription en avance impossible : %s", e)
+            got["done"] = True
+        threading.Thread(target=run, daemon=True, name="phrase finie ?").start()
+        return got
+
+    @staticmethod
+    def _unfinished(text) -> bool:
+        from . import wake
+        return wake.unfinished(re.sub(r"[.…!?,;:]+\s*$", "", str(text or "")))
 
     @staticmethod
     def _not_finished(follow) -> bool:
@@ -353,20 +389,46 @@ class Voice:
     HALLU = ("sous-titrage", "sous titrage", "radio-canada", "radio canada", "amara.org", "merci d'avoir regardé",
              "sous-titres réalisés", "abonnez-vous", "st' 501", "sous-titres par", "♪")
 
+    # phrases que Whisper invente sur un silence, une respiration ou de la musique (elles viennent de sous-titres de vidéos)
+    PHANTOM = re.compile(r"^(?:merci(?: beaucoup| bien)?(?: à tous| à vous| d'avance)?(?: et (?:à bientôt|au revoir))?|au revoir|à bientôt|à la prochaine|musique(?: douce| de fin)?|"
+                         r"thank you(?: very much| for watching)?|thanks|bye(?: bye)?|you|générique(?: de fin)?|applaudissements|rires?|"
+                         r"c'est la fin de la vidéo|fin(?: de la vidéo)?|hum+|euh+)$", re.I)
+
+    def phantom(self, text: str, voiced=None, written=None) -> bool:
+        """Phrase inventée ? `voiced` : secondes de voix dans l'enregistrement ; `written` : ce que l'autre oreille (Vosk) a écrit.
+        Un vrai « merci » dure plus de 0,35 s et l'autre oreille l'entend aussi : il est gardé."""
+        t = re.sub(r"^[\W_]+|[\W_]+$", "", str(text or "")).strip()
+        if not self.PHANTOM.match(re.sub(r"\s+", " ", t)):
+            return False
+        if written is not None:
+            from .sons import sounds_like
+            return not written.strip() or sounds_like(t, written) < 0.5
+        return voiced is None or voiced < 0.35
+
     def listen(self, start_timeout=5.0, owner_only=False) -> str:
         """owner_only : si la voix du propriétaire a été apprise, une autre voix est ignorée (self.rejected)."""
-        self.rejected = False
+        self.rejected, self.owner = False, None
+        self._owner_only = owner_only
         wav = self.record_command(start_timeout=start_timeout)
         pcm = np.frombuffer(wav[44:], dtype=np.int16)
         if pcm.size == 0 or float(np.sqrt(np.mean(pcm.astype(np.float32) ** 2))) < max(120.0, self.noise * 1.3):
             return ""  # silence : on n'envoie rien (évite les phrases inventées par Whisper)
-        if owner_only:
-            from . import voiceid
-            if voiceid.active() and not voiceid.is_owner(pcm, self.cfg.get("voice_id_threshold")):
+        from . import voiceid
+        if voiceid.active():
+            self.owner = bool(voiceid.is_owner(pcm, self.cfg.get("voice_id_threshold")))  # sert aussi aux données privées (verrou.py)
+            if owner_only and not self.owner:
                 self.rejected = True  # télé, vidéo, invité… : rien n'est transcrit ni envoyé
                 return ""
-        text = self.transcribe(wav)
-        if any(h in text.lower() for h in self.HALLU) or self.echo(text, Voice._vocab_cache[1]):
+        early, self._early = getattr(self, "_early", None), None
+        text = early if early is not None else self.transcribe(wav)
+        lv = np.sqrt(np.mean(pcm[:pcm.size // 1280 * 1280].reshape(-1, 1280).astype(np.float32) ** 2, axis=1)) if pcm.size >= 1280 else np.zeros(1)
+        voiced = float(np.sum(lv > max(250.0, self.noise * 3.0))) * 0.08
+        written = None
+        try:
+            written = self.follow.text() if getattr(self, "follow", None) else None
+        except Exception:
+            pass
+        if any(h in text.lower() for h in self.HALLU) or self.echo(text, Voice._vocab_cache[1]) or self.phantom(text, voiced, written):
             log.info("transcription ignorée (bruit ou phrase inventée) : %s", text[:60])
             return ""
         return text

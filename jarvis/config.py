@@ -85,6 +85,9 @@ DEFAULTS = {
     "discord_token": "",        # bot Discord personnel (contrôle depuis le téléphone), chiffré comme les autres clés
     "discord_owner_id": "",     # le seul compte Discord auquel Jarvis obéit (relié par un code)
     "discord_owner_name": "",
+    "private_to_all": None,    # mails, agenda, souvenirs dits à n'importe quelle voix ? (None = décidé au 1er lancement : non sur un Jarvis neuf)
+    "phone_code": "",          # code secret facultatif demandé au téléphone avant les données privées (chiffré)
+    "quiet_night": True,       # pas d'annonce automatique à voix haute de 22 h à 8 h (rappels et minuteurs : toujours)
     "discord_push": True,       # rappels et tâches répétées envoyés aussi sur le téléphone
     "mail_address": "",         # boîte mail lue par « j'ai des nouveaux mails ? » (IMAP, lecture seule)
     "mail_password": "",        # mot de passe d'application (chiffré)
@@ -119,7 +122,7 @@ def _dpapi(data: bytes, encrypt: bool) -> bytes:
 
 
 SECRETS = ("groq_api_key", "gemini_api_key", "openrouter_api_key", "planning_key", "discord_token",
-           "mail_password", "agenda_url", "pronote_url", "cours_key",
+           "mail_password", "agenda_url", "pronote_url", "cours_key", "phone_code",
            "home_address", "work_address", "school_address", "other_places")
 
 

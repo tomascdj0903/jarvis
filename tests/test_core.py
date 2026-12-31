@@ -3574,7 +3574,8 @@ def test_cadeau():
         assert exe.read_bytes().startswith(b"MZ")  # l'installateur intact, le cadeau collé à la fin
         assert cadeau.extract(exe, folder / "cadeau.jarvis")  # ce que fait l'installation (--cadeau-setup)
         assert got == [cadeau.SETUP_URL] and cadeau.SETUP_URL.endswith("releases/latest/download/Jarvis-Setup.exe")
-        data = json.loads((folder / "cadeau.jarvis").read_text(encoding="utf-8"))
+        assert b"gsk_cadeau" not in exe.read_bytes()  # chiffré : la clé n'est plus lisible dans le fichier (31/12)
+        data = cadeau._read(folder / "cadeau.jarvis")
         assert data["values"]["user_name"] == "Nico" and data["source"] == "pc-tomas"
         assert "install_id" not in data["values"] and "discord_owner_id" not in data["values"]  # seulement FIELDS
         assert "gemini_api_key" not in data["values"]  # vide = pas mis
@@ -3622,7 +3623,7 @@ def test_cadeau():
     assert '--cadeau-setup ""{srcexe}""' in iss and iss.index("--cadeau-setup") < iss.index("Lancer Jarvis maintenant")
     # Jarvis l'ouvre AVANT le premier lancement guidé, et dit le message de Noël au lieu du bonjour habituel
     app = open(os.path.join(here, "jarvis", "app.py"), encoding="utf-8").read()
-    assert app.index("cadeau.apply(self.cfg)") < app.index("self.first_launch()\n        else:")
+    assert app.index("cadeau.apply(self.cfg, ask=") < app.index("self.first_launch()\n        else:")
     assert "greeting(gift)" in app
     # la carte des Réglages ouvre le mode cadeau (aucun champ data-k : ne touche pas aux réglages de celui qui offre)
     html = open(os.path.join(here, "jarvis", "web", "reglages.html"), encoding="utf-8").read()
@@ -3738,7 +3739,7 @@ def test_cadeau_tout_preconfigurer():
         assert f'data-label="{lb}"' in html
     # chez Nico : « lancer au démarrage de Windows » réglé tout de suite (pas de premier lancement guidé)
     app = open(os.path.join(here, "jarvis", "app.py"), encoding="utf-8").read()
-    i = app.index("self._gift = cadeau.apply(self.cfg)")
+    i = app.index("self._gift = cadeau.apply(self.cfg, ask=self._gift_code)")
     assert 'set_autostart(self.cfg.get("_autostart", True))' in app[i:i + 250]
     print("cadeau : tout préconfiguré en mode cadeau, brouillon repris, rien de ce PC OK")
 
@@ -4672,6 +4673,50 @@ def test_top10_audit():
     print("top 10 de l'audit OK")
 
 
+def test_nuit_et_telephone():
+    """Audit (31/12) : pas d'annonce à voix haute la nuit si personne n'est là, téléphone pas bloqué pendant une question, écho ignoré."""
+    import datetime as dt, threading, types
+    from jarvis import app as A, router as R
+    J = A.Jarvis
+    f = types.SimpleNamespace(cfg={}, _night=[], _night_lock=threading.Lock(), said=[], sent=[])
+    f._notify_everywhere = lambda t, s: f.sent.append(t)
+    f._say_aloud = f.said.append
+    f._morning = lambda: None
+    at = lambda h, idle, cfg=None: J._quiet_now(types.SimpleNamespace(cfg=cfg or {}), dt.datetime(2026, 12, 31, h), idle)
+    assert at(3, 3600) and at(22, 400) and at(7, 400) and not at(8, 3600) and not at(21, 3600) and not at(3, 20) and not at(3, 3600, {"quiet_night": False})
+    f._quiet_now = lambda: True
+    J._announce_auto(f, "Le casque a baissé")
+    assert f.sent == ["Le casque a baissé"] and not f.said and f._night == ["Le casque a baissé"]
+    J._announce(f, "Rappel : médicament")
+    assert f.said == ["Rappel : médicament"]  # un rappel sonne toujours
+    f._quiet_now = lambda: False
+    J._morning(f)
+    assert f.said[-1] == "Le casque a baissé" and not f._night
+    # une question est posée à voix haute : une commande simple du téléphone passe, « non » répond à la question
+    f.say, f._remember_action, f._refused = f.said.append, lambda *a: None, False
+    old, R.route = R.route, lambda t: {"mets le son à 30": "Volume réglé à 30 %."}.get(t)
+    try:
+        assert J._meanwhile(f, "mets le son à 30") and f.said[-1] == "Volume réglé à 30 %." and not f._refused
+        assert not J._meanwhile(f, "raconte une histoire")  # l'IA est occupée : chacun son tour
+        assert J._meanwhile(f, "non") and f._refused
+    finally:
+        R.route = old
+    v = types.SimpleNamespace(rejected=False, beep=lambda: None, listen=lambda **k: "oui")
+    g = types.SimpleNamespace(voice=v, cfg={}, say=lambda t: None, _refused=True)
+    assert J._ask_aloud(g, "J'éteins l'ordinateur ?") is False  # refusé du téléphone pendant la question : le « oui » ne compte plus
+    g._refused = False
+    assert J._ask_aloud(g, "J'éteins l'ordinateur ?") is True
+    for t in ("Volume réglé à 30 %.", "Spotify ouvert.", "Luminosité réglée à 50 %", "Arrêt dans 30 secondes."):
+        assert J.OWN.match(t), t
+    for t in ("Volume à 30", "mets le volume à 30", "ouvre Spotify", "Ouvert ou fermé, le magasin ?", "C'est fermé", "le magasin est ouvert"):
+        assert not J.OWN.match(t), t
+    who = types.SimpleNamespace(_ctx=types.SimpleNamespace(who="voice", known=False), cfg={}, voice=types.SimpleNamespace(owner=None))
+    assert not J._private_ok(who, "check_mail") and J._private_ok(who, "open_app")
+    who._ctx.who, who._ctx.known = "typed", True
+    assert J._private_ok(who, "check_mail")
+    print("nuit, téléphone pendant une question, écho, données privées OK")
+
+
 def test_hasard_et_stop():
     __import__("jarvis.annuler", fromlist=["x"]).clear()  # extinction demandée par un test d'avant : « stop » l'annulerait
     """Journal du 19/12 : musique au hasard (vos titres déjà lancés, sinon un style), « stop » = pause seulement si
@@ -4764,7 +4809,7 @@ def test_accueil_premier_demarrage():
     finally:
         A.config.save = old_save
     app = open(os.path.join(here, "jarvis", "app.py"), encoding="utf-8").read()
-    assert app.index("self._fresh = not config.has_brain(self.cfg)") < app.index("self._gift = cadeau.apply(self.cfg)")
+    assert app.index("self._fresh = not config.has_brain(self.cfg)") < app.index("self._gift = cadeau.apply(self.cfg, ask=self._gift_code)")
     assert "speech(self.cfg, gift, ww)" in app
     html = open(os.path.join(here, "jarvis", "web", "accueil.html"), encoding="utf-8").read()
     for bout in ('api("accueil/state")', 'api("accueil/essayer"', 'api("accueil/fermer")', "SYSTÈMES EN LIGNE", "{{TOKEN}}",
@@ -5334,6 +5379,149 @@ def test_journal_de_nico_31():
     print("journal de Nico du 31/12 (plusieurs applis, oui, discussion, fausses coupures, Spotify) OK")
 
 
+def test_audit_les_17():
+    """Les 17 tests de l'audit restés rouges après la 2.2.58 (demande de Tomas, 31/12/2026)."""
+    import datetime as dt, json, re as _re, tempfile, types
+    from pathlib import Path
+    from jarvis import cadeau, config, memoire as M, surveille as S, traduction as T, util as U, verrou as V, voiceid
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jarvis")
+    # 31. ce qui est grave demande UN oui clair ; le reste comme avant
+    q = "J'éteins l'ordinateur maintenant ?"
+    for a in ("oui", "Oui.", "oui Jarvis", "je confirme", "ok", "d'accord", "vas-y", "oui éteins l'ordi", "oui s'il te plaît", "Hey Jarvis, oui"):
+        assert U.confirms(q, a), a
+    for a in ("oui oui", "allez go", "d'accord merci", "oui bonsoir à tous", "yes we can", "il a dit oui", "bonjour", ""):
+        assert not U.confirms(q, a), a
+    assert U.confirms("Je dois fermer discord. Vous confirmez ?", "oui oui")
+    # 12. symboles dits ; I22. tout au « tu »
+    assert U.speakable("5 < 7 et 8 > 2") == "5 inférieur à 7 et 8 supérieur à 2" and "égale 6" in U.speakable("2 × 3 = 6")
+    assert U.tutoyer("Sélectionnez la zone, puis redemandez-moi. Prenez votre temps.") == "Sélectionne la zone, puis redemande-moi. Prends ton temps."
+    assert U.tutoyer("Vous avez assez de temps, rendez-vous chez vous") == "Tu as assez de temps, rendez-vous chez toi"
+    # I20. le vrai prix, pas la livraison ni l'ancien
+    for t, v in {"Prix : 19€99": 19.99, "Livraison 4,99 € Prix 59,90 €": 59.9, "Ancien prix 100 € Nouveau prix 80 €": 80.0, "3 x 33,33 € ou 99,99 €": 99.99,
+                 "Prix 100 € au lieu de 150 €": 100.0, "Livraison gratuite dès 35 € 49,90 €": 49.9, "9,99 € / mois ou 99 €": 99.0, "Livraison 4,99 €": 4.99,
+                 "1 299,00 €": 1299.0, "39,90 € livraison offerte": 39.9}.items():
+        assert S.price_in_text(t) == v, (t, S.price_in_text(t))
+    # I21. sortir du mode traduction, sans avaler les vraies phrases
+    for t in ("Stop", "Arrête", "Arrête de traduire", "C'est bon merci", "Désactive la traduction", "Hey Jarvis stop", "Arrête la traduction"):
+        T._state.update(lang="anglais", at=__import__("time").time())
+        T.handle(t, lambda m: {"content": "x"})
+        assert not T.active(), t
+    T._state.update(lang="anglais", at=__import__("time").time())
+    for t in ("arrête-toi au feu rouge", "c'est bon ce gâteau", "merci beaucoup madame"):
+        T.handle(t, lambda m: {"content": "x"})
+        assert T.active(), t
+    T._state["lang"] = None
+    # I17. rien d'oublié avant 1 000 souvenirs, et le plus ancien est donné à l'IA quand la question en parle
+    old = M.FILE
+    M.FILE = Path(tempfile.mkdtemp()) / "memoire.json"
+    try:
+        M._save([{"fait": "je suis allergique aux arachides", "t": "2026"}] + [{"fait": f"détail sans rapport numéro {i}", "t": "2026"} for i in range(300)])
+        assert len(M.load()) == 301 and "arachides" in M.for_prompt({}, here="", question="Qu'est-ce que je ne peux pas manger, mes allergies ?")
+        assert "arachides" not in M.for_prompt({}, here="", question="quelle heure est-il")
+        M._save(M.load()[:100])
+        assert M.for_prompt({}, here="").count("sans rapport numéro") == 99
+    finally:
+        M.FILE = old
+    # I19. « Merci. » inventé sur un silence : jeté ; un vrai merci : gardé
+    if "sounddevice" not in sys.modules:
+        sys.modules["sounddevice"] = types.ModuleType("sounddevice")
+    from jarvis.voice import Voice
+    v = Voice.__new__(Voice)
+    for t in ("Merci.", "Au revoir.", "Thank you.", "[Musique]", "C'est la fin de la vidéo", "Merci à tous et à bientôt"):
+        assert v.phantom(t, 0.08) and v.phantom(t, 2.0, ""), t
+    assert not v.phantom("Merci.", 0.5) and not v.phantom("Merci.", 0.1, "merci") and not v.phantom("Lance la musique", 0.0, "") and not v.phantom("Oui", 0.0, "")
+    # 10. sans Vosk (PC ARM) : la phrase est transcrite pendant le silence ; finie -> tout de suite, pas finie -> on attend
+    import numpy as np
+    from jarvis import voice as VO
+
+    def record(texts, plan):
+        t, x, real = [0.0], np.concatenate([np.full(int(16000 * d), 4000 if on else 0, np.int16) for d, on in plan]), VO.time
+
+        class Mic:
+            i = 0
+            start = stop = close = lambda s: None
+
+            def read(s, n):
+                s.i += n
+                t[0] += n / 16000
+                real.sleep(0.002)  # laisse travailler la transcription en arrière-plan
+                return x[s.i - n:s.i].reshape(-1, 1), False
+        r = Voice.__new__(Voice)
+        r.noise, r.on_state, r._open, r.preroll, r.cfg, r.follow, sent = 50.0, lambda *a: None, Mic, [], {}, None, []
+        r.transcribe = lambda wav: (sent.append(len(wav)), texts[min(len(sent), len(texts)) - 1])[1]
+        VO.time = types.SimpleNamespace(time=lambda: t[0], sleep=lambda s: None)
+        try:
+            return (len(r.record_command()) - 44) / 32000, r._early, len(sent)
+        finally:
+            VO.time = real
+    d, early, n = record(["Rappelle-moi de…", "Rappelle-moi de sortir le chien."], [(1, 1), (2.5, 0), (1, 1), (6, 0)])
+    assert d >= 4.5 and early == "Rappelle-moi de sortir le chien.", (d, early)
+    d, early, n = record(["Ouvre Spotify."], [(1, 1), (6, 0)])
+    assert d < 2.6 and early == "Ouvre Spotify." and n == 1, (d, early, n)
+    # I14. téléphone volé : rien de privé sans le code ; bloqué après 5 essais ; déliable à la voix
+    V.reset()
+    c = {"phone_code": "4821"}
+    assert V.phone_gate({}, "j'ai des nouveaux mails ?") is None and V.phone_gate(c, "mets le volume à 30") is None and V.phone_gate(c, "ouvre Spotify") is None
+    for t in ("j'ai des nouveaux mails ?", "lis le presse-papiers", "qu'est-ce que tu sais sur moi", "éteins l'ordi", "écran", "capture d'écran"):
+        assert "code secret" in V.phone_gate(c, t, now=100)[0], t
+    assert "pas le bon" in V.phone_gate(c, "1111", now=101)[0]
+    assert V.phone_gate(c, "4821", now=102) == ("🔓 Code bon, valable un quart d'heure. Redemande-moi l'écran.", "")
+    V.reset(); V.phone_gate(c, "lis le presse-papiers", now=90)
+    assert V.phone_gate(c, "4821", now=102) == ("🔓 Code bon, valable un quart d'heure.", "lis le presse-papiers")
+    assert V.phone_gate(c, "éteins l'ordi", now=200) is None and V.phone_gate(c, "éteins l'ordi", now=102 + V.OPEN_S + 1)[1] == ""
+    for i in range(5):
+        r = V.phone_gate(c, f"000{i}", now=2000)
+    assert "Trop de mauvais codes" in r[0] and "Trop" in V.phone_gate(c, "4821", now=2010)[0] and "Trop" in V.phone_gate(c, "éteins l'ordi", now=2010)[0]
+    assert "bon" in V.phone_gate(c, "4821", now=2000 + V.OPEN_S + 1)[0]
+    V.reset()
+    for t in ("oublie mon téléphone", "on m'a volé mon téléphone", "Délie le téléphone"):
+        assert V.LOST.match(V._flat(t)), t
+    assert not V.LOST.match(V._flat("où est mon téléphone")) and V.handle("mets du Jul") is None
+    # I15. données privées : seulement la voix apprise
+    for t in ("j'ai des nouveaux mails ?", "lis le presse-papiers", "qu'est-ce que tu sais sur moi", "lis mes notifications", "mes rendez-vous de demain"):
+        assert V.is_private(t), t
+    for t in ("ajoute du lait à la liste de courses", "retiens que j'aime le bleu", "quel temps fait-il", "ouvre Gmail", "éteins l'ordi", "lis ma liste de courses"):
+        assert not V.is_private(t), t
+    who = lambda o: types.SimpleNamespace(owner=o)
+    assert V.voice_ok({}, who(True)) and not V.voice_ok({}, who(None)) and not V.voice_ok({}, who(False)) and V.voice_ok({"private_to_all": True}, who(False))
+    act = voiceid.active
+    try:
+        voiceid.active = lambda: False
+        assert "apprends ma voix" in V.refusal({})
+    finally:
+        voiceid.active = act
+    # I25. cadeau : illisible sans le code
+    data = {"jarvis_cadeau": 1, "id": "x", "values": {"user_name": "Nico", "groq_api_key": "gsk_" + "Zz9" * 17}, "message": "", "de": "Tomas", "source": "pc"}
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "x.exe"
+        f.write_bytes(b"MZ" * 50)
+        cadeau.embed(f, data, "48217390")
+        box = json.loads(cadeau.embedded(f))
+        assert b"Zz9" not in f.read_bytes() and "cle" not in box and cadeau.unseal(box, "00000000") is None and cadeau.unseal(box) is None
+        assert cadeau.unseal(box, "4821 7390") == data
+        bent = dict(box, donnees=box["donnees"][:-8] + "AAAAAAA=")
+        assert cadeau.unseal(bent, "48217390") is None  # trafiqué
+        g = Path(d) / "cadeau.jarvis"
+        assert cadeau.extract(f, g)
+        asked, neuf = [], dict(config.DEFAULTS, install_id="")
+        assert cadeau.apply(neuf, paths=[g, g], save=lambda c: None, ask=lambda de, err: asked.append((de, err)) or "") is None and asked == [("Tomas", "")]
+        assert cadeau.apply(neuf, paths=[g], save=lambda c: None, ask=lambda de, err: 1 / 0) is None and g.exists()  # « passer » : pas redemandé
+        neuf.pop("cadeau_passe")
+        codes = iter(["12345678", "4821 7390"])
+        assert cadeau.apply(neuf, paths=[g], save=lambda c: None, ask=lambda de, err: next(codes))["name"] == "Nico" and neuf["groq_api_key"].endswith("Zz9")
+        cadeau.extract(f, g)  # réinstallé plus tard : ni code redemandé, ni réglages écrasés
+        assert cadeau.apply(neuf, paths=[g], save=lambda c: 1 / 0, ask=lambda de, err: 1 / 0) is None
+    # 30. « ferme Chrome » se rattrape ; une seule tâche ou la voix apprise ne s'effacent plus sans question
+    src = lambda f: open(os.path.join(here, f), encoding="utf-8").read()
+    assert 'annuler.push(f"la fermeture de {name}"' in src("router.py") and "(?:mes|les) taches" in src("taches.py")
+    # 44. / 37. / 11. / I15. dans app.py : test_nuit_et_telephone
+    html = src("web/reglages.html")
+    for k in ("private_to_all", "quiet_night", "phone_code"):
+        assert f'data-k="{k}"' in html, k
+    assert 'id="c-code"' in html and "phone_code" in config.SECRETS
+    print("les 17 tests rouges de l'audit : corrigés OK")
+
+
 def test_modules_dans_exe():
     """Chaque module de jarvis/ doit être importé par une vraie instruction import (PyInstaller ne voit pas
     importlib.import_module) : sinon il manque dans le .exe et l'auto-test bloque la mise à jour (vu en 2.2.34)."""
@@ -5355,5 +5543,5 @@ def test_modules_dans_exe():
 if __name__ == "__main__":
     test_router(); test_weather_routing(); test_exe_machine(); test_versions(); test_brain_tool_loop(); test_open_app_real(); test_search_and_correct(); test_phase1(); test_injection_guard(); test_phase2(); test_phase3(); test_gemini_native(); test_speakable(); test_uiclick_clean(); test_feedback(); test_session_fixes()
     test_pc_router(); test_privacy(); test_brain_redacts_and_ollama(); test_voiceid_offline(); test_systeme_pure()
-    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_ce_qui_manquait(); test_accents_et_reponses_vides(); test_bugs_de_nico(); test_journal_de_nico_31(); test_top10_audit(); test_accueil_premier_demarrage(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
+    test_design_assets(); test_taches(); test_discord(); test_memoire(); test_voix_rapide(); test_mails_agenda(); test_infos_du_jour(); test_temps_ecran_historique(); test_etats_orbe(); test_economie_tokens(); test_reglages_aide(); test_cours_revisions(); test_mot_de_reveil(); test_envoyer_journal(); test_premier_lancement_guide(); test_phrases_reelles(); test_fenetres_verre(); test_bienvenue_verre(); test_orbe_verre(); test_mot_de_reveil_change(); test_journal_musique_ecole(); test_methodes_existent(); test_modules_dans_exe(); test_index_fichiers(); test_installateur(); test_bascule_gemini(); test_trajets(); test_devoirs(); test_feuille_de_route(); test_idees_freefall(); test_fenetre_maj_centree(); test_bulle_suit_la_voix(); test_journal_recherche_micro(); test_rotation_ia(); test_tutoiement(); test_maj_depuis_reglages(); test_audit_tokens(); test_journal_du_19(); test_cerveau_guides(); test_export_reglages(); test_propositions_incompris(); test_couper_a_la_voix(); test_rien_n_a_disparu(); test_onglet_essentiel(); test_maj_legere(); test_cadeau(); test_cadeau_tout_preconfigurer(); test_cadeau_wetransfer(); test_test_de_leane(); test_deux_musiques_en_meme_temps(); test_simpsons_et_vrai_titre(); test_verification_catalogue(); test_sons_proches(); test_ce_qui_manquait(); test_accents_et_reponses_vides(); test_bugs_de_nico(); test_journal_de_nico_31(); test_audit_les_17(); test_top10_audit(); test_accueil_premier_demarrage(); test_nuit_et_telephone(); test_hasard_et_stop(); test_chrome_pas_youtube_music()
     print(f"TOUS LES TESTS OK ({len(CASES)} phrases)")

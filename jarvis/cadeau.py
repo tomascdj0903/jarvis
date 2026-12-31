@@ -1,7 +1,8 @@
 """Cadeau : un Jarvis prêt à l'emploi pour un proche (Réglages › PC › Outils › « Préparer un cadeau »).
 
 Sur le PC de celui qui offre : UN SEUL fichier « Jarvis-<Prénom>.exe » sur le Bureau = l'installateur officiel, avec le
-cadeau (réglages + clés DU PROCHE, en clair le temps du trajet) collé à la fin (`embed` : contenu + taille + MAGIC).
+cadeau (réglages + clés DU PROCHE, CHIFFRÉS : `seal`) collé à la fin (`embed` : contenu + taille + MAGIC). Avec « Protéger par un code »
+(conseillé), rien n'est lisible sans les 8 chiffres donnés à part ; sans code, les clés sont seulement brouillées.
 Chez le proche : pendant l'installation, `Jarvis.exe --cadeau-setup <installateur>` (`extract`) en sort `cadeau.jarvis`
 dans %APPDATA%\\Jarvis ; Jarvis le lit au premier lancement, chiffre aussitôt les clés (DPAPI, comme d'habitude) et
 efface ce fichier. Rien ne passe par GitHub ni par Claude. Les anciens cadeaux (`cadeau.jarvis` à côté) marchent aussi.
@@ -25,7 +26,8 @@ RECOMMENDED = {"language": "fr", "address": "auto", "personality": "complice", "
                "_autostart": True, "show_idle_orb": True, "conversation_mode": True, "duck_music": True,
                "morning_briefing": False, "calm_ui": False, "ollama_first": True, "discord_push": True,
                "devoirs_push": True, "devoirs_time": "17:30", "pause_when_locked": True, "send_reports": True,
-               "send_journal_auto": True, "track_usage": False, "index_files": True, "log_utterances": False}
+               "send_journal_auto": True, "track_usage": False, "index_files": True, "log_utterances": False,
+               "private_to_all": False, "quiet_night": True}
 def _lists():
     from . import reglages
     return reglages.TEXT_KEYS, reglages.CHOICE_KEYS, reglages.BOOL_KEYS
@@ -81,9 +83,61 @@ MAGIC = b"JARVIS-CADEAU-01"  # tout à la fin du .exe ; juste avant : la taille 
 GIFT_MAX = 200_000
 
 
-def embed(setup: Path, data: dict):
-    """Colle le cadeau à la fin de l'installateur (Windows et Inno Setup ignorent ce qui suit le programme)."""
-    raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+def _keys(code: str, salt: bytes):
+    import hashlib
+    k = hashlib.scrypt(code.encode(), salt=salt, n=2 ** 16, r=8, p=1, maxmem=160 * 1024 * 1024, dklen=64)  # lent exprès (~0,2 s) :
+    return k[:32], k[32:]                                                                                   # essayer tous les codes prend des mois
+
+
+def _mix(key: bytes, data: bytes) -> bytes:
+    """Chiffrement de flux HMAC-SHA256 (compteur) : que la bibliothèque standard, rien à ajouter dans l'exe."""
+    import hashlib
+    import hmac
+    out = bytearray()
+    for i in range(0, len(data), 32):
+        out += bytes(a ^ b for a, b in zip(data[i:i + 32], hmac.new(key, i.to_bytes(8, "big"), hashlib.sha256).digest()))
+    return bytes(out)
+
+
+def new_code() -> str:
+    import secrets
+    return "".join(secrets.choice("0123456789") for _ in range(8))
+
+
+def seal(data, code: str = "") -> dict:
+    """Cadeau chiffré. Sans code, la clé voyage avec lui : ça empêche seulement de lire les clés d'un coup d'œil."""
+    import base64
+    import hashlib
+    import hmac
+    import secrets
+    salt = secrets.token_bytes(16)
+    own = "" if code else secrets.token_hex(16)
+    k1, k2 = _keys(code or own, salt)
+    ct = _mix(k1, json.dumps(data, ensure_ascii=False).encode("utf-8"))
+    b64 = lambda b: base64.b64encode(b).decode()
+    d = data if isinstance(data, dict) else {}
+    return {"jarvis_cadeau": 2, "source": d.get("source", ""), "de": d.get("de", ""), "sel": b64(salt), "donnees": b64(ct),
+            "sceau": b64(hmac.new(k2, salt + ct, hashlib.sha256).digest()), **({"cle": own} if own else {})}
+
+
+def unseal(box: dict, code: str = ""):
+    """Le cadeau en clair, ou None (mauvais code, fichier abîmé)."""
+    import base64
+    import hashlib
+    import hmac
+    try:
+        salt, ct, tag = (base64.b64decode(box[k]) for k in ("sel", "donnees", "sceau"))
+        k1, k2 = _keys(box.get("cle") or "".join(c for c in str(code) if c.isdigit()), salt)
+        if not hmac.compare_digest(tag, hmac.new(k2, salt + ct, hashlib.sha256).digest()):
+            return None
+        return json.loads(_mix(k1, ct).decode("utf-8"))
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+def embed(setup: Path, data: dict, code: str = ""):
+    """Colle le cadeau (chiffré) à la fin de l'installateur (Windows et Inno Setup ignorent ce qui suit le programme)."""
+    raw = json.dumps(seal(data, code), ensure_ascii=False).encode("utf-8")
     if len(raw) > GIFT_MAX:
         raise ValueError("cadeau trop gros")
     with open(setup, "ab") as f:
@@ -150,6 +204,7 @@ def prepare(values: dict, up=None, desktop=None, download=_download, cfg=None):
     data = make(values, source=str((cfg or {}).get("install_id") or ""))
     name = data["values"]["user_name"]
     dest = file_for(name, desktop)
+    code = new_code() if values.get("code") is True else ""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # sur le Bureau seulement une fois complet
         setup = Path(tmp) / "Jarvis-Setup.exe"
         try:
@@ -160,7 +215,7 @@ def prepare(values: dict, up=None, desktop=None, download=_download, cfg=None):
             log.warning("cadeau : installateur non téléchargé : %s", e)
             return False, f"Impossible de télécharger l'installateur ({e}). Vérifie internet et réessaie."
         try:
-            embed(setup, data)
+            embed(setup, data, code)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(setup, dest)
             if embedded(dest) != embedded(setup) or not embedded(dest):
@@ -176,7 +231,9 @@ def prepare(values: dict, up=None, desktop=None, download=_download, cfg=None):
         except OSError:
             pass
     return True, (f"Cadeau prêt sur le Bureau : « {dest.name} ». C'est le SEUL fichier à donner : un double-clic sur "
-                  f"son PC et tout est réglé. Il contient ses clés : donne-le seulement à {name}. Ensuite, avec lui, "
+                  + (f"son PC, il tape le code {code[:4]} {code[4:]}, et tout est réglé. Note ce code et donne-le-lui À PART (pas dans le "
+                     f"même message) : sans lui, le fichier est illisible. Ensuite, avec lui, " if code else
+                     f"son PC et tout est réglé. Il contient ses clés : donne-le seulement à {name}. Ensuite, avec lui, ") +
                   f"dans les Réglages : « Apprendre ma voix »"
                   + (" et « Relier mon téléphone »." if data["values"].get("discord_token") else "."))
 
@@ -306,24 +363,49 @@ def candidates(fresh: bool, places=None):
             yield _InZip(z, m)
 
 
-def _read(path: Path):
+def _read(path: Path, own=""):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if isinstance(data, dict) and data.get("jarvis_cadeau") == 2 and data.get("donnees"):
+        if data.get("source") and data["source"] == own or not data.get("cle"):
+            return data  # préparé ici, ou protégé par un code : ouvert plus loin
+        data = unseal(data)
     if not isinstance(data, dict) or data.get("jarvis_cadeau") != 1 or not isinstance(data.get("values"), dict):
         return None
     return data
 
 
-def apply(cfg: dict, paths=None, save=None):
+def _open_sealed(box: dict, cfg: dict, ask, path) -> dict | None:
+    """Demande le code (5 essais). « Passer » : on ne le redemande pas à chaque démarrage, seulement si le fichier est réinstallé."""
+    try:
+        mark = f"{box.get('sel')}:{int(path.stat().st_mtime)}"
+    except (OSError, AttributeError):
+        mark = str(box.get("sel"))
+    if not ask or cfg.get("cadeau_passe") == mark:
+        return None
+    error = ""
+    for _ in range(5):
+        code = ask(box.get("de") or "", error)
+        if not code:
+            break
+        data = unseal(box, code)
+        if data and isinstance(data.get("values"), dict):
+            return data
+        error = "Ce n'est pas le bon code."
+    cfg["cadeau_passe"] = mark
+    return None
+
+
+def apply(cfg: dict, paths=None, save=None, ask=None):
     """Lit le cadeau s'il y en a un, règle Jarvis (clés chiffrées par config.save) et efface le fichier.
-    Renvoie {"name", "message", "de"} ou None. Jamais le cadeau préparé sur CE PC (même install_id)."""
-    fresh = not config.has_brain(cfg)
+    `ask(de, erreur)` -> code tapé (« » = passer) si le cadeau est protégé. Renvoie {"name", "message", "de"} ou None. Jamais le cadeau préparé sur CE PC (même install_id)."""
+    fresh, asked = not config.has_brain(cfg), set()
     for path in (paths if paths is not None else candidates(fresh)):
         if not path.exists():
             continue
-        data = _read(path)
+        data = _read(path, cfg.get("install_id"))
         if not data:
             continue
         if data.get("source") and data["source"] == cfg.get("install_id"):
@@ -333,6 +415,22 @@ def apply(cfg: dict, paths=None, save=None):
                 except OSError:
                     pass
             continue  # celui qui a préparé le cadeau relance son propre Jarvis : on n'y touche pas
+        sel = ""
+        if data.get("jarvis_cadeau") == 2:
+            sel = str(data.get("sel"))
+            if sel in asked:
+                continue  # le même cadeau, trouvé à deux endroits : le code n'est demandé qu'une fois
+            asked.add(sel)
+            if sel == cfg.get("cadeau_sel") and not fresh:  # déjà ouvert ici : réinstallation avec le même fichier
+                if path == config.APP_DIR / FILE_NAME:
+                    path.unlink(missing_ok=True)
+                continue
+            before = cfg.get("cadeau_passe")
+            data = _open_sealed(data, cfg, ask, path)
+            if not data:
+                if cfg.get("cadeau_passe") != before:
+                    (save or config.save)(cfg)  # « plus tard » : pas redemandé à chaque démarrage
+                continue
         if data.get("id") and data["id"] == cfg.get("cadeau_id") and not fresh:
             # déjà ouvert ici (réinstallation avec le même fichier) : les réglages changés depuis sont gardés
             if path == config.APP_DIR / FILE_NAME:
@@ -345,6 +443,8 @@ def apply(cfg: dict, paths=None, save=None):
         cfg.update(vals)
         if data.get("id"):
             cfg["cadeau_id"] = str(data["id"])[:64]
+        if sel:
+            cfg["cadeau_sel"] = sel
         (save or config.save)(cfg)
         for p in {path, config.APP_DIR / FILE_NAME}:
             try:
@@ -483,7 +583,7 @@ def _register():
     def _r_preparer(body):
         vals = from_page(body.get("values") or {})
         save_draft(vals, body.get("message", ""), body.get("de", ""))  # rien n'est perdu, même si c'est incomplet
-        v = dict(vals, message=body.get("message", ""), de=body.get("de", ""))
+        v = dict(vals, message=body.get("message", ""), de=body.get("de", ""), code=body.get("code") is not False)
         err = check(v)
         if err:
             return {"ok": False, "msg": err}

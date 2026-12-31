@@ -225,4 +225,44 @@ try:
 finally:
     subprocess.run(["shutdown", "/a"], capture_output=True)
 print("EXTINCTION ANNULÉE PAR « STOP » OK")
+
+# 10. « lance Discord et Steam » ouvrait Spotify (Nico, 31/12) : deux VRAIES applis ouvertes puis fermées, même mal transcrit
+A.scan_apps()
+S32 = os.path.join(os.environ["SystemRoot"], "System32")
+APPS2 = {"notepad": "notepad.exe", "paint": "mspaint.exe", "character map": "charmap.exe", "wordpad": "wordpad.exe"}
+for n, exe in (("notepad", "notepad.exe"), ("character map", "charmap.exe")):
+    if n not in A._APPS and os.path.exists(os.path.join(S32, exe)):
+        A._APPS[n] = os.path.join(S32, exe)
+two = [n for n in APPS2 if n in A._APPS][:2]
+print("10. deux applis de ce PC :", two)
+assert len(two) == 2, two
+musics = []
+real_play, A.play_music = A.play_music, lambda *a, **k: musics.append(a) or "MUSIQUE"
+running = lambda: {w[1] for w in A._windows()}
+
+
+def wait_for(want, there):
+    for _ in range(40):
+        if all((APPS2[n] in running()) == there for n in want):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+try:
+    for phrase in ("Lance {0} est {1}", "ouvre {0}, {1} s'il te plaît"):
+        r = RT.route(phrase.format(*two))
+        print("  ", phrase.format(*two), "->", r)
+        assert wait_for(two, True) and not musics, (r, musics, running())
+        r = RT.route("ferme {0} et aussi {1}".format(*two))
+        print("   ferme les deux ->", r)
+        assert wait_for(two, False), (r, running())
+    r = RT.route("Annule ça")
+    print("   « Annule ça » rouvre la dernière fermée ->", r)
+    assert wait_for(two[1:], True), r
+finally:
+    A.play_music = real_play
+    for exe in APPS2.values():
+        subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True)
+print("DEUX APPLIS OUVERTES ET FERMÉES, JAMAIS UNE MUSIQUE OK")
 print("OUTILS PC OK")

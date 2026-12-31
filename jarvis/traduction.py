@@ -17,7 +17,10 @@ _L = "|".join(LANGS)
 START = re.compile(r"\b(?:mode|mets toi en mode|passe en mode|active le mode|lance le mode) traduct\w*(?: en| vers l'| vers le| vers)? "
                    r"(?P<a>" + _L + r")\b|\btraduis (?:tout ce que je dis|tout|mes phrases|ce que je dis)(?: en| vers l')? "
                    r"(?P<b>" + _L + r")\b")
-STOP = re.compile(r"\b(arrete|stop|fin|quitte|termine|coupe)\w*( de)?( la| le mode)? traduct\w*|\bmode normal\b")
+STOP = re.compile(r"\b(arrete|stop|fin|quitte|termine|coupe|desactive)\w*( de)?( la| le mode)? traduct\w*|\bmode normal\b")
+# phrase ENTIÈRE qui veut dire « j'ai fini » (une phrase plus longue est traduite : « arrête-toi au feu »)
+OUT = re.compile(r"^(?:(?:hey |ok )?jarvis )?(?:stop|arrete(?: toi| tout| ca)?|arrete de traduire|ne traduis plus|desactive(?: la| le mode)? traduct\w*|"
+                 r"(?:c'est )?(?:bon|fini|termine|tout)(?: merci| pour moi| pour aujourd'hui)?|(?:ok |oui )?(?:c'est bon|ca suffit|merci c'est bon))(?: jarvis| merci)?$")
 IDLE_S = 15 * 60
 _state = {"lang": None, "at": 0.0}
 
@@ -49,11 +52,11 @@ def handle(text: str, call):
     if m:
         lang = m.group("a") or m.group("b")
         _state.update(lang=lang, at=time.time())
-        return (f"Mode traduction en {lang}. Parlez, je traduis chaque phrase. Dites « arrête la traduction » "
+        return (f"Mode traduction en {lang}. Parlez, je traduis chaque phrase. Dites « stop » "
                 f"pour finir.", None)
     if not active():
         return None
-    if STOP.search(t):
+    if STOP.search(t) or OUT.match(t):
         _state["lang"] = None
         return ("Fin de la traduction.", None)
     _state["at"] = time.time()

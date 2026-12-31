@@ -381,6 +381,27 @@ ImageGrab.grab(bbox=(x, y, x + sp.winfo_width(), y + sp.winfo_height())).save(os
 print("capture : demarrage.png")
 done.set()
 pump(0.5)
+
+# Jarvis offert, protégé par un code : la petite fenêtre s'ouvre et rend le code tapé (31/12)
+import types  # noqa: E402
+from jarvis.app import Jarvis as _J  # noqa: E402
+seen = []
+
+
+def fill():
+    box = [t for t in root.winfo_children() if isinstance(t, tk.Toplevel) and "J.A.R.V.I.S." == t.title() and hasattr(t, "entry")]
+    if not box:
+        return root.after(200, fill)
+    seen.append(bool(box[-1].winfo_viewable()))
+    box[-1].entry.insert(0, "4821 7390")
+    box[-1].ok()
+
+
+root.after(500, fill)
+got_code = _J._gift_code(types.SimpleNamespace(root=root), "Tomas", "")
+print("code du cadeau :", got_code, "| fenêtre visible :", seen)
+assert got_code == "4821 7390" and seen == [True], (got_code, seen)
+print("CODE DU CADEAU OK")
 assert not errors, errors
 root.destroy()
 print("RÉGLAGES OK")

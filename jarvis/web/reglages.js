@@ -300,7 +300,7 @@ async function creerCadeau() {
   const b = $("#c-creer"), st = $("#st-cadeau");
   b.disabled = true; st.className = "st busy"; st.textContent = "Préparation…";
   try {
-    const r = await api("cadeau/preparer", donneesCadeau());
+    const r = await api("cadeau/preparer", { ...donneesCadeau(), code: $("#c-code").getAttribute("aria-pressed") === "true" });
     if (!r.job) {
       st.className = "st err"; st.textContent = r.msg;
       if (/prénom/.test(r.msg)) { onglet("general"); $("#f-nom").focus(); }

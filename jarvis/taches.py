@@ -235,7 +235,7 @@ def remove(text: str, confirm=None) -> str:
         if len(gone) > 1 and not hm and kind not in LABELS:
             return "Plusieurs tâches correspondent, précisez l'heure. " + list_text()
         keep = [i for i in items if i not in gone]
-    if not keep and len(items) > 1 and confirm and not confirm(f"Je supprime tes {len(items)} tâches ?"):
+    if not keep and items and (len(items) > 1 or re.search(r"\b(toutes|tout|(?:mes|les) taches)\b", _norm(text))) and confirm and not confirm(f"Je supprime {'tes ' + str(len(items)) + ' tâches' if len(items) > 1 else 'ta tâche'} ?"):
         return "D'accord, je les garde."
     with _lock:
         _save(keep)

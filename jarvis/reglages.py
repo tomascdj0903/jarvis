@@ -42,6 +42,8 @@ AIDE = {
                 "→ copiez la clé (gsk_…) ici, puis « Tester ». Chaque personne a SA clé : elle reste chiffrée sur ce PC.",
     "CLÉS DE SECOURS": "Facultatif. Si Groq est saturé (trop de questions dans la minute), Jarvis passe tout seul sur "
                        "Gemini (gratuit, compte Google). Recommandé : ça évite les « je n'arrive pas à réfléchir ».",
+    "CODE SECRET DU T": "Facultatif, 4 chiffres ou plus. Si quelqu'un prend ton téléphone, il ne pourra ni lire tes mails, ton agenda ou "
+                         "ton écran, ni éteindre le PC sans ce code. Vol ou perte : dis « oublie mon téléphone » à ton PC.",
     "CADEAU": "Pour offrir Jarvis : remplis avec SES infos à lui (son prénom, SA clé créée avec son compte). Le "
               "dossier créé sur le Bureau va sur une clé USB ; chez lui, tout est réglé dès l'installation.",
     "COMMENT DOIS-JE": "Le nom que Jarvis utilise pour vous parler : votre prénom, « Monsieur », « Boss »…",
@@ -161,12 +163,12 @@ def checks(cfg):
 # ---------------------------------------------------------------------------------------------------------------
 TEXT_KEYS = ["groq_api_key", "gemini_api_key", "openrouter_api_key", "user_name", "home_city", "home_address",
              "work_address", "school_address", "other_places", "mail_address", "mail_password", "agenda_url",
-             "pronote_url", "discord_token", "devoirs_url", "devoirs_time", "cours_key", "wake_word", "my_words"]
+             "pronote_url", "discord_token", "devoirs_url", "devoirs_time", "cours_key", "wake_word", "my_words", "phone_code"]
 CHOICE_KEYS = {"language": LANGS, "address": ADDRESS, "personality": PERSOS, "voice": VOICES, "music_service": SERVICES, "stt_engine": STTS, "speech_pause": PAUSES}
 BOOL_KEYS = {"_autostart": True, "show_idle_orb": True, "conversation_mode": True, "duck_music": True,
              "morning_briefing": True, "discord_push": True, "devoirs_push": True, "log_utterances": False,
              "pause_when_locked": True, "send_reports": True, "send_journal_auto": True, "ollama_first": True, "track_usage": True, "index_files": True,
-             "calm_ui": False}
+             "calm_ui": False, "private_to_all": False, "quiet_night": True}
 DEFAULTS = {"language": "fr", "address": "auto", "personality": "cash", "voice": "fr-FR-HenriNeural", "music_service": "youtube",
             "stt_engine": "auto", "speech_pause": "normal"}
 

@@ -63,13 +63,25 @@ PRICE_TEXT = re.compile(r"(?:(\d{1,3}(?:[\s\u00a0\u202f.]\d{3})*(?:[.,]\d{1,2})?
                         r"|(?:€\s*(\d{1,3}(?:[\s\u00a0\u202f.,]\d{3})*(?:[.,]\d{1,2})?))")
 
 
+NOT_PRICE = re.compile(r"(?:livraison|frais de port|port|ancien(?: prix)?|prix (?:barré|conseillé|initial|de base|public)|au lieu de|avant|était|[ée]conomis\w*|"
+                       r"remise|réduction|dès|bon de|bon d'achat|cagnotte|éco-?part\w*|garantie|reprise|\d\s?x|\d\s?fois)\W*(?:de |à |d'|:)?\s*$|-\s?$")
+
+
 def price_in_text(text: str):
-    """1er prix en euros écrit dans un texte de page (« 249,99 € », « 1 299 € »), ou None."""
-    for m in PRICE_TEXT.finditer(text or ""):
+    """LE prix écrit dans un texte de page (« 249,99 € », « 19€99 »), ou None : ni la livraison, ni l'ancien prix barré, ni « 3 x 33 € »."""
+    text = re.sub(r"(\d)€(\d{2})(?![\d.,])", r"\1,\2 €", text or "")  # 19€99 -> 19,99 €
+    first = None
+    for m in PRICE_TEXT.finditer(text):
         v = _num(m.group(1) or m.group(2))
-        if v:
-            return v
-    return None
+        if not v:
+            continue
+        near = text[max(0, m.start() - 32):m.start()].lower()
+        near = re.split(r"€|euros?\b|\beur\b", near)[-1]  # seulement ce qui est écrit entre le prix d'avant et celui-ci
+        if NOT_PRICE.search(near) or re.match(r"\s*(?:/|par) ?mois|\s*x\s?\d", text[m.end():m.end() + 10].lower()):
+            first = first or v
+            continue
+        return v
+    return first
 
 
 def price_in_html(html: str):

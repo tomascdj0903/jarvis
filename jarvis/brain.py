@@ -795,8 +795,13 @@ class Brain:
         ws = [flat(w) for w in words]
         self.history = [m for m in self.history if not all(w in flat(str(m.get("content") or "")) for w in ws)]
 
+    private_ok = None  # fonction(outil) -> la personne a-t-elle le droit d'entendre ça ? (posée par app.py, voir verrou.py)
+
     def _run_tool(self, name, args):
         a = actions
+        from . import verrou
+        if self.private_ok and name in verrou.TOOLS | verrou.REMOTE_TOOLS and not self.private_ok(name):
+            return verrou.refusal(self.cfg)
         args = {k: str(v) if isinstance(v, (dict, list)) else v for k, v in args.items()}
         sensitive = (name, args.get("action")) in a.SENSITIVE or (name, None) in a.SENSITIVE
         if name == "open_path" and a.is_shortcut(args.get("path", "")):
@@ -985,7 +990,10 @@ class Brain:
             log.info("IA : question simple -> petit modèle rapide d'abord")
         system, mem = self._system(self.tools), ""
         try:
-            mem = memoire.for_prompt(self.cfg)
+            mem = memoire.for_prompt(self.cfg, question=text)
+            if mem and self.private_ok and not self.private_ok("recall"):  # invité, voix inconnue : les souvenirs ne sont pas donnés
+                mem = ("Tu as des souvenirs sur l'utilisateur mais sa voix n'est pas reconnue : si on te demande une information personnelle, "
+                       "dis que c'est privé et qu'il faut dire « apprends ma voix ».")
             if mem:
                 system += " " + mem
         except Exception:

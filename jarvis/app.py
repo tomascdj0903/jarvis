@@ -31,7 +31,7 @@ def _norm_text(t):
     return _unwake(_norm(t))
 
 
-from .util import after_wake, speaks_to_me, confirms, is_yes, is_no, has_wake_word, strip_wake_word, only_wake_word, _privacy, session_locked  # noqa
+from .util import GRAVE, after_wake, speaks_to_me, confirms, is_yes, is_no, has_wake_word, strip_wake_word, only_wake_word, _privacy, session_locked  # noqa
 
 
 # ---------- Écran de démarrage ----------
@@ -260,10 +260,20 @@ class Jarvis:
             if joined != text:
                 log.info("phrase recollée à la précédente : « %s »", joined)
                 text = joined
+        if getattr(self, "_suite", False) and self.OWN.match(text.strip()):  # mes propres phrases, reprises par le micro
+            log.info("écho de ma propre voix : ignoré")
+            return False
         self.hud.set("thinking", 0, text)
         from . import feedback
         feedback.check_complaint(self.cfg, text, *getattr(self, "_last_exchange", ("", "")))
         from .router import route, voice_command
+        from . import verrou
+        self._ctx.who = "phone" if getattr(self._ctx, "quiet", False) else "typed" if typed else "voice"
+        self._ctx.known = self._ctx.who != "voice" or verrou.voice_ok(self.cfg, self.voice)  # retenu pour toute la demande
+        if verrou.is_private(text) and not self._ctx.known:
+            log.info("données privées : voix non reconnue")
+            self.say(verrou.refusal(self.cfg))
+            return False
         vc = voice_command(text)
         follow_up = False
         if vc:
@@ -411,19 +421,87 @@ class Jarvis:
         """Commande reçue du téléphone (Discord) : même traitement, réponse renvoyée au lieu d'être dite."""
         if not getattr(self, "brain", None):
             return "Jarvis démarre encore, réessayez dans quelques secondes."
+        from . import verrou
+        gate = verrou.phone_gate(self.cfg, text)
+        if gate:
+            log.info("téléphone : données privées, code demandé")
+            if not gate[1]:
+                return gate[0]
+            text = gate[1]  # bon code : la demande en attente est faite
         ctx = self._ctx
         ctx.typed, ctx.ask, ctx.quiet, ctx.said = True, ask, True, []
         try:
             log.info("USER (téléphone): %s", _privacy(text, self.cfg))
             self.hud.notify(f"📱 Commande depuis le téléphone : {text[:70]}", 6)
+            if self._asking and self._meanwhile(text):  # Jarvis attend un oui / non devant le PC : le téléphone n'attend pas
+                return "\n".join(ctx.said) or "C'est fait."
             self.process(text, typed=True)
             return "\n".join(ctx.said) or "C'est fait."
         finally:
             ctx.typed, ctx.ask, ctx.quiet, ctx.said = False, None, False, []
 
+    _asking, _refused = "", False  # question posée à voix haute en ce moment ; refusée depuis le téléphone
+
+    def _meanwhile(self, text) -> bool:
+        """Demande du téléphone pendant une question à voix haute : une commande simple est faite tout de suite (sans l'IA, qui est
+        occupée). « Non » / « annule » répond à la question. False : il faut attendre son tour."""
+        from . import annuler
+        from .router import route
+        if annuler.refuse(_norm_text(text)) or is_no(text) and len(text.split()) <= 4:
+            self._refused = True
+            log.info("question refusée depuis le téléphone")
+            self.say("D'accord, je ne le fais pas.")
+            return True
+        reply = route(text)
+        if reply is None:
+            return False
+        self._remember_action(text, reply, True)
+        self.say(reply)
+        return True
+
     def _announce(self, text):
         """Annonce venue d'un minuteur ou d'une vérification : dite à voix haute + bulle + téléphone."""
         self._notify_everywhere(text, 8)
+        self._say_aloud(text)
+
+    def _announce_auto(self, text):
+        """Annonce que personne n'a demandée à cette heure-là (prix qui baisse, notification) : pas à voix haute la nuit si le PC
+        est inoccupé. Elle est écrite et envoyée au téléphone, puis dite le matin. Rappels et minuteurs, eux, sonnent toujours."""
+        self._notify_everywhere(text, 8)
+        if self._quiet_now():
+            log.info("nuit : annonce gardée pour le matin")
+            with self._night_lock:
+                self._night = (self._night + [text])[-5:]
+                if len(self._night) == 1:
+                    threading.Thread(target=self._morning, daemon=True, name="annonces du matin").start()
+            return
+        self._say_aloud(text)
+
+    _night, _night_lock = [], threading.Lock()
+
+    def _quiet_now(self, now=None, idle=None) -> bool:
+        """« Ne pas parler tout seul la nuit » : de 22 h à 8 h, sauf si quelqu'un est devant le PC (souris ou clavier < 5 min)."""
+        import datetime as _d
+        if not self.cfg.get("quiet_night", True):
+            return False
+        hour = (now or _d.datetime.now()).hour
+        if 8 <= hour < 22:
+            return False
+        try:
+            from .usage import idle_seconds
+            return (idle_seconds() if idle is None else idle) >= 300
+        except Exception:
+            return True
+
+    def _morning(self):
+        while self._quiet_now():
+            time.sleep(60)
+        with self._night_lock:
+            texts, self._night = list(dict.fromkeys(self._night)), []
+        if texts:
+            self._say_aloud(("Cette nuit : " if len(texts) > 1 else "") + " ".join(texts))
+
+    def _say_aloud(self, text):
         try:
             self.say(text)
         except Exception:
@@ -742,17 +820,25 @@ class Jarvis:
             ok = self._ask_yes_no(question)
             log.info("CONFIRM (bouton): %s", "oui" if ok else "non")
             return ok
+        self._asking, self._refused = question, False
+        try:
+            return self._ask_aloud(question)
+        finally:
+            self._asking = ""
+
+    def _ask_aloud(self, question) -> bool:
         self.say(question)
         self.voice.beep()
         ans = self.voice.listen(owner_only=True).lower()
         ok = confirms(question, ans) and not self.voice.rejected  # une autre voix ne peut pas confirmer
-        if not ok and not self.voice.rejected and not is_no(ans):
+        if not ok and not self._refused and not self.voice.rejected and not is_no(ans):
             # rien entendu, ou réponse pas claire (« éteins le PC », 27/12 : deux « oui » perdus) : on redemande une fois
             log.info("CONFIRM: pas compris (%s), je redemande", _privacy(ans, self.cfg) or "silence")
-            self.say("Je n'ai pas bien entendu : oui ou non ?")
+            self.say("Je n'ai pas bien entendu. Dis juste « oui », ou « non »." if GRAVE.search(question) else "Je n'ai pas bien entendu : oui ou non ?")
             self.voice.beep()
             ans = self.voice.listen(owner_only=True).lower()
             ok = confirms(question, ans) and not self.voice.rejected
+        ok = ok and not self._refused  # « non » envoyé du téléphone pendant la question
         log.info("CONFIRM: %s%s", "oui" if ok else "non", " (voix non reconnue)" if self.voice.rejected else "")
         return ok
 
@@ -837,6 +923,10 @@ class Jarvis:
         self.voice.trigger.set()
         return "C'est parti : écoute Jarvis et répète après lui (3 minutes, rien à lire)."
 
+    # phrases que seul Jarvis dit : « Volume réglé à 30 % » repris par le micro réglait de nouveau le volume
+    OWN = re.compile(r"(?i)^(?:(?:le )?(?:volume|son) (?:réglé|remis|coupé)\b|(?:la )?luminosité (?:réglée|remise)\b|systèmes en ligne\b|arrêt (?:dans|annulé)\b|"
+                     r"je (?:lance|n'ai pas réussi|ne trouve pas)\b.{3,}|c'est noté\b|d'accord, je ne\b|minuteur (?:lancé|de)\b.*\blancé\b|(?!.*\b(?:est|c'est|était|reste|trop|pas)\b)[\w ]{2,24} (?:ouvert|fermé|affiché)\.?$)")
+
     def _my_echo(self, text) -> bool:
         """En écoutant la suite, le micro a repris la fin de ma propre phrase (haut-parleurs forts)."""
         a, b = _norm_text(text), _norm_text(getattr(self, "_last_voice", ("", "", 0))[1])
@@ -865,11 +955,31 @@ class Jarvis:
         except Exception:
             return False
 
+    def _gift_code(self, who, error="") -> str:
+        """Jarvis offert, protégé par un code : le proche le tape une fois. « » = plus tard."""
+        try:
+            return simpledialog.askstring("J.A.R.V.I.S.", (error + "\n\n" if error else "") + "Ce Jarvis t'est offert"
+                                          + (f" par {who}" if who else "") + " !\nTape le code à 8 chiffres qu'on t'a donné :", parent=self.root) or ""
+        except Exception:
+            log.exception("code du cadeau")
+            return ""
+
+    def _private_ok(self, tool) -> bool:
+        """L'IA veut lire une donnée privée : la personne qui parle en a-t-elle le droit ? (voir verrou.py)"""
+        from . import verrou
+        who = getattr(self._ctx, "who", "typed")
+        if who == "phone":
+            return verrou.phone_open(self.cfg)
+        return tool not in verrou.TOOLS or getattr(self._ctx, "known", True)
+
     def forget_voice(self) -> str:
         from . import voiceid
-        if voiceid.active() and not self.confirm("J'oublie ta voix ? N'importe qui pourra alors me commander."):
-            return "D'accord, je la garde."
         from . import reveil_perso
+        profile = config.APP_DIR / "voix_profil.json"
+        if not (voiceid.active() or profile.exists() or reveil_perso.FILE.exists()):
+            return "Je n'avais pas encore appris votre voix."
+        if not self.confirm("J'oublie ta voix ? N'importe qui pourra alors me commander."):
+            return "D'accord, je la garde."
         mine = reveil_perso.forget()
         (config.APP_DIR / "voix_profil.json").unlink(missing_ok=True)
         if mine and getattr(getattr(self, "voice", None), "wake", None) is not None:
@@ -899,6 +1009,7 @@ class Jarvis:
             self.voice = None
             self.root.after(0, lambda: messagebox.showerror("J.A.R.V.I.S.", f"Micro ou détecteur indisponible :\n{e}"))
         self.brain = Brain(self.cfg, self.say, self.confirm)
+        self.brain.private_ok = self._private_ok
         self.brain.on_status = self.on_brain_status
         from . import router as _r
         _r.route.confirm = self.confirm  # « clique sur… » demande toujours confirmation
@@ -925,12 +1036,12 @@ class Jarvis:
             log.exception("devoirs")
         try:  # nouvelles notifications Windows annoncées (option « read_notifications », coupée par défaut)
             from . import notifs
-            notifs.start(self.cfg, self._announce)
+            notifs.start(self.cfg, self._announce_auto)
         except Exception:
             log.exception("notifications")
         try:  # prix surveillés (« préviens-moi si le prix baisse ») : relus toutes les 3 h, sans IA
             from . import surveille
-            surveille.start(self._announce)
+            surveille.start(self._announce_auto)
         except Exception:
             log.exception("surveillance des prix")
         try:  # noms et emplacements des fichiers du PC (jamais leur contenu), pour les retrouver à la voix
@@ -1331,11 +1442,18 @@ class Jarvis:
         self._fresh = not config.has_brain(self.cfg)  # Jarvis tout neuf : fenêtre d'accueil au premier démarrage
         try:  # Jarvis offert (Réglages › PC › « Préparer un cadeau ») : déjà réglé, clés chiffrées ici
             from . import cadeau
-            self._gift = cadeau.apply(self.cfg)
+            self._gift = cadeau.apply(self.cfg, ask=self._gift_code)
             if self._gift and os.name == "nt":  # pas de premier lancement guidé : « lancer au démarrage » réglé ici
                 set_autostart(self.cfg.get("_autostart", True))
         except Exception:
             log.exception("cadeau")
+        if self.cfg.get("private_to_all") is None:  # données privées à la voix apprise seulement : d'office sur un Jarvis neuf ; ceux qui
+            try:                                    # s'en servaient déjà sans avoir appris leur voix gardent leurs habitudes (Réglages)
+                from . import voiceid
+                self.cfg["private_to_all"] = not self._fresh and not voiceid.active()
+                config.save(self.cfg)
+            except Exception:
+                log.exception("données privées")
         if not config.has_brain(self.cfg):  # ni clé Groq / Gemini, ni IA locale : premier lancement guidé
             self.first_launch()
         else:
@@ -1425,7 +1543,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered", "sons", "navigateur", "recherche", "surveille", "notifs", "traduction", "jeux", "spotify", "discord_app", "comprendre", "entrainement", "reveil_perso", "reveil_moyenne", "annuler", "dates", "urgence")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered", "sons", "navigateur", "recherche", "surveille", "notifs", "traduction", "jeux", "spotify", "discord_app", "comprendre", "entrainement", "reveil_perso", "reveil_moyenne", "annuler", "dates", "urgence", "applis", "verrou")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()

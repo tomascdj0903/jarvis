@@ -131,6 +131,7 @@ body.cadeau [data-pc] { display: none !important; }
         <div><label class="lb" data-label="CADEAU : DE LA PART DE" for="c-de"></label>
           <input class="champ" id="c-de" maxlength="40" placeholder="Ton prénom"></div>
       </div>
+      <div class="inter"><span>Protéger le fichier par un code : il le tapera une fois sur son PC (conseillé, le fichier contient ses clés)</span><button class="tg" id="c-code" aria-label="Protéger par un code" aria-pressed="true"></button></div>
       <div class="ligne"><button class="btn o" id="c-creer">Créer le cadeau sur le Bureau</button><button class="btn g" id="c-effacer">Effacer le brouillon</button><p class="st" id="st-cadeau"></p></div>
     </div>
 
@@ -324,6 +325,8 @@ body.cadeau [data-pc] { display: none !important; }
           <div class="ligne"><button class="btn" data-act="invite_discord" data-st="discord">Inviter le bot</button><button class="btn p" data-act="pair_discord" data-st="discord" data-pc>Relier mon téléphone</button><button class="btn g" data-act="unlink_discord" data-st="discord" data-pc>Délier</button></div>
           <div class="code" id="code"></div>
           <p class="st" id="st-discord"></p>
+          <label class="lb" data-label="CODE SECRET DU TÉLÉPHONE (FACULTATIF)" for="f-phonecode"></label>
+          <div class="ligne"><div class="mdp"><input class="champ" type="password" id="f-phonecode" data-k="phone_code" inputmode="numeric" maxlength="12" placeholder="Demandé avant les mails, l'écran, l'arrêt du PC…" spellcheck="false" autocomplete="off"></div></div>
           <div class="inter"><span>Envoyer aussi les rappels et tâches répétées sur mon téléphone (Discord)</span><button class="tg" data-k="discord_push" aria-label="Rappels sur le téléphone"></button></div>
         </div>
       </section>
@@ -334,6 +337,8 @@ body.cadeau [data-pc] { display: none !important; }
           <h2>Vie privée</h2>
           <div>
             <div class="inter"><span>Ne pas écouter quand la session Windows est verrouillée</span><button class="tg" data-k="pause_when_locked" aria-label="Pause si verrouillé"></button></div>
+            <div class="inter"><span>N'importe quelle voix peut me demander mes mails, mon agenda et mes souvenirs (sinon : seulement la voix apprise)</span><button class="tg" data-k="private_to_all" aria-label="Données privées pour tout le monde"></button></div>
+            <div class="inter"><span>La nuit (22 h à 8 h), ne pas parler tout seul quand personne n'est devant le PC. Rappels et minuteurs sonnent toujours.</span><button class="tg" data-k="quiet_night" aria-label="Silence la nuit"></button></div>
             <div class="inter"><span>Envoyer les erreurs qui reviennent (anonymes) pour aider à corriger Jarvis</span><button class="tg" data-k="send_reports" aria-label="Envoyer les erreurs"></button></div>
             <div class="inter"><span>Joindre mon journal à chaque erreur (secrets masqués, au plus un par quart d'heure)</span><button class="tg" data-k="send_journal_auto" aria-label="Joindre mon journal"></button></div>
             <div class="inter"><span>Compter le temps passé sur mes applis (noms d'applis seulement, reste sur ce PC)</span><button class="tg" data-k="track_usage" aria-label="Temps d'écran"></button></div>
