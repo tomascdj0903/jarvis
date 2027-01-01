@@ -5,7 +5,7 @@ cadeau (réglages + clés DU PROCHE, CHIFFRÉS : `seal`) collé à la fin (`embe
 (conseillé), rien n'est lisible sans les 8 chiffres donnés à part ; sans code, les clés sont seulement brouillées.
 Chez le proche : pendant l'installation, `Jarvis.exe --cadeau-setup <installateur>` (`extract`) en sort `cadeau.jarvis`
 dans %APPDATA%\\Jarvis ; Jarvis le lit au premier lancement, chiffre aussitôt les clés (DPAPI, comme d'habitude) et
-efface ce fichier. Rien ne passe par GitHub ni par Claude. Les anciens cadeaux (`cadeau.jarvis` à côté) marchent aussi.
+efface ce fichier. Rien ne passe par GitHub. Les anciens cadeaux (`cadeau.jarvis` à côté) marchent aussi.
 """
 import json
 import logging
