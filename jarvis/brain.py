@@ -53,7 +53,7 @@ PROVIDERS = [
     {"name": "Groq", "key": "groq_api_key", "url": API_URL, "model_cfg": "llm_model"},
     {"name": "Gemini", "key": "gemini_api_key", "native": True},  # API native : clés AIza… et AQ.…
     {"name": "OpenRouter", "key": "openrouter_api_key", "url": "https://openrouter.ai/api/v1/chat/completions",
-     "models": ["meta-llama/llama-3.3-70b-instruct:free", "openrouter/auto"]},
+     "models": ["openrouter/free"]},  # routeur des modèles GRATUITS (« openrouter/auto » choisit des modèles payants)
 ]
 
 
@@ -347,7 +347,7 @@ class Brain:
         self.tools = TOOLS     # outils envoyés à l'IA pour la demande en cours (voir pick_tools)
         self.on_sentence = None  # app.py : phrase complète reçue PENDANT que l'IA écrit -> dite tout de suite
         try:  # nom mal entendu : l'IA propose des hypothèses, vérifiées dans le RÉEL (catalogue YouTube, applis
-            from . import musique, sons  # installées, éléments à l'écran, fichiers du PC) : musique.py, sons.py
+            from . import sons  # installées, éléments à l'écran, fichiers du PC) : musique.py, sons.py
             musique.HYPOTHESES["fn"] = self.hypotheses
             sons.HYPOTHESES["fn"] = self.hypotheses
             memoire.ON_FORGET["fn"] = self.forget_words
@@ -493,14 +493,18 @@ class Brain:
         for m in PREFERRED:
             if m in ids:
                 return m
-        chat = sorted(i for i in ids if "whisper" not in i and "tts" not in i and "guard" not in i)
+        chat = sorted(i for i in ids if not re.search(r"whisper|tts|guard|orpheus|embed|rerank|safeguard|vision-only", i.lower()))
+        chat.sort(key=lambda i: next((n for n, k in enumerate(("gpt-oss", "qwen", "llama", "kimi", "gemma", "mistral")) if k in i.lower()), 9))
         if not chat:
             raise GroqError("aucun modèle de discussion disponible sur ce compte Groq")
         return chat[0]
 
+    _use = None  # modèle Groq de l'appel en cours, quand ce n'est pas celui des réglages (jamais écrit dans les réglages)
+
     def _post(self, messages, tools=True):
-        body = {"model": self.cfg["llm_model"], "messages": messages, "temperature": 0.4}
-        body.update(model_opts(self.cfg["llm_model"]) if not getattr(self, "_plain_opts", False) else {"max_tokens": 1500})
+        model = self._use or self.cfg["llm_model"]
+        body = {"model": model, "messages": messages, "temperature": 0.4}
+        body.update(model_opts(model) if not getattr(self, "_plain_opts", False) else {"max_tokens": 1500})
         if tools:
             body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
         if getattr(self, "on_sentence", None):
@@ -653,11 +657,16 @@ class Brain:
             raise NoOllama()  # en panne il y a moins d'une minute : on ne le refait pas attendre à chaque phrase
         model = self._ollama_model(base)
         stream = bool(getattr(self, "on_sentence", None))  # IA locale souvent lente : dire la 1re phrase tout de suite
-        body = {"model": model, "messages": messages, "temperature": 0.4, "max_tokens": 250, "stream": stream}
+        body = {"model": model, "messages": messages, "temperature": 0.4, "max_tokens": 500, "stream": stream}
+        if re.search(r"qwen3|deepseek-r1|gpt-oss|gemma4|magistral", model.lower()):
+            body["reasoning_effort"] = "none"  # sinon tout part dans la réflexion et la réponse est vide (Ollama 0.12.4 et plus)
         if tools:
             body.update(tools=getattr(self, "tools", TOOLS), tool_choice="auto")
         try:
             r = requests.post(base + "/v1/chat/completions", json=body, timeout=timeout, stream=stream)
+            if r.status_code == 400 and "reasoning_effort" in body:  # vieil Ollama : il ne connaît pas ce réglage
+                body.pop("reasoning_effort")
+                r = requests.post(base + "/v1/chat/completions", json=body, timeout=timeout, stream=stream)
             if r.status_code == 400 and tools and "tool" in r.text.lower():
                 body.pop("tools"); body.pop("tool_choice")  # modèle local sans appel d'outils : réponse parlée seule
                 r = requests.post(base + "/v1/chat/completions", json=body, timeout=timeout, stream=stream)
@@ -706,13 +715,12 @@ class Brain:
         """Un modèle Groq à court de quota (429) est mis de côté (1 min, ou 1 h pour le quota du jour) et le suivant
         prend le relais : chez Groq chaque modèle a SON quota gratuit."""
         import time
-        main = self.cfg["llm_model"]
-        last, current = None, main
+        main, last = self.cfg["llm_model"], None
         try:
             order = self._groq_models()
             ready = [m for m in order if _COOL.get(("Groq", m), 0) <= time.time()]
             for model in ready or order[:1]:  # tous en pause : on réessaie quand même le principal (jamais d'échec sans essai)
-                self.cfg["llm_model"] = current = model  # le temps de cet appel seulement (remis dans finally)
+                self._use = model if model != main else None
                 try:
                     msg = self._call_groq_one(messages, tools, quick=True)
                     if model != main:
@@ -726,8 +734,7 @@ class Brain:
                     _COOL[("Groq", model)] = time.time() + (3600 if day else 60)
                     log.warning("Groq %s à court (%s) : modèle suivant", model, "quota du jour" if day else "1 min")
         finally:
-            if self.cfg["llm_model"] == current:  # (un modèle retiré remplacé par pick_model reste remplacé)
-                self.cfg["llm_model"] = main
+            self._use = None
         raise last or GroqError("429 : tous les modèles Groq sont à court")
 
     def _call_groq_one(self, messages, tools=True, quick=False):
@@ -749,8 +756,12 @@ class Brain:
             # modèle retiré ou inaccessible : on en choisit un autre et on le garde
             from . import config
             new = self.pick_model()
-            self.cfg["llm_model"] = new
-            config.save(dict(config.load(), llm_model=new))
+            if self._use:  # c'est un modèle de secours qui a disparu : celui des réglages n'y est pour rien
+                self._groq_ids = getattr(self, "_groq_ids", set()) - {self._use}
+                self._use = new
+            elif new != self.cfg["llm_model"]:
+                self.cfg["llm_model"] = new
+                config.save(dict(config.load(), llm_model=new))
             r = self._post(messages, tools)
         if r.status_code >= 400:
             try:
@@ -795,6 +806,26 @@ class Brain:
         ws = [flat(w) for w in words]
         self.history = [m for m in self.history if not all(w in flat(str(m.get("content") or "")) for w in ws)]
 
+    @staticmethod
+    def _clean_args(name, args) -> dict:
+        """Valeurs de l'IA ramenées au type prévu par l'outil : « "false" » est faux, « "50" » est 50, un nom est toujours un texte."""
+        props = _BY_NAME.get(name, {}).get("function", {}).get("parameters", {}).get("properties", {})
+        out = {}
+        for k, v in args.items():
+            kind = props.get(k, {}).get("type", "string")
+            kind = kind[0] if isinstance(kind, list) else kind
+            if kind == "boolean":
+                v = v if isinstance(v, bool) else str(v).strip().lower() in ("true", "1", "oui", "yes", "vrai")
+            elif kind == "integer":
+                m = re.search(r"-?\d+(?:[.,]\d+)?", str(v))
+                if isinstance(v, bool) or not m:
+                    continue  # illisible : comme si l'IA ne l'avait pas donné
+                v = round(float(m.group(0).replace(",", ".")))
+            else:
+                v = v if isinstance(v, str) else ", ".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v)
+            out[k] = v
+        return out
+
     private_ok = None  # fonction(outil) -> la personne a-t-elle le droit d'entendre ça ? (posée par app.py, voir verrou.py)
 
     def _run_tool(self, name, args):
@@ -802,7 +833,7 @@ class Brain:
         from . import verrou
         if self.private_ok and name in verrou.TOOLS | verrou.REMOTE_TOOLS and not self.private_ok(name):
             return verrou.refusal(self.cfg)
-        args = {k: str(v) if isinstance(v, (dict, list)) else v for k, v in args.items()}
+        args = self._clean_args(name, args)
         sensitive = (name, args.get("action")) in a.SENSITIVE or (name, None) in a.SENSITIVE
         if name == "open_path" and a.is_shortcut(args.get("path", "")):
             sensitive = False
@@ -814,7 +845,6 @@ class Brain:
         if name == "type_text" and (len(args.get("text", "")) > 60 or args.get("text", "").count("\n") > 1):
             sensitive = True  # un long texte se confirme ; un code ou un mot court se tape directement  # raccourci du menu Démarrer / du Bureau : c'est juste lancer une appli
         if sensitive:
-            import re
             site = re.sub(r"^(?:https?://)?(?:www\.)?([^/]+).*$", r"\1", args.get("url", ""))
             what = {"close_app": f"fermer {args.get('name', '')}", "type_text": (f"taper et ENVOYER : « {args.get('text', '')[:120]} »" if args.get("submit") else "taper le texte demandé"),
                     "open_website": f"ouvrir {site}" + (" (l'adresse contient des informations)" if re.search(r"[?&=]", args.get("url", "")) else ""), "open_path": f"ouvrir {Path(args.get('path', '')).stem}",
@@ -926,8 +956,13 @@ class Brain:
             if RV.STOP.match(RV._n(text)):
                 msg = RV.end_text(); Q.reset()
                 return msg
-            Q.history = (Q.history + [{"role": "user", "content": text}])[-16:]
-            reply = self._quiz_call(Q)
+            before = Q.history
+            Q.history = (before + [{"role": "user", "content": text}])[-16:]
+            try:
+                reply = self._quiz_call(Q)
+            except Exception:
+                Q.history = before  # IA en panne : la réponse de l'élève sera redonnée, pas comptée deux fois
+                raise
             RV.count(reply)
             return reply
         if RV.is_list(text) and (self.cfg.get("cours_key") or "").strip():
@@ -1015,13 +1050,13 @@ class Brain:
             self._status("ai")
             try:
                 msg = self._call(messages, tools=not tainted)
+                calls = msg.get("tool_calls") or []
+                if not calls and not (msg.get("content") or "").strip() and not last and not results_summary:
+                    msg = self._call(messages, tools=False)  # réponse vide : on redemande une simple réponse parlée
             except Exception:
                 if self.history and self.history[-1].get("role") == "user":
                     self.history.pop()  # pas de question orpheline qui fausserait la suite
                 raise
-            calls = msg.get("tool_calls") or []
-            if not calls and not (msg.get("content") or "").strip() and not last and not results_summary:
-                msg = self._call(messages, tools=False)  # réponse vide : on redemande une simple réponse parlée
             if (not calls and self.tools is not TOOLS and not tainted and not done_list
                     and CANT.search(msg.get("content") or "")):
                 log.info("IA : « je ne peux pas » avec %d outils -> on réessaie avec tous", len(self.tools))
@@ -1093,4 +1128,6 @@ class Brain:
                 self.history.append({"role": "assistant", "content": (EXT if suspect else "") + reply})
                 return reply
         done = [x for x in done_list if x]
-        return last or (done[-1][:200] if done else "Je n'ai rien pu faire pour cette demande.")
+        reply = last or (done[-1][:200] if done else "Je n'ai rien pu faire pour cette demande.")
+        self.history.append({"role": "assistant", "content": (EXT if tainted or suspect else "") + reply})
+        return reply

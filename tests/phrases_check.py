@@ -89,6 +89,7 @@ def outcome(route, p):
     r = re.sub(r"\d", "#", r)
     r = re.sub(r"\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b", "<jour>", r)
     r = re.sub(r"\b(janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)\b", "<mois>", r)
+    r = re.sub(r"#{1,2} (?=<mois>)", "## ", r)  # « 2 janvier » / « 12 janvier » : pareil, quel que soit le jour du test
     r = re.sub(r"^(Bonjour|Bonsoir)\b", "Bonjour", r)
     # briefing : la suite (« Vous avez 1 rappel aujourd'hui… ») dépend de l'heure du test (un rappel créé plus haut
     # tombe aujourd'hui ou demain) : la release du 18/12 à 0 h 55 avait échoué pour ça

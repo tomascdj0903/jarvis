@@ -171,8 +171,7 @@ def extract(setup, dest: Path = None) -> bool:
     if not text:
         return False
     dest = dest or config.APP_DIR / FILE_NAME
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(text, encoding="utf-8")
+    config.write_text(dest, text, backup=False)  # (pas de copie : il contient des clés)
     log.info("cadeau trouvé dans l'installateur")
     return True
 
@@ -366,7 +365,7 @@ def candidates(fresh: bool, places=None):
 def _read(path: Path, own=""):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except Exception:  # illisible, zip abîmé ou protégé : on passe au suivant
         return None
     if isinstance(data, dict) and data.get("jarvis_cadeau") == 2 and data.get("donnees"):
         if data.get("source") and data["source"] == own or not data.get("cle"):

@@ -26,8 +26,8 @@ def _windows_location():
           "$t=0;while(($w.Status -ne 'Ready') -and ($t -lt 60)){Start-Sleep -Milliseconds 100;$t++};"
           "$c=$w.Position.Location;if(-not $c.IsUnknown){\"$($c.Latitude);$($c.Longitude)\"}")
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                             timeout=10, creationflags=0x08000000).stdout.strip()
+        from . import outils
+        out = outils.powershell(ps, timeout=10).stdout.strip()
         if ";" in out:
             lat, lon = (float(x.replace(",", ".")) for x in out.split(";"))
             return lat, lon
@@ -64,7 +64,7 @@ def locate(city: str = ""):
         g = _geocode(city)
         if g:
             return (*g, "ville")
-    if "here" in _cache and (datetime.datetime.now() - _cache["here_t"]).seconds < 1800:
+    if "here" in _cache and (datetime.datetime.now() - _cache["here_t"]).total_seconds() < 1800:
         return _cache["here"]
     w = _windows_location()
     if w:
@@ -80,7 +80,7 @@ def weather(city: str = "", day: str = "aujourd'hui") -> str:
     """Résumé parlé de la météo. day : aujourd'hui, demain, après-demain, ou un jour de la semaine."""
     lat, lon, name, _ = locate(city)
     d = requests.get("https://api.open-meteo.com/v1/forecast", timeout=15, params={
-        "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 7,
+        "latitude": lat, "longitude": lon, "timezone": "auto", "forecast_days": 8,
         "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"}).json()
     day = (day or "aujourd'hui").lower()
@@ -90,8 +90,8 @@ def weather(city: str = "", day: str = "aujourd'hui") -> str:
     elif day in ("apres-demain", "après-demain"):
         idx = 2
     elif day in JOURS:
-        idx = (JOURS.index(day) - today.weekday()) % 7 or 7
-        idx = min(idx, 6)
+        idx = (JOURS.index(day) - today.weekday()) % 7 or 7  # « lundi » dit un lundi : le suivant (avant : la météo de dimanche)
+        idx = min(idx, len(d["daily"]["weather_code"]) - 1)
     else:
         idx = 0
     dl = d["daily"]
@@ -126,7 +126,6 @@ def _skipped(model, now=None):
     now = now or time.time()
     if not _skip:
         try:
-            import json
             _skip.update(json.loads(_skip_file().read_text(encoding="utf-8")))
         except Exception:
             _skip["_"] = 0
@@ -141,7 +140,6 @@ def _set_aside(model, status, text="", now=None):
     if status == 404 or "does not exist" in t or "no longer available" in t or "do not have access" in t:
         _skip[model] = now + SKIP_404_S
         try:
-            import json
             keep = {k: v for k, v in _skip.items() if v > now and v - now > SKIP_429_S}
             from . import config
             config.write_json(_skip_file(), keep, backup=False)
@@ -229,14 +227,7 @@ def _ask_web(question: str, cfg) -> str:
                 if _skipped(model):
                     continue
                 try:
-                    r = requests.post(f"{gemini.BASE}/models/{model}:generateContent", headers=gemini._h(k), timeout=40,
-                                      json={"systemInstruction": {"parts": [{"text": sysmsg}]},
-                                            "contents": [{"role": "user", "parts": [{"text": question}]}],
-                                            "tools": [{"google_search": {}}],
-                                            # la « réflexion » des Gemini 2.5+ compte dans maxOutputTokens : avec 300,
-                                            # elle prenait toute la place et la réponse revenait VIDE
-                                            "generationConfig": {"maxOutputTokens": 2048, "temperature": 0.2,
-                                                                 "thinkingConfig": {"thinkingBudget": 128 if "pro" in model else 0}}})
+                    r = gemini.search(k, model, sysmsg, question)
                     if r.ok:
                         parts = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts") or []
                         txt = " ".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
@@ -304,7 +295,15 @@ def wiki_answer(question: str, cfg, sysmsg: str) -> str:
             log.warning("résumé Wikipédia Groq %s : %s", model, r.status_code)
         except Exception as e:
             log.warning("résumé Wikipédia Groq %s : %s", model, e)
-    if not key and not (cfg.get("gemini_api_key") or "").strip():
+    gem = (cfg.get("gemini_api_key") or "").strip()
+    if gem:  # pas de Groq, ou Groq à court
+        try:
+            from . import gemini
+            txt = gemini.chat(gem, [{"role": "system", "content": sysmsg}, {"role": "user", "content": prompt}], temperature=0.2)["content"]
+            return "" if "RIEN" in txt[:10] else txt
+        except Exception as e:
+            log.warning("résumé Wikipédia Gemini : %s", e)
+    if not key and not gem:
         first = re.split(r"(?<=[.!?])\s", ctx.split(" : ", 1)[-1], maxsplit=2)
         return " ".join(first[:2]).strip()  # sans IA : le début de l'article le plus proche
     return ""

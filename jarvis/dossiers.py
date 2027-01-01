@@ -1,19 +1,13 @@
 """Fichiers et dossiers : recherche, ouverture, rangement des téléchargements (sorti de actions.py)."""
 import logging
-import re
-import ctypes
-import datetime
 import os
-import subprocess
-import time
-import webbrowser
+import re
 from pathlib import Path
 
 from . import actions as core
-from . import config
+from . import annuler
 
 log = logging.getLogger("jarvis")
-user32 = ctypes.windll.user32 if os.name == "nt" else None
 
 
 # ---------- Fichiers ----------
@@ -30,7 +24,6 @@ def _allowed(p: Path, cfg) -> bool:
 
 def _key(name: str) -> str:
     """« Jarvis-Windows », « jarvis windows », « Jarvis_Windows.zip » -> « jarviswindows »"""
-    import re
     return re.sub(r"[^a-z0-9]", "", core._norm_txt(name))
 
 
@@ -42,8 +35,7 @@ def _search(query: str, cfg, dirs_only=False, limit=15, depth=4):
             if found:
                 return found
     except Exception:
-        import logging
-        logging.getLogger("jarvis").exception("index des fichiers")
+        log.exception("index des fichiers")
     q = _key(query)
     if not q:
         return []
@@ -78,8 +70,8 @@ def find_files(query: str, cfg) -> str:
 
 def is_shortcut(path: str) -> bool:
     """Raccourci d'appli (.lnk/.url) du menu Démarrer ou du Bureau."""
-    p = str(path).lower()
-    return p.endswith((".lnk", ".url")) and any(k in p for k in ("\\start menu\\", "\\menu démarrer\\", "\\desktop\\"))
+    p = str(path).lower()  # (OneDrive en français appelle le Bureau « Bureau », pas « Desktop »)
+    return p.endswith((".lnk", ".url")) and any(k in p for k in ("\\start menu\\", "\\menu démarrer\\", "\\desktop\\", "\\bureau\\"))
 
 
 def open_path(path: str, cfg) -> str:
@@ -124,15 +116,32 @@ def organize_downloads(cfg) -> str:
               "Documents": {".pdf", ".docx", ".doc", ".xlsx", ".pptx", ".txt", ".csv"},
               "Musique": {".mp3", ".wav", ".flac", ".m4a"}, "Vidéos": {".mp4", ".mkv", ".mov", ".avi"},
               "Archives": {".zip", ".rar", ".7z"}, "Installateurs": {".exe", ".msi"}}
-    moved = 0
-    for f in dl.iterdir():
+    moved, busy = [], 0
+    for f in list(dl.iterdir()):
         if f.is_file():
-            for g, exts in groups.items():
-                if f.suffix.lower() in exts:
-                    (dl / g).mkdir(exist_ok=True)
-                    dest = dl / g / f.name
-                    if not dest.exists():
-                        f.rename(dest)
-                        moved += 1
-                    break
-    return f"{moved} fichiers rangés dans Téléchargements."
+            g = next((g for g, exts in groups.items() if f.suffix.lower() in exts), None)
+            dest = dl / g / f.name if g else None
+            if not dest or dest.exists():
+                continue
+            try:
+                dest.parent.mkdir(exist_ok=True)
+                f.rename(dest)
+                moved.append((f, dest))
+            except OSError:  # fichier ouvert ou en cours de téléchargement : les autres sont rangés quand même
+                busy += 1
+
+    def back():
+        n = 0
+        for src, dest in moved:
+            try:
+                if not src.exists():
+                    dest.rename(src)
+                    n += 1
+            except OSError:
+                pass
+        return f"{n} fichier{'s' if n > 1 else ''} remis à leur place."
+    if moved:
+        annuler.push("le rangement des téléchargements", back)
+    n = len(moved)
+    return (f"{n} fichier{'s' if n > 1 else ''} rangé{'s' if n > 1 else ''} dans Téléchargements." if n else "Rien à ranger dans Téléchargements.") + \
+        (f" {busy} en cours d'utilisation, laissé{'s' if busy > 1 else ''} en place." if busy else "")

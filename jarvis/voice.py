@@ -133,6 +133,7 @@ class Voice:
                 self.preroll_command = self.wake.command_said  # phrase déjà dite : on n'attend que le silence
                 return "wake"
 
+    _recording = False
     PAUSES = {"normal": 1.1, "slow": 2.2, "very_slow": 3.2}   # silence qui termine une phrase (Réglages › Voix)
     LONG_S, HARD_S = 14.0, 30.0
 
@@ -144,8 +145,15 @@ class Voice:
         follow, words, grew = getattr(self, "follow", None), "", 0.0
         st = getattr(self, "stream", None)
         own = st is None
+        self._recording = True  # une question posée pendant que l'IA écrit encore : le guetteur rend le micro
         if own:
-            st = self._open(); st.start()
+            if _barge_lock.acquire(timeout=1.0):
+                _barge_lock.release()
+            try:
+                st = self._open(); st.start()
+            except Exception:
+                self._recording = False
+                raise
         frames = list(getattr(self, "preroll", []))
         self._early, guess = None, None  # sans Vosk (PC ARM) : la phrase est transcrite pendant le silence, pour savoir si elle est finie
         hanging = ""  # phrase restée en suspens au début du silence (« rappelle-moi demain DE »)
@@ -161,7 +169,7 @@ class Voice:
         except Exception:
             log.exception("suivi de la phrase")
             follow = None
-        t0 = time.time()
+        t0 = self._rec_t0 = time.time()
         try:
             while time.time() - t0 < (max_s or self.HARD_S):
                 data, _ = st.read(CHUNK)
@@ -183,7 +191,7 @@ class Voice:
                 lvl = float(np.sqrt(np.mean(data.astype(np.float32) ** 2)))
                 self.on_state("listening", min(1.0, lvl / 3000))
                 speech = max(250.0, self.noise * 3.0)   # seuil adapté au micro et à la pièce
-                if lvl > speech:
+                if lvl > speech and not (not started and time.time() - getattr(self, "_beeped", 0.0) < self.BEEP_S):
                     started, silent, hanging, guess = True, 0.0, "", None
                 else:
                     silent += CHUNK / RATE
@@ -207,6 +215,7 @@ class Voice:
             try: st.stop(); st.close()
             except Exception: pass
             self.stream = None
+            self._recording = False
         return self._wav(frames)
 
     @staticmethod
@@ -437,7 +446,11 @@ class Voice:
         """Enregistre une phrase (jusqu'au silence) et renvoie l'audio brut 16 kHz (apprentissage de la voix)."""
         self.preroll = []
         wav = self.record_command(max_s=max_s, silence_s=2.4, start_timeout=start_timeout)
-        return np.frombuffer(wav[44:], dtype=np.int16).copy()
+        pcm = np.frombuffer(wav[44:], dtype=np.int16).copy()
+        heard = int((getattr(self, "_beeped", 0) + self.BEEP_S - getattr(self, "_rec_t0", 0)) * 16000)  # le bip de départ, entendu par le micro : effacé
+        if 0 < heard < min(len(pcm), 16000):
+            pcm[:heard] = 0
+        return pcm
 
     # ---------- parole ----------
     def speak(self, text: str):
@@ -450,7 +463,9 @@ class Voice:
         l'IA est dite PENDANT qu'elle s'écrit (la 1re phrase part dès qu'elle est complète)."""
         import queue
         from .util import speakable, split_for_speech
-        self.speaking.set()
+        with _talk_lock:  # deux phrases peuvent se croiser (un rappel pendant une réponse) : « speaking » reste vrai jusqu'à la dernière
+            self._talks = getattr(self, "_talks", 0) + 1
+            self.speaking.set()
         self.on_state("speaking")
         self.stop_speech.clear()
         t0 = time.time()
@@ -476,8 +491,10 @@ class Voice:
                 ready.put(None)
         threading.Thread(target=produce, daemon=True).start()
         barge = getattr(self, "_barge_in", None)  # absent des fausses voix de « Tester la voix »
+        guard = None
         if barge and self.cfg.get("barge_in", True):
-            threading.Thread(target=barge, daemon=True).start()
+            guard = threading.Thread(target=barge, daemon=True, name="écoute pendant la parole")
+            guard.start()
         try:
             first = True
             while True:
@@ -496,8 +513,8 @@ class Voice:
                         pass
                 if self.stop_speech.is_set():
                     pass
-                elif path:
-                    _play_mp3(path, self.stop_speech)
+                elif path and _play_mp3(path, self.stop_speech) is not False:
+                    pass
                 else:
                     log.warning("voix de secours Windows utilisée")
                     _speak_windows(chunk)  # voix Windows hors ligne
@@ -507,7 +524,13 @@ class Voice:
                     except OSError:
                         pass
         finally:
-            self.speaking.clear()
+            with _talk_lock:
+                self._talks -= 1
+                last = self._talks <= 0
+                if last:
+                    self.speaking.clear()
+            if last and guard:
+                guard.join(1.0)  # le micro est rendu avant que la suite ne l'ouvre (~0,1 s)
             self.on_state("idle")
 
     def barge_threshold(self):
@@ -531,7 +554,13 @@ class Voice:
         stop = getattr(self, "stop_words", None)
         if (not oww and stop is None) or getattr(self, "stream", None) is not None:
             return
+        # UN SEUL guetteur à la fois : deux phrases enchaînées en lançaient deux sur le même moteur Vosk, et le programme
+        # mourait net, sans message (Nico, entraînement à la voix, 31/12/2026). S'il tourne encore, il surveille aussi cette phrase.
+        if not _barge_lock.acquire(timeout=1.5):
+            return
         try:
+            if not self.speaking.is_set():
+                return
             if oww:
                 w.reset()
             if stop is not None:
@@ -539,7 +568,7 @@ class Voice:
             thr = self.barge_threshold()
             with self._open() as st:
                 time.sleep(0.4)  # le tout début de la voix (souvent le plus fort) n'est pas écouté
-                while self.speaking.is_set() and not self.stop_speech.is_set():
+                while self.speaking.is_set() and not self.stop_speech.is_set() and not self._recording:
                     data, _ = st.read(CHUNK)
                     pcm = data[:, 0]
                     if oww and w.feed(pcm) >= thr:
@@ -559,9 +588,15 @@ class Voice:
                     d.reset()
                 except Exception:
                     pass
+            _barge_lock.release()
+
+    BEEP_S = 0.45       # le micro entend aussi le bip : pris pour le début d'une phrase, il coupait l'écoute 1 s plus tard
+    _beeped = 0.0
 
     def beep(self):
         """Bip en arrière-plan : on n'attend pas la fin du son pour écouter."""
+        self._beeped = time.time()
+
         def run():
             try:
                 import winsound
@@ -572,33 +607,37 @@ class Voice:
 
 
 _mci_lock = threading.Lock()
+_talk_lock = threading.Lock()   # compteur des phrases en cours
+_barge_lock = threading.Lock()  # écoute pendant la parole : un seul guetteur
 
 
 def _play_mp3(path, stop=None):
-    """Lecture via l'API MCI de Windows ; s'arrête dès que « stop » est levé (clic, Ctrl+Alt+J)."""
+    """Lecture via l'API MCI de Windows ; s'arrête dès que « stop » est levé (clic, Ctrl+Alt+J). False : Windows n'a pas pu la lire."""
     mci = ctypes.windll.winmm.mciSendStringW
     with _mci_lock:  # une seule voix à la fois (minuteur + réponse ne se chevauchent plus)
         alias = f"jv{threading.get_ident()}"
-        mci(f'open "{path}" type mpegvideo alias {alias}', None, 0, None)
-        mci(f"play {alias}", None, 0, None)
+        if mci(f'open "{path}" type mpegvideo alias {alias}', None, 0, None):
+            return False
+        if mci(f"play {alias}", None, 0, None):
+            mci(f"close {alias}", None, 0, None)
+            return False
         buf = ctypes.create_unicode_buffer(64)
-        while True:
+        end = time.time() + 180  # (un casque débranché en pleine phrase peut laisser « playing » pour toujours)
+        while time.time() < end:
             time.sleep(0.1)
             mci(f"status {alias} mode", buf, 64, None)
             if buf.value != "playing" or (stop is not None and stop.is_set()):
                 break
         mci(f"stop {alias}", None, 0, None)
         mci(f"close {alias}", None, 0, None)
+        return True
 
 
 _sapi_lock = threading.Lock()
 
 
 def _speak_windows(text):
-    import subprocess
-    t = text.replace("'", "''")
+    from . import outils
     with _sapi_lock:
-        subprocess.run(["powershell", "-NoProfile", "-Command",
-                    "Add-Type -AssemblyName System.Speech;"
-                    f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{t}')"],
-                       creationflags=0x08000000)
+        outils.powershell("Add-Type -AssemblyName System.Speech; "
+                          "(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak($env:JARVIS_TEXTE)", timeout=90, texte=text[:3000])

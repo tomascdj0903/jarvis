@@ -42,7 +42,8 @@ def _norm(t: str) -> str:
 
 # ---------------------------------------------------------------- stockage
 def load():
-    return config.read_json(FILE, list, list, lambda i: isinstance(i, dict) and {"id", "days", "time", "action"} <= set(i))
+    return config.read_json(FILE, list, list, lambda i: isinstance(i, dict) and {"id", "days", "time", "action"} <= set(i)
+                            and isinstance(i["days"], list) and bool(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(i["time"]))))
 
 
 def _save(items):

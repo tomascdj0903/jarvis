@@ -108,14 +108,14 @@ class _Vosk:
     """Repère un seul nom dans le flux micro (grammaire limitée à ce nom + « [unk] » pour tout le reste)."""
 
     def __init__(self, name: str, lang: str):
-        from vosk import KaldiRecognizer, Model, SetLogLevel
+        from vosk import Model, SetLogLevel
         SetLogLevel(-1)
         self.phrase = norm(name)
         self.model = Model(str(download(lang)))
         missing = [w for w in self.phrase.split() if self.model.vosk_model_find_word(w) < 0]
         if missing:
             raise ValueError(f"« {' '.join(missing)} » n'est pas dans le dictionnaire de cette langue")
-        self.rec = KaldiRecognizer(self.model, 16000, json.dumps([self.phrase, "[unk]"]))
+        self.rec = _Rec(self.model, 16000, json.dumps([self.phrase, "[unk]"]))
         self.rec.SetWords(True)  # certitude mot par mot : un mot proche (« commuter » pour « computer ») est écarté
         self.conf = 0.0
         self.words = self.phrase.split()
@@ -154,6 +154,37 @@ STOP_CONF = 0.7  # certitude minimale de chaque mot (la voix de Jarvis dans les 
 _models = {}
 
 
+class _Rec:
+    """Moteur Vosk protégé : chaque appel est fait seul. Deux fils en même temps sur le même moteur TUENT le programme, sans
+    erreur Python (« Segmentation fault », reproduit le 1er janvier 2027)."""
+
+    def __init__(self, *args):
+        from vosk import KaldiRecognizer
+        self._rec, self._lock = KaldiRecognizer(*args), threading.RLock()
+
+    def _do(self, name, *args):
+        with self._lock:
+            return getattr(self._rec, name)(*args)
+
+    def SetWords(self, on):
+        return self._do("SetWords", on)
+
+    def AcceptWaveform(self, data):
+        return self._do("AcceptWaveform", data)
+
+    def Result(self):
+        return self._do("Result")
+
+    def PartialResult(self):
+        return self._do("PartialResult")
+
+    def FinalResult(self):
+        return self._do("FinalResult")
+
+    def Reset(self):
+        return self._do("Reset")
+
+
 def _model(lang: str):
     from vosk import Model, SetLogLevel
     SetLogLevel(-1)
@@ -175,16 +206,15 @@ class StopWords:
     n'est pas lui-même en train de dire (écho des haut-parleurs)."""
 
     def __init__(self, lang: str, model=None):
-        from vosk import KaldiRecognizer
         m = model or _model(lang)
         ok = [_low(p) for p in STOP_WORDS.get(lang, ["stop"])]
         self.phrases = sorted({p for p in ok if all(m.vosk_model_find_word(w) >= 0 for w in p.split())})
         if not self.phrases:
             raise ValueError("aucun mot d'arrêt dans le dictionnaire")
-        self.rec = KaldiRecognizer(m, 16000, json.dumps(self.phrases + ["[unk]"], ensure_ascii=False))  # accents tels quels
+        self.rec = _Rec(m, 16000, json.dumps(self.phrases + ["[unk]"], ensure_ascii=False))  # accents tels quels
         self.rec.SetWords(True)
         self.heard, self.conf = "", 0.0
-        self.free = KaldiRecognizer(m, 16000)  # tous les mots du français : il relit, sans être obligé de choisir un mot d'arrêt
+        self.free = _Rec(m, 16000)  # tous les mots du français : il relit, sans être obligé de choisir un mot d'arrêt
         self.last = []
 
     def sure(self, spoken: str = "") -> bool:
@@ -266,8 +296,7 @@ class Ear:
     PAUSE_S = 0.6  # silence qui termine une phrase
 
     def __init__(self, lang: str, model=None):
-        from vosk import KaldiRecognizer
-        self.rec = KaldiRecognizer(model or _model(lang), 16000)
+        self.rec = _Rec(model or _model(lang), 16000)
         self.forms = tuple(profile().get("forms") or ())
         self.quiet, self.active, self.n, self.text, self.kind = 9.0, False, 0, "", ""
 
@@ -327,8 +356,7 @@ class Follow:
     """Écrit la phrase PENDANT qu'elle est dite (Vosk, hors ligne) : seulement pour savoir si elle est finie."""
 
     def __init__(self, lang: str, model=None):
-        from vosk import KaldiRecognizer
-        self.rec = KaldiRecognizer(model or _model(lang), 16000)
+        self.rec = _Rec(model or _model(lang), 16000)
         self.reset()
 
     def reset(self):
@@ -357,8 +385,7 @@ def follow(cfg):
 
 def write_down(pcm, lang: str = "fr") -> str:
     """Ce que Vosk écrit pour un petit enregistrement (entraînement à la voix), sans internet."""
-    from vosk import KaldiRecognizer
-    rec = KaldiRecognizer(_model(lang), 16000)
+    rec = _Rec(_model(lang), 16000)
     rec.AcceptWaveform(pcm.tobytes())
     return json.loads(rec.FinalResult()).get("text", "")
 

@@ -265,4 +265,35 @@ finally:
     for exe in APPS2.values():
         subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True)
 print("DEUX APPLIS OUVERTES ET FERMÉES, JAMAIS UNE MUSIQUE OK")
+
+# 11. un seul endroit pour parler à Windows (outils.py) : accents, apostrophes, presse-papiers, capture copiée (jamais copiée avant le 01/01/2027)
+from jarvis import outils as OU, notifs as NO, updater as UP  # noqa: E402
+text = "Élève à 5 € — l'été « d'accord » 100 % $env:PATH `test`\nligne 2 ☀️"
+assert OU.set_clipboard(text), "presse-papiers"
+kind, back = S._clipboard_raw()
+assert kind == "text" and back.replace("\r\n", "\n") == text, (kind, back)
+got = OU.powershell("Write-Output $env:JARVIS_MOT", mot="l'été à « Nice » $(1+1) ; exit")
+assert got.returncode == 0 and got.stdout.strip() == "l'été à « Nice » $(1+1) ; exit", (got.stdout, got.stderr)
+t0 = time.time()
+assert OU.run(["ping", "-n", "30", "127.0.0.1"], timeout=2).returncode == -1 and time.time() - t0 < 10, "limite de temps"
+assert OU.run(["programme_absent_zorg"]).returncode == -1
+said = A.screenshot()
+print("11. capture :", said)
+assert "copiée" in said and S._clipboard_raw()[0] == "image", "la capture doit être dans le presse-papiers"
+NO._state["warned"] = 0
+print("   notifications lues :", len(NO.recent()), "| base présente :", NO.db_path().exists(), "| lecture impossible :", bool(NO._state.get("warned")))
+# désinstallation : un nom Windows accentué (« Léane ») laissait tout en place
+fake = Path(tempfile.mkdtemp()) / "Léane & Cie" / "Jarvis"
+data = fake.parent / "données é"
+for x in (fake, Path(f"{fake}.prev"), data):
+    x.mkdir(parents=True)
+    (x / "fichier é.txt").write_text("x")
+line, env = UP.remove_command(fake, data)
+subprocess.Popen(line, env=env, cwd=tempfile.gettempdir(), creationflags=0x08000000, close_fds=True)
+for _ in range(40):
+    if not any(x.exists() for x in (fake, Path(f"{fake}.prev"), data)):
+        break
+    time.sleep(0.5)
+assert not any(x.exists() for x in (fake, Path(f"{fake}.prev"), data)), "dossiers pas effacés"
+print("OUTILS WINDOWS (accents, presse-papiers, capture, désinstallation) OK")
 print("OUTILS PC OK")

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import requests
 
-from . import __version__
+from . import __version__, config
 
 REPO = "tomascdj0903/jarvis"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -81,6 +81,7 @@ def check():
             url = zips[0]["browser_download_url"]
             check.sha_url = sums[0]["browser_download_url"] if sums else None
             check.light = False
+            check.tag = tag
             light = None if arm else _light_asset(assets)
             if light:  # mêmes bibliothèques qu'ici : seulement le code (quelques Mo au lieu du gros zip)
                 url, check.sha_url, check.light = light[0], light[1], True
@@ -92,6 +93,7 @@ def check():
 
 check.failed = False
 check.light = False
+check.tag = ""
 LIGHT_ZIP = "Jarvis-Windows-code.zip"
 
 
@@ -247,9 +249,10 @@ def updating() -> bool:
 def _kill_installed(dst: Path):
     """Ferme TOUS les Jarvis lancés depuis le dossier d'installation (sauf ce processus)."""
     ps = ("Get-Process -Name Jarvis -ErrorAction SilentlyContinue | "
-          f"Where-Object {{ $_.Id -ne {os.getpid()} -and $_.Path -like '{dst}\\*' }} | "
+          f"Where-Object {{ $_.Id -ne {os.getpid()} -and $_.Path -and $_.Path.StartsWith($env:JARVIS_DOSSIER, 'OrdinalIgnoreCase') }} | "
           "Stop-Process -Force -ErrorAction SilentlyContinue")
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, creationflags=0x08000000)
+    from . import outils
+    outils.powershell(ps, timeout=30, dossier=f"{dst}\\")
 
 
 def _log(msg):
@@ -267,7 +270,7 @@ def apply_update(src: str, dst: str, pid: str):
     src, dst = Path(src), Path(dst)
     _log(f"application de la mise à jour {src} -> {dst}")
     LOCK.parent.mkdir(parents=True, exist_ok=True)
-    LOCK.write_text(str(os.getpid()))
+    LOCK.write_text(str(os.getpid()))  # contrôle ok : simple marqueur
     try:
         return _apply(src, dst, pid)
     finally:
@@ -289,8 +292,9 @@ def _apply(src, dst, pid):
     _kill_installed(dst)
     time.sleep(1.5)
     # 1. le nouveau Jarvis se teste lui-même AVANT de remplacer quoi que ce soit
-    t = subprocess.run([str(src / "Jarvis.exe"), "--selftest", "--offline"], capture_output=True, timeout=120)
-    if t.returncode != 0:
+    from . import outils
+    t = outils.run([str(src / "Jarvis.exe"), "--selftest", "--offline"], timeout=240)  # (trop lent ou bloqué par l'antivirus : -1,
+    if t.returncode != 0:                                       # jamais d'erreur ici, sinon Jarvis restait fermé après la mise à jour)
         _log(f"auto-test de la nouvelle version ÉCHOUÉ (code {t.returncode}) : mise à jour annulée")
         subprocess.Popen([str(dst / "Jarvis.exe")], cwd=str(dst), creationflags=0x00000008, close_fds=True)
         return False
@@ -376,22 +380,24 @@ def uninstall():
     appdata = Path(os.environ.get("APPDATA", ""))
     for lnk in (appdata / r"Microsoft\Windows\Start Menu\Programs\Startup\Jarvis.lnk",
                 appdata / r"Microsoft\Windows\Start Menu\Programs\Jarvis.lnk",
-                Path.home() / "Desktop" / "Jarvis.lnk"):
+                Path(config.known_folder("Desktop")) / "Jarvis.lnk"):
         try:
             lnk.unlink()
         except OSError:
             pass
     shutil.rmtree(appdata / "Jarvis", ignore_errors=True)
     if getattr(sys, "frozen", False):
-        app = Path(sys.executable).parent
-        unins = app / "unins000.exe"
-        if unins.exists():  # installé avec Jarvis-Setup.exe : le vrai désinstalleur (retire aussi l'entrée de Windows)
-            bat = Path(tempfile.gettempdir()) / "jarvis_uninstall.bat"
-            bat.write_text(f'@echo off\r\ntimeout /t 3 /nobreak >nul\r\n"{unins}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\n'
-                           f'del "%~f0"\r\n', encoding="mbcs", errors="ignore")
-            subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x08000000 | 0x00000008, close_fds=True)
-            return
-        bat = Path(tempfile.gettempdir()) / "jarvis_uninstall.bat"
-        bat.write_text(f'@echo off\r\ntimeout /t 3 /nobreak >nul\r\nrmdir /s /q "{app}"\r\n'
-                       f'rmdir /s /q "{app}.prev"\r\ndel "%~f0"\r\n', encoding="mbcs", errors="ignore")
-        subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x08000000 | 0x00000008, close_fds=True)
+        line, env = remove_command(Path(sys.executable).parent, appdata / "Jarvis")
+        subprocess.Popen(line, env=env, cwd=tempfile.gettempdir(), creationflags=0x08000000, close_fds=True)
+
+
+def remove_command(app: Path, data: Path):
+    """(commande, variables) qui efface le programme une fois Jarvis fermé. Les dossiers passent par des variables : avec un fichier .bat,
+    « C:\\Users\\Léane » devenait illisible (accents) et rien n'était effacé."""
+    unins = app / "unins000.exe"
+    wait = "ping -n 4 127.0.0.1 >nul"
+    # installé avec Jarvis-Setup.exe : le vrai désinstalleur (retire aussi l'entrée de Windows)
+    act = ('"%JARVIS_UNINS%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' if unins.exists() else
+           'rmdir /s /q "%JARVIS_APP%" & rmdir /s /q "%JARVIS_APP%.prev"')
+    return (f'cmd /d /s /c "{wait} & {act} & rmdir /s /q "%JARVIS_DATA%""',
+            {**os.environ, "JARVIS_APP": str(app), "JARVIS_UNINS": str(unins), "JARVIS_DATA": str(data)})

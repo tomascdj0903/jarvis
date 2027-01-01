@@ -14,7 +14,7 @@ DEFAULT = "courses"
 
 
 def _n(s):
-    s = unicodedata.normalize("NFD", str(s).lower())
+    s = unicodedata.normalize("NFD", str(s).lower().replace("œ", "oe"))  # « œufs » écrit ou « oeufs » transcrit
     return re.sub(r"\s+", " ", "".join(c for c in s if unicodedata.category(c) != "Mn")).strip()
 
 
@@ -52,7 +52,7 @@ def add(items: str, name=None) -> str:
     d = _load()
     ln = _list_name(name)
     cur = d.setdefault(ln, [])
-    new = [i for i in _items(items) if _n(i) not in {_n(x) for x in cur}]
+    new = list({_n(i): i for i in _items(items) if _n(i) not in {_n(x) for x in cur}}.values())
     if not new:
         return f"C'est déjà sur la liste {ln}." if _items(items) else "Qu'est-ce que j'ajoute ?"
     cur.extend(new)
@@ -67,7 +67,8 @@ def remove(items: str, name=None) -> str:
     cur = d.get(ln, [])
     gone = []
     for it in _items(items):
-        hit = next((x for x in cur if _n(x) == _n(it) or _n(it) in _n(x)), None)
+        hit = next((x for x in cur if _n(x) == _n(it)), None) or \
+            next((x for x in cur if re.search(rf"\b{re.escape(_n(it))}", _n(x))), None)  # « eau » n'est pas « gâteau »
         if hit:
             cur.remove(hit)
             gone.append(hit)
@@ -170,6 +171,8 @@ class Pomodoro:
 
     def _next(self):
         say = self.say or (lambda t: None)
+        if self.phase is None:
+            return  # arrêté pile à cet instant
         if self.phase == "travail":
             self.count += 1
             if self.count % 4 == 0:
@@ -181,7 +184,7 @@ class Pomodoro:
 
     def start(self, say, minutes=None):
         self.say = say
-        self.work = int(minutes) * 60 if minutes else 25 * 60
+        self.work = min(180, max(1, int(minutes))) * 60 if minutes else 25 * 60
         self.count = 0
         return self._go("travail", self.work, f"Pomodoro lancé : {self.work // 60} minutes de travail, je vous préviens à la pause.")
 

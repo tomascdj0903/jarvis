@@ -156,13 +156,21 @@ async function niveau() {
   setTimeout(niveau, 90);
 }
 
+// seulement ce qui a changé ICI : un réglage modifié entre-temps par Jarvis (entraînement à la voix, « annonce mes
+// notifications »…) n'est pas remis à son ancienne valeur par la page ouverte avant
+function changes() {
+  const v = valeurs(), avant = INITIAL ? JSON.parse(INITIAL) : {};
+  for (const k of Object.keys(v)) if (k in avant && JSON.stringify(v[k]) === JSON.stringify(avant[k])) delete v[k];
+  return v;
+}
+
 async function enregistrer() {
   if (enCours) return;
   if (CADEAU) return brouillon();
   const b = $("#enregistrer"), st = $("#st-save");
   enCours = true; b.disabled = true; st.className = "st busy"; st.textContent = "Enregistrement…";
   try {
-    const r = await api("reglages/save", { values: valeurs() });
+    const r = await api("reglages/save", { values: changes() });
     if (!r.ok) {
       st.className = "st err"; st.textContent = r.msg;
       onglet("ia"); $("#f-groq").focus();
@@ -229,8 +237,10 @@ $$(".inter").forEach(r => r.addEventListener("click", () => { const t = $(".tg",
 $$("[data-act]").forEach(b => b.addEventListener("click", () => action(b)));
 $$("[data-outil]").forEach(b => b.addEventListener("click", async () => {
   if (b.dataset.outil === "update") toast("Recherche d'une mise à jour…");  // la réponse arrive ici même
-  const r = await api("reglages/outil", { what: b.dataset.outil });
-  if (r.msg) toast(r.msg, !!r.error);
+  try {
+    const r = await api("reglages/outil", { what: b.dataset.outil });
+    if (r.msg) toast(r.msg, !!r.error);
+  } catch (e) { toast(String(e.message || e), true); }
 }));
 $$("[data-open]").forEach(b => b.addEventListener("click", e => { e.preventDefault(); api("reglages/open", { what: b.dataset.open }); }));
 $$(".mdp").forEach(m => {

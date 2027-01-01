@@ -20,6 +20,8 @@ PRIVATE = re.compile(
     r"(?:mes|tes|les) souvenirs|(?:sais|connais|retenu|retiens|souviens)\b.{0,12}\b(?:sur|de) moi|qu'est ce que tu (?:as retenu|sais de moi)|"
     r"mon historique|qu'est ce que (?:tu as|t'as|j'ai) fait (?:aujourd'hui|hier)|mon adresse|ou (?:est ce que )?j'habite|"
     r"mots? de passe|mes messages|briefing|fais (?:moi )?le point)\b")
+WRITE = re.compile(r"^(?:(?:tu peux |peux tu |aide moi a |je (?:veux|voudrais) )?(?:ecris|ecrire|redige|rediger|prepare|preparer|envoie|envoyer|compose|composer) (?:moi )?une? "
+                   r"(?:\w+ ){0,2}(?:mail|e ?mail|message|courriel|lettre)\b|comment (?:ecrire|rediger|faire) )")
 # à distance, un voleur ne doit pas non plus voir l'écran, prendre un fichier ni éteindre le PC
 REMOTE = re.compile(r"\b(?:ecran|capture|screenshot|fichiers?|documents?|dossiers?|eteins|eteint|eteindre|redemarre|redemarrer|veille|tape|ecris|supprime|efface)\b")
 TOOLS = {"check_mail", "read_mail", "agenda", "read_clipboard", "history", "briefing", "recall"}
@@ -35,6 +37,8 @@ def is_private(text: str, remote=False) -> bool:
     t = _flat(text)
     if re.match(r"^(?:ajoute|retiens|note|rappelle|enregistre|ouvre (?:gmail|outlook))\b", t):
         return False  # ajouter n'apprend rien à personne
+    if not remote and WRITE.match(t):
+        return False  # « écris un mail à mon prof » : rien n'est lu
     if not remote and re.match(r"^(?:oublie|efface|supprime|vide)\b", t):
         return False  # effacer : une question est posée, et une autre voix ne peut pas y répondre
     return bool(PRIVATE.search(t) or remote and REMOTE.search(t))

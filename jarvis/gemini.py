@@ -158,6 +158,8 @@ def _to_openai(data):
         if "functionCall" in p:
             cid = "call_" + uuid.uuid4().hex[:12]
             if p.get("thoughtSignature"):
+                while len(_signatures) > 200:
+                    _signatures.pop(next(iter(_signatures)))
                 _signatures[cid] = p["thoughtSignature"]
             calls.append({"id": cid, "type": "function", "function": {
                 "name": p["functionCall"]["name"], "arguments": json.dumps(p["functionCall"].get("args") or {})}})
@@ -197,13 +199,13 @@ def _explain(code, text):
     return f"{code} : {text[:120]}"
 
 
-def chat(raw_keys, messages, tools=None, temperature=0.4, max_tokens=250, timeout=30):
-    """Renvoie un message au format OpenAI ({content, tool_calls?}). Essaie chaque clé, chaque modèle."""
+def chat(raw_keys, messages, tools=None, temperature=0.4, max_tokens=1200, timeout=30):
+    """(max_tokens compte aussi la réflexion du modèle : avec 250, les modèles récents revenaient avec une réponse vide.) Renvoie un message au format OpenAI ({content, tool_calls?}). Essaie chaque clé, chaque modèle."""
     ks = keys(raw_keys)
     if not ks:
         raise GeminiError("aucune clé Gemini")
     system, contents = _contents(messages)
-    errors = []
+    max_tokens, errors = max(max_tokens, 1000), []
     for key in ks:
         for model in models(key):
             if _dead.get((key, model), 0) > time.time():
@@ -216,7 +218,11 @@ def chat(raw_keys, messages, tools=None, temperature=0.4, max_tokens=250, timeou
                 r = requests.post(f"{BASE}/models/{model}:generateContent", headers=_h(key), json=body, timeout=timeout)
             if r.ok:
                 LAST["model"] = model
-                return _to_openai(r.json())
+                msg = _to_openai(r.json())
+                if msg["content"] or msg.get("tool_calls"):
+                    return msg
+                errors.append(f"{model} réponse vide")
+                continue
             why = _explain(r.status_code, r.text)
             errors.append(f"{model} {why}")
             if r.status_code == 402 or why.endswith("clé Gemini refusée"):
@@ -226,6 +232,23 @@ def chat(raw_keys, messages, tools=None, temperature=0.4, max_tokens=250, timeou
             elif r.status_code in (403, 404):
                 _dead[(key, model)] = time.time() + 86400  # modèle non ouvert à ce compte
     raise GeminiError(summary(errors) if errors else "aucun modèle Gemini disponible")
+
+
+def search(key, model, system, question, max_tokens=2048, temperature=0.2, timeout=40):
+    """Question à Gemini avec Google Search (réponse brute de requests). Réflexion coupée : elle compte dans max_tokens ; un modèle
+    qui refuse ce réglage est redemandé sans."""
+    def post():
+        gen = {"maxOutputTokens": max_tokens, "temperature": temperature}
+        if model not in _no_think:
+            gen["thinkingConfig"] = {"thinkingBudget": 128 if "pro" in model else 0}
+        return requests.post(f"{BASE}/models/{model}:generateContent", headers=_h(key), timeout=timeout,
+                             json={"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": question}]}],
+                                   "tools": [{"google_search": {}}], "generationConfig": gen})
+    r = post()
+    if not r.ok and r.status_code == 400 and "thinking" in r.text.lower() and model not in _no_think:
+        _no_think.add(model)
+        r = post()
+    return r
 
 
 def summary(errors) -> str:
@@ -250,7 +273,7 @@ def check(raw_keys, tools=None) -> tuple:
     for i, k in enumerate(ks, 1):
         _chains.pop(k, None)
         try:
-            chat(k, [{"role": "user", "content": "Réponds juste : OK"}], tools=tools, max_tokens=20, timeout=25)
+            chat(k, [{"role": "user", "content": "Réponds juste : OK"}], tools=tools, max_tokens=400, timeout=25)
             out.append((True, f"clé {i} ✓ {LAST['model']}"))
         except Exception as e:
             out.append((False, f"clé {i} ✗ {e}"))
@@ -273,7 +296,7 @@ def transcribe(raw_keys, audio: bytes, language="fr", mime="audio/wav", timeout=
         for model in models(key):
             if _dead.get((key, model), 0) > time.time():
                 continue
-            body = _body(model, "", [{"role": "user", "parts": body_parts}], None, 0, 200)
+            body = _body(model, "", [{"role": "user", "parts": body_parts}], None, 0, 1200)
             r = requests.post(f"{BASE}/models/{model}:generateContent", headers=_h(key), json=body, timeout=timeout)
             if r.ok:
                 try:

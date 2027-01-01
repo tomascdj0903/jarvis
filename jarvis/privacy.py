@@ -68,7 +68,14 @@ def _own_secrets(cfg) -> list:
     from .config import SECRETS
     vals = set()
     for k in SECRETS:
-        for v in re.split(r"[,;\s]+", str((cfg or {}).get(k) or "")):
+        raw = str((cfg or {}).get(k) or "").strip()
+        if k.endswith("_address") or k == "other_places":  # l'adresse ENTIÈRE, pas ses mots : « 3 avenue de la République »
+            parts = [line.partition("=")[2] or line for line in raw.splitlines()]   # masquait « République » partout
+        elif k == "mail_password":  # « abcd efgh ijkl mnop » : avec et sans les espaces
+            parts = [raw, re.sub(r"\s+", "", raw)]
+        else:
+            parts = re.split(r"[,;\s]+", raw)
+        for v in parts:
             if len(v.strip()) >= 8:
                 vals.add(v.strip())
     return sorted(vals, key=len, reverse=True)

@@ -94,6 +94,8 @@ class _Handler(BaseHTTPRequestHandler):
             n = min(int(self.headers.get("Content-Length") or 0), 2_000_000)
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
             self._send(200, fn(body if isinstance(body, dict) else {}) or {})
+        except ConnectionError:
+            pass  # fenêtre fermée avant la réponse : rien à signaler
         except Exception as e:
             log.exception("page web : %s", name)
             self._send(500, {"error": str(e)[:200]})
@@ -185,10 +187,11 @@ class Window:
             self.kind, self.proc = "webview", subprocess.Popen(_cmd(self.url, self.title, *self.size, self.maximized),
                                                          creationflags=flags)
             code = self.proc.wait()
-            if code != 3 or self._closing:
+            crashed = code not in (0, 3) and time.time() - t0 < 8  # plantée à l'ouverture : on essaie Edge au lieu de ne rien montrer
+            if self._closing or code != 3 and not crashed:
                 log.info("fenêtre « %s » fermée (%.0f s)", self.title, time.time() - t0)
                 return self._end()
-            log.warning("fenêtre web : WebView2 indisponible, essai avec Edge")
+            log.warning("fenêtre web : WebView2 %s, essai avec Edge", f"planté (code {code})" if crashed else "indisponible")
         except OSError:
             log.exception("fenêtre web")
         edge = _edge()

@@ -4,8 +4,10 @@ La transcription écrit souvent « Discord EST Steam », « Discord Steam » ou 
 règle des musiques et Spotify s'ouvrait avec une chanson « discord est steam ». Ici, la phrase est lue AVANT les musiques :
 un verbe (lance / ouvre / mets / ferme…), puis des noms d'applis CONNUES (installées, sites et jeux connus), quels que soient
 les petits mots entre eux. Un seul mot qui n'est pas une appli -> on ne devine pas, les autres règles décident."""
+import logging
 import re
 
+log = logging.getLogger("jarvis")
 OPEN = {"lance", "lances", "lancer", "lancez", "ouvre", "ouvres", "ouvrir", "ouvrez", "demarre", "demarres", "demarrer", "allume", "allumes",
         "allumer", "rallume", "relance", "relances", "relancer", "rouvre", "mets", "met", "mettre", "remets", "active", "start"}
 CLOSE = {"ferme", "fermes", "fermer", "fermez", "quitte", "quittes", "quitter", "arrete", "arretes", "arreter", "eteins", "coupe", "tue"}
@@ -151,11 +153,18 @@ def handle(text: str, before: str = "", confirm=None):
         from . import actions
         return actions.play_music(router.original(unknown[0]), router.SERVICES[apps[0]])
     said = []
+
+    def act(name):  # une appli qui plante n'empêche pas la suivante
+        try:
+            return router._open(name) if kind == "ouvre" else router._close(name)
+        except Exception:
+            log.exception("applis : %s", name)
+            return f"Je n'ai pas réussi à {'ouvrir' if kind == 'ouvre' else 'fermer'} « {name} »."
     for a in apps:
-        r = router._open(a) if kind == "ouvre" else router._close(a)
+        r = act(a)
         said.append(str(r) if r else f"Par contre, je ne trouve pas « {a} ».")
     for u in unknown:
-        r = router._open(u) if kind == "ouvre" else router._close(u)
+        r = act(u)
         said.append(str(r) if r else f"Par contre, je ne trouve pas « {router.original(u)} ».")
     if all(s.startswith("Par contre") for s in said):  # dit franchement : surtout pas une chanson « discord et steam »
         names = " ni ".join(f"« {a} »" for a in apps + unknown)
@@ -174,6 +183,8 @@ def close_all(keep: str, confirm):
     kept = plan("ferme " + keep, single=True) if keep else None
     if keep and not kept:
         return f"Je n'ai pas compris quelle appli garder ouverte (« {keep} »)."
+    if kept and kept[2]:
+        return f"Je ne trouve pas « {kept[2][0]} » : je ne ferme rien, pour ne pas fermer la mauvaise appli."
     if kept:
         exes = {actions.exe_of(a) for a in kept[1]}
         names = {e: n for e, n in names.items() if e not in exes}

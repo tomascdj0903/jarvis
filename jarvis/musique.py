@@ -10,7 +10,7 @@ import webbrowser
 from pathlib import Path
 
 from . import actions as core
-from . import config
+from . import config, outils
 
 log = logging.getLogger("jarvis")
 user32 = ctypes.windll.user32 if os.name == "nt" else None
@@ -174,11 +174,7 @@ def _deezer_track(query: str):
 def _shortcut_info(lnk: str):
     """(cible, arguments) d'un raccourci .lnk."""
     # le chemin passe par une variable d'environnement : avec -Command, un argument en plus n'arrive PAS dans $args
-    r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
-                        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:JARVIS_LNK); $s.TargetPath; $s.Arguments"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
-                       env={**os.environ, "JARVIS_LNK": str(lnk)}, creationflags=0x08000000)
+    r = outils.powershell("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:JARVIS_LNK); $s.TargetPath; $s.Arguments", timeout=15, lnk=lnk)
     lines = r.stdout.splitlines() + ["", ""]
     return lines[0].strip(), lines[1].strip()
 
@@ -332,7 +328,6 @@ def play_music(query: str, service: str = "youtube") -> str:
     """Lance un titre/artiste sur le service choisi, sans clé API ni compte Premium.
     youtube / youtube_music : lecture automatique de la 1re vidéo trouvée.
     deezer : ouvre directement le titre trouvé. spotify : trouve le titre et appuie sur son bouton de lecture (spotify.py)."""
-    import webbrowser
     service = (service or "youtube").lower()
     if re.search(r"\b(titres? (que j'ai )?likes?|playlist (des )?likes?|mes likes|j'aime|titres aimes|coups? de coeur)\b",
                  query.lower()) and service in ("youtube", "youtube_music"):
@@ -507,7 +502,7 @@ def random_music(service: str = "youtube", history=None, pick=None) -> str:
 def _is_playing() -> bool:
     try:
         from . import media
-        return any(p for _, _, _, p, _ in media.sessions())
+        return media.is_playing()
     except Exception:
         return False
 

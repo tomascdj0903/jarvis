@@ -190,3 +190,27 @@ got, end = enregistre("fini", 0)
 print(f"« Ouvre Spotify » : fini à {end:.1f} s, enregistré {got:.1f} s (pas d'attente en plus)")
 assert got - end < 1.6
 print("PAUSE AU MILIEU D'UNE PHRASE OK")
+
+# ---------- deux fils sur le même moteur Vosk : Jarvis s'arrêtait net pendant l'entraînement à la voix (Nico, 31/12) ----------
+CODE = """
+import sys, threading, numpy as np
+sys.path.insert(0, sys.argv[1])
+from jarvis import wake
+c = np.load(sys.argv[2]); x = np.concatenate([c[k] for k in c.files])[:16000 * 25]
+sw = wake.stop_words({"language": "fr", "barge_stop": True})
+assert sw, "détecteur absent"
+def ecoute():
+    for _ in range(2):
+        sw.reset()
+        for j in range(0, len(x) - 1280, 1280):
+            sw.feed(x[j:j + 1280])
+ts = [threading.Thread(target=ecoute) for _ in range(3)]
+[t.start() for t in ts]; [t.join() for t in ts]
+print("FINI SANS ARRÊT BRUTAL")
+"""
+here = os.path.dirname(os.path.abspath(__file__))
+r = subprocess.run([sys.executable, "-c", CODE, os.path.dirname(here), os.path.join(here, "data", "voix_fr.npz")], capture_output=True, text=True,
+                   encoding="utf-8", errors="replace", timeout=300, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+print("trois fils sur le même moteur :", r.returncode, r.stdout.strip()[-60:], r.stderr.strip()[-300:])
+assert r.returncode == 0 and "FINI" in r.stdout
+print("PLUS D'ARRÊT BRUTAL PENDANT LA PAROLE OK")

@@ -7,7 +7,6 @@ import logging
 import os
 import re
 import shutil
-import subprocess
 import time
 import unicodedata
 from pathlib import Path
@@ -127,8 +126,8 @@ def status() -> str:
     txt = (", ".join(parts) + ".") if parts else "Je n'arrive pas à lire l'état du PC."
     txt = txt[:1].upper() + txt[1:]
     try:
-        r = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=15,
-                           creationflags=NO_WINDOW)
+        from . import outils
+        r = outils.run(["tasklist", "/FO", "CSV", "/NH"], timeout=15)
         top = top_apps(parse_tasklist(r.stdout))
         if top:
             txt += " Ce qui utilise le plus de mémoire : " + ", ".join(f"{n} ({_size(b)})" for n, b in top) + "."

@@ -130,9 +130,7 @@ def sample(fg=foreground, idle=idle_seconds):
 
 
 def start(cfg):
-    if not cfg.get("track_usage", True):
-        return
-
+    """Toujours lancé : la case des Réglages est relue à chaque relevé (avant, la cocher ne servait qu'au redémarrage suivant)."""
     def run():
         last = time.time()
         while True:

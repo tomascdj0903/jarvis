@@ -99,7 +99,37 @@ DEFAULTS = {
     "show_hud": True,
     "log_utterances": False,
     "pause_when_locked": True,
+    "classic_settings": False,     # anciennes fenêtres (secours)
+    "classic_orb": False,
+    "speak_while_writing": True,   # la 1re phrase de l'IA est dite pendant qu'elle écrit la suite
+    "auto_model": True,            # petite question = petit modèle rapide
+    "fix_mistakes": True,          # phrase pas comprise : relue par le son (comprendre.py)
+    "second_ear": True,            # deuxième oreille du réveil (Vosk, wake.py)
+    "voice_id_threshold": None,    # None = seuil mesuré dans voiceid.py
+    "ollama_model": "",
+    "ollama_url": "",              # vide = http://127.0.0.1:11434
+    "cadeau_id": "", "cadeau_sel": "", "cadeau_passe": "",  # cadeau déjà ouvert sur ce PC (cadeau.py)
 }
+# valeurs dont le défaut (None) ne dit pas le type
+_TYPES = {"input_device": (int, str), "private_to_all": (bool,), "voice_id_threshold": (int, float)}
+
+
+def fits(key: str, v):
+    """La valeur, ramenée au type prévu (« 1 » pour une case, « 0.4 » pour un seuil), ou None si elle est inutilisable."""
+    d = DEFAULTS[key]
+    want = _TYPES.get(key) or ((int, float) if isinstance(d, (int, float)) and not isinstance(d, bool) else (type(d),))
+    if want == (bool,):
+        return v if isinstance(v, bool) else bool(v) if v in (0, 1) else None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, want):
+        return [x for x in v if isinstance(x, str)] if isinstance(v, list) else v
+    if float in want and isinstance(v, str):
+        try:
+            return float(v.replace(",", "."))
+        except ValueError:
+            return None
+    return None
 
 
 # ---------- chiffrement de la clé (DPAPI Windows : lisible seulement par ce compte sur ce PC) ----------
@@ -138,12 +168,33 @@ def _unprotect(v: str) -> str:
     return _dpapi(base64.b64decode(v[6:]), False).decode()
 
 
-def load() -> dict:
-    cfg = dict(DEFAULTS)
+_unreadable = {}  # clés chiffrées que ce compte Windows ne peut pas lire : gardées telles quelles, jamais effacées par une sauvegarde
+LIVE = {"cfg": None}  # les réglages du Jarvis en marche (app.py) : tenus à jour quand un module en enregistre
+
+
+def _read_file() -> dict:
+    """Le fichier des réglages. Occupé (antivirus, sauvegarde) : on insiste, puis la copie de secours ; sans ça, la sauvegarde
+    suivante remplaçait toutes les clés par des réglages vides."""
+    for i in range(8):
+        try:
+            return read_json(CONFIG_FILE, {}, dict)
+        except OSError:
+            time.sleep(0.1 * (i + 1))
     try:
-        cfg.update(read_json(CONFIG_FILE, {}, dict))
-    except OSError:
-        pass
+        d = json.loads(CONFIG_FILE.with_name(CONFIG_FILE.name + ".bak").read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load() -> dict:
+    cfg = dict(DEFAULTS, allowed_folders=list(DEFAULTS["allowed_folders"]))
+    for k, v in _read_file().items():
+        if k in DEFAULTS and not (v is None and DEFAULTS[k] is None):
+            v = fits(k, v)  # fichier modifié à la main ou abîmé : une valeur impossible ne fait jamais planter Jarvis
+            if v is None:
+                continue
+        cfg[k] = v
     if cfg.get("wake_threshold") == 0.5:  # migration v1.0 -> plus sensible
         cfg["wake_threshold"] = 0.35
     for n in ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"):
@@ -152,13 +203,16 @@ def load() -> dict:
             cfg["allowed_folders"].append(real)
     plain_on_disk = False
     for k in SECRETS:
-        v = cfg.get(k) or ""
+        v = str(cfg.get(k) or "")
         if v and not v.startswith("dpapi:"):
             plain_on_disk = True
         try:
             cfg[k] = _unprotect(v)
+            _unreadable.pop(k, None)
         except Exception:
             cfg[k] = ""  # clé d'un autre compte/PC : illisible, on la redemandera
+            if os.name == "nt":
+                _unreadable[k] = v
     if plain_on_disk and os.name == "nt":
         save(cfg)  # migration : la clé en clair est chiffrée tout de suite
     return cfg
@@ -251,7 +305,15 @@ def save(cfg: dict) -> None:
         for k in SECRETS:
             if data.get(k):
                 data[k] = _protect(data[k])
+                _unreadable.pop(k, None)
+            elif k in _unreadable:
+                data[k] = _unreadable[k]
     write_json(CONFIG_FILE, data, indent=2)
+    live = LIVE["cfg"]
+    if live is not None and live is not cfg:  # un module a enregistré sa copie : le Jarvis en marche suit (et ne l'écrasera pas)
+        for k, v in cfg.items():
+            if live.get(k) != v:
+                live[k] = v
 
 
 def has_brain(cfg: dict) -> bool:

@@ -5,6 +5,7 @@ Windows garde les notifications reçues (messages, mails, rappels…) dans une p
 temporaire, la base reste intacte). Les codes et mots de passe sont masqués avant d'être dits. Rien ne part à l'IA.
 Option `read_notifications` (Réglages › Vie privée) : annoncer aussi les nouvelles notifications toutes seules.
 """
+import html
 import logging
 import os
 import re
@@ -52,8 +53,7 @@ def _texts(payload) -> list:
     out = []
     for t in re.findall(r"<text[^>]*>(.*?)</text>", payload or "", flags=re.S | re.I):
         t = re.sub(r"<[^>]+>", "", t)
-        t = (t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
-             .replace("&apos;", "'").strip())
+        t = html.unescape(t).strip()  # « l&#39;invitation » aussi
         if t and t not in out:
             out.append(t)
     return out
@@ -75,10 +75,9 @@ def recent(since: float = 0.0, path: Path = None, limit: int = 8) -> list:
     tmp = Path(tempfile.mkdtemp()) / "n.db"
     try:
         shutil.copy2(path, tmp)  # copie : la base de Windows n'est jamais touchée (ni verrouillée)
-        for ext in ("-wal", "-shm"):
-            if Path(str(path) + ext).exists():
-                shutil.copy2(str(path) + ext, str(tmp) + ext)
-        con = sqlite3.connect(f"file:{tmp}?mode=ro", uri=True)
+        if Path(str(path) + "-wal").exists():  # les plus récentes sont là ; (« -shm » est tenu par Windows et se refait tout seul)
+            shutil.copy2(str(path) + "-wal", str(tmp) + "-wal")
+        con = sqlite3.connect(str(tmp))
         try:
             rows = con.execute(
                 "SELECT n.ArrivalTime, h.PrimaryId, n.Payload FROM Notification n "
@@ -87,7 +86,9 @@ def recent(since: float = 0.0, path: Path = None, limit: int = 8) -> list:
         finally:
             con.close()
     except (OSError, sqlite3.Error) as e:
-        log.warning("notifications : lecture impossible (%s)", e)
+        if time.time() > _state.get("warned", 0):  # (regardé toutes les 20 s : pas une ligne de journal à chaque fois)
+            _state["warned"] = time.time() + 3600
+            log.warning("notifications : lecture impossible (%s)", e)
         return []
     finally:
         shutil.rmtree(tmp.parent, ignore_errors=True)

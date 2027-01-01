@@ -6,11 +6,12 @@ import ctypes
 import datetime
 import os
 import subprocess
+import threading
 import time
 import webbrowser
 from pathlib import Path
 
-from . import annuler, config
+from . import annuler, config, outils
 
 log = logging.getLogger("jarvis")
 user32 = ctypes.windll.user32 if os.name == "nt" else None
@@ -55,8 +56,6 @@ def _force_front(hwnd):
 
 def bring_to_front(exes=BROWSERS, title_hint="", delay=1.2, tries=6):
     """Met au premier plan la fenêtre qui vient d'être ouverte (navigateur ou appli)."""
-    import threading
-
     def run():
         time.sleep(delay)
         for _ in range(tries):
@@ -110,7 +109,6 @@ def _new_window(before, key):
 def _verify_launch(key, before, wait=4.0, later=30.0):
     """True si une fenêtre de l'appli est apparue (et mise devant). Sinon on continue à surveiller en arrière-plan
     et on prévient seulement si elle n'arrive jamais."""
-    import threading
     end = time.time() + wait
     while time.time() < end:
         time.sleep(0.4)
@@ -147,7 +145,6 @@ def _hwnds():
 
 
 def open_url(url: str):
-    import webbrowser
     webbrowser.open(url)
     bring_to_front()
 
@@ -169,6 +166,13 @@ def _press(vk: int, times: int = 1):
 def media(action: str) -> str:
     if action not in ("next", "previous", "stop", "play_pause"):
         return "Action média inconnue."
+    if action in ("stop", "play_pause"):  # la musique est coupée le temps de t'écouter : « stop » / « pause » doit durer
+        try:
+            from . import media as _m
+            if _m._ducked["on"] and _m.pause():
+                return "Lecture arrêtée." if action == "stop" else "Pause."
+        except Exception:
+            log.exception("pause")
     _press(VK[action])
     return {"next": "Piste suivante.", "previous": "Piste précédente.",
             "stop": "Lecture arrêtée.", "play_pause": "Lecture/pause basculée."}[action]
@@ -220,9 +224,7 @@ def set_volume(percent: int) -> str:
 
 
 def _lum():
-    r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness"],
-                       capture_output=True, text=True, creationflags=0x08000000)
+    r = outils.powershell("(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness")
     try:
         return int((r.stdout or "").split()[0])
     except (ValueError, IndexError):
@@ -233,9 +235,7 @@ def set_brightness(percent: int, undo=True) -> str:
     """Luminosité de l'écran intégré (portable) via WMI. Les écrans externes ne sont pas pilotables ainsi."""
     p = max(0, min(100, int(percent)))
     before = _lum() if undo else None
-    r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                        f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods)"
-                        f".WmiSetBrightness(1,{p})"], capture_output=True, text=True, creationflags=0x08000000)
+    r = outils.powershell(f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{p})")
     if r.returncode != 0 or "Exception" in (r.stderr or ""):
         return "Impossible de régler la luminosité de cet écran."
     if before is not None:
@@ -253,13 +253,21 @@ def brightness(direction: str, step: int = 20) -> str:
 
 # ---------- Applications ----------
 _APPS: dict[str, str] = {}
+_scan_lock = threading.Lock()
 _ALTS: dict[str, list] = {}   # nom -> toutes les cibles trouvées (raccourci, appli Store…), essayées dans l'ordre
 
 
 def scan_apps() -> dict:
+    """Une seule recherche à la fois (démarrage, « relire mes applis », appli introuvable peuvent se croiser)."""
+    with _scan_lock:
+        return _scan()
+
+
+def _scan() -> dict:
     """Indexe les raccourcis du menu Démarrer, du Bureau (même déplacé dans OneDrive), de la barre des tâches, les
     applis du Store, les applis web installées et les jeux (Steam, Epic)."""
-    from . import config, jeux
+    global _APPS, _ALTS
+    from . import jeux
     pins = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Internet Explorer\Quick Launch\User Pinned"
     roots = [
         Path(os.environ.get("ProgramData", r"C:\ProgramData")) / r"Microsoft\Windows\Start Menu\Programs",
@@ -272,7 +280,7 @@ def scan_apps() -> dict:
     apps, alts = {}, {}
     for root in dict.fromkeys(roots):
         if root.exists():
-            for p in root.rglob("*"):
+            for p in _walk(root):
                 if p.suffix.lower() in (".lnk", ".url") and "uninstall" not in p.stem.lower() \
                         and "désinstaller" not in p.stem.lower():
                     # « Call of Duty®.url » : jeu Steam (on lance son numéro, on saura s'il a vraiment démarré)
@@ -299,11 +307,7 @@ def scan_apps() -> dict:
                 pass
     # Applis du Microsoft Store / Xbox (WhatsApp, Netflix, Minecraft…)
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                            "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
-                            "Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
-                           creationflags=0x08000000)
+        r = outils.powershell("Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }", timeout=30)
         for line in r.stdout.splitlines():
             if "|" in line and "!" not in line:  # appli classique ou appli web installée (Chrome / Edge)
                 nm, aid = line.rsplit("|", 1)
@@ -324,11 +328,15 @@ def scan_apps() -> dict:
         # installée d'une façon inhabituelle, sans raccourci : Windows sait quand même l'ouvrir par son lien « spotify: »
         if not any(k in name for name in apps) and _protocol(proto):
             apps[k] = {"steam": "steam://open/main", "discord": "discord://-/"}.get(k, f"{proto}:")
-    _APPS.clear()
-    _APPS.update(apps)
-    _ALTS.clear()
-    _ALTS.update(alts)
+    _APPS, _ALTS = apps, alts  # échangés d'un coup : pendant la recherche, l'ancienne liste reste utilisable
     return apps
+
+
+def _walk(root):
+    """Fichiers d'un dossier ; un sous-dossier interdit ou disparu n'arrête pas tout."""
+    for d, _dirs, files in os.walk(root, onerror=lambda e: None):
+        for f in files:
+            yield Path(d) / f
 
 
 def _protocol(name: str) -> bool:
@@ -563,7 +571,6 @@ def _launch_game(key: str, target: str) -> str:
 
 
 def open_app(name: str) -> str:
-    import webbrowser
     n = name.lower().strip().removesuffix(".").strip()
     for a, b in APP_ALIASES:
         n = re.sub(a, b, n).strip()
@@ -631,7 +638,7 @@ PROTECTED = {"explorer.exe", "svchost.exe", "csrss.exe", "winlogon.exe", "lsass.
 
 
 def _procs():
-    r = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, creationflags=0x08000000)
+    r = outils.run(["tasklist", "/FO", "CSV", "/NH"])
     return {line.split('","')[0].strip('"').lower() for line in r.stdout.splitlines() if line}
 
 
@@ -676,7 +683,7 @@ def close_app(name: str) -> str:
     """Ferme UN programme : nom d'exe exact (ou exact sans espaces), jamais un processus système.
     Fermeture douce d'abord (comme la croix), forcée seulement si le programme ne répond pas."""
     want = name.lower().strip().removesuffix(".exe")
-    if len(want) < 3:
+    if len(want) < 3 and want not in EXES:
         return "Nom de programme trop court, précisez lequel fermer."
     procs = _procs()
     cands = [p for p in procs if p.removesuffix(".exe") in (want, want.replace(" ", ""))] or [p for p in procs if p == exe_of(want)]
@@ -689,13 +696,16 @@ def close_app(name: str) -> str:
     if len(cands) > 1:
         return f"Plusieurs programmes correspondent ({', '.join(cands[:4])}) : lequel dois-je fermer ?"
     exe = cands[0]
-    subprocess.run(["taskkill", "/IM", exe], capture_output=True, creationflags=0x08000000)  # douce
-    time.sleep(2.5)
-    nice = exe.removesuffix(".exe")
+    outils.run(["taskkill", "/IM", exe])  # douce
+    for _ in range(10):
+        time.sleep(0.25)
+        if exe not in _procs():
+            break
+    nice = name.strip()  # le nom dit par la personne (« paint fermé », pas « mspaint fermé »)
     if exe in _procs():
         if any(w[1] == exe for w in _windows()):  # fenêtre encore là : il demande sûrement d'enregistrer, on ne force JAMAIS
             return f"{nice} est encore ouvert : il attend sans doute que tu enregistres ton travail. Je n'ai pas forcé."
-        subprocess.run(["taskkill", "/IM", exe, "/F"], capture_output=True, creationflags=0x08000000)
+        outils.run(["taskkill", "/IM", exe, "/F"])
         time.sleep(0.6)
         if exe in _procs():
             return f"Je n'ai pas réussi à fermer {nice}."
@@ -793,14 +803,9 @@ def screenshot(mode: str = "screen") -> str:
     img.save(path)
     if not path.exists() or path.stat().st_size < 1000:
         return "La capture a échoué : le fichier n'a pas été créé."
-    try:  # copie dans le presse-papiers (Ctrl+V direct dans Discord, WhatsApp…)
-        subprocess.run(["powershell", "-NoProfile", "-STA", "-Command",
-                        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
-                        f"[Windows.Forms.Clipboard]::SetImage([Drawing.Image]::FromFile('{path}'))"],
-                       timeout=10, creationflags=0x08000000)
-    except Exception:
-        pass
-    return "Capture enregistrée dans Images, Captures d'écran, Jarvis, et copiée : prête à coller."
+    if outils.set_clipboard_image(path):
+        return "Capture enregistrée dans Images, Captures d'écran, Jarvis, et copiée : prête à coller."
+    return "Capture enregistrée dans Images, Captures d'écran, Jarvis."
 
 
 def open_last_screenshot() -> str:
@@ -814,7 +819,7 @@ def open_last_screenshot() -> str:
 
 # ---------- Système ----------
 def _shutdown(*args, code=False):
-    r = subprocess.run(["shutdown", *args], capture_output=True, creationflags=0x08000000)
+    r = outils.run(["shutdown", *args])
     return r.returncode if code else r.returncode == 0
 
 
@@ -844,13 +849,12 @@ def system(action: str, delay: int = 30) -> str:
         return "Arrêt annulé." if code == 0 else "Je n'ai pas réussi à annuler l'arrêt : enregistre vite ton travail."
     if action == "sleep":  # VRAIE veille (rundll32 SetSuspendState part en veille prolongée si elle est activée)
         def run():  # la réponse de Windows n'arrive qu'après la phrase : un refus est annoncé ensuite
-            r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                                "Add-Type -AssemblyName System.Windows.Forms; Start-Sleep 2; "
-                                "[System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"],
-                               capture_output=True, text=True, creationflags=0x08000000)
-            if r.returncode or "False" in (r.stdout or ""):
+            t0 = time.time()
+            r = outils.powershell("Add-Type -AssemblyName System.Windows.Forms; Start-Sleep 2; "
+                                  "[System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)", timeout=60)
+            # (le temps passé endormi compte dans la limite : réveillé longtemps après, la mise en veille a bien eu lieu)
+            if time.time() - t0 < 55 and (r.returncode or "False" in (r.stdout or "")):
                 _problem("Windows a refusé la mise en veille.")
-        import threading
         threading.Thread(target=run, daemon=True).start()
         return "Je mets l'ordinateur en veille."
     return "Action système inconnue."
@@ -922,7 +926,7 @@ def show_images(query: str) -> str:
 
 
 def open_website(url: str) -> str:
-    if not url.startswith("http"):
+    if not re.match(r"(?i)https?://", url):
         url = "https://" + url
     open_url(url)
     return f"{url} ouvert."
@@ -932,11 +936,11 @@ def type_text(text: str, submit: bool = False) -> str:
     """Tape du texte dans la fenêtre active (presse-papiers + Ctrl+V), puis Entrée si submit."""
     if text.strip() == "" and "\n" in text:
         _press(0x0D); return "Entrée."
+    if not text:
+        return "Il n'y a rien à écrire."
     if not user32.GetForegroundWindow():
         return "Je n'ai pas pu écrire : aucune fenêtre n'est devant."
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
-                       input=text, text=True, creationflags=0x08000000)
-    if r.returncode:
+    if not outils.set_clipboard(text):
         return "Je n'ai pas pu écrire : Windows a refusé le presse-papiers."
     time.sleep(0.15)
     user32.keybd_event(0x11, 0, 0, 0); user32.keybd_event(0x56, 0, 0, 0)
@@ -999,9 +1003,7 @@ def power_mode(mode: str) -> str:
     if ok and pp.PowerGetActualOverlayScheme(ctypes.byref(cur)) == 0:
         ok = bytes(cur.bytes) == bytes(g.bytes)  # vérifié : le mode est bien actif
     if not ok:
-        r = subprocess.run(["powercfg", "/overlaysetactive", guid], capture_output=True, text=True,
-                           creationflags=0x08000000)
-        ok = r.returncode == 0
+        ok = outils.run(["powercfg", "/overlaysetactive", guid]).returncode == 0
     log.info("mode d'alimentation %s : %s", key, "ok" if ok else "échec")
     if not ok:
         os.startfile("ms-settings:powersleep")
@@ -1010,7 +1012,7 @@ def power_mode(mode: str) -> str:
 
 
 # ---------- Disposition des fenêtres ----------
-BROWSERS = {"chrome", "msedge", "brave", "opera", "vivaldi", "firefox"}
+BROWSER_NAMES = {b.removesuffix(".exe") for b in BROWSERS}
 def _find_window(name: str, exclude=()):
     import unicodedata
     def n(t):
@@ -1022,8 +1024,8 @@ def _find_window(name: str, exclude=()):
             continue
         title, exe = n(w[2]), n(w[1].removesuffix(".exe"))
         in_title = sum(1 for x in want if x in title.split() or x in title)
-        in_exe = sum(1 for x in want if x not in title and (x in exe or exe in x))
-        if exe in BROWSERS and in_exe and not in_title:
+        in_exe = sum(1 for x in want if x not in title and (x in exe or exe in x)) if exe else 0  # (programme lancé en administrateur : nom caché)
+        if exe in BROWSER_NAMES and in_exe and not in_title:
             continue  # « Chrome » : une vraie fenêtre Chrome finit par « - Google Chrome » ; sinon c'est une appli
             #           web installée (YouTube Music…), jamais « Chrome » (journal du 19/12)
         hit = in_title + 0.75 * in_exe  # le nom dans le titre compte plus que le nom du programme
@@ -1094,7 +1096,6 @@ _timers = []
 
 
 def set_timer(seconds: int, label: str, speak) -> str:
-    import threading
     t = threading.Timer(int(seconds), lambda: speak(f"Minuteur terminé : {label}."))
     t.daemon = True
     t.start()

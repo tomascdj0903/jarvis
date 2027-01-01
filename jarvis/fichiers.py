@@ -197,7 +197,10 @@ def scan(cfg=None, roots=None, pause=0.002) -> int:
                         if ext in SKIP_EXT or ext in SECRET_EXT:
                             continue
                     try:
+                        e.path.encode("utf-8")
                         mt = e.stat(follow_symlinks=False).st_mtime
+                    except UnicodeEncodeError:  # nom abîmé (caractère impossible) : UN seul faisait échouer toute l'analyse
+                        continue
                     except OSError:
                         mt = 0
                     batch.append((e.path, e.name, _key(e.name, is_dir), int(is_dir), mt, ext))
@@ -223,12 +226,14 @@ def count():
     """(fichiers, dossiers) connus par l'index (dossiers système et cachés exclus) ; None si pas encore d'index."""
     if not DB.exists():
         return None
-    import sqlite3
-    con = sqlite3.connect(str(DB))
-    try:
-        return tuple(con.execute("SELECT COALESCE(SUM(dir = 0), 0), COALESCE(SUM(dir = 1), 0) FROM f").fetchone())
-    finally:
-        con.close()
+    with _lock:  # (une lecture en cours empêche Windows de remplacer la liste à la fin d'une analyse)
+        con = sqlite3.connect(str(DB))
+        try:
+            return tuple(con.execute("SELECT COALESCE(SUM(dir = 0), 0), COALESCE(SUM(dir = 1), 0) FROM f").fetchone())
+        except sqlite3.Error:
+            return None
+        finally:
+            con.close()
 
 
 def count_answer(t: str) -> str:
@@ -253,7 +258,11 @@ def ready() -> bool:
 
 def start(cfg):
     """Analyse au premier démarrage, puis toutes les heures, dans un fil à part en priorité basse."""
-    if not cfg.get("index_files", True) or _state.get("started"):
+    if not cfg.get("index_files", True):
+        return
+    if _state.get("started"):
+        if not DB.exists():
+            _kick.set()  # case recochée : l'analyse repart tout de suite (avant : jusqu'à une heure d'attente)
         return
     _state["started"] = True
 
@@ -268,8 +277,12 @@ def start(cfg):
             except Exception:
                 _state["scanning"] = False
                 log.exception("index des fichiers")
-            time.sleep(REFRESH)
+            _kick.wait(REFRESH)
+            _kick.clear()
     threading.Thread(target=run, daemon=True, name="fichiers").start()
+
+
+_kick = threading.Event()
 
 
 # ---------- recherche ----------
@@ -341,8 +354,18 @@ def find(query: str, kind: str = None, limit: int = 5, dirs_only: bool = False) 
         con = sqlite3.connect(str(DB))
         try:
             rows = con.execute(sql, params + params).fetchall()
+        except sqlite3.Error as e:  # liste abîmée (coupure) : refaite tout de suite au lieu d'échouer à chaque demande
+            log.error("liste des fichiers illisible : %s", e)
+            rows = None
         finally:
             con.close()
+        if rows is None:
+            try:
+                DB.unlink()
+            except OSError:
+                pass
+            _kick.set()
+            return []
     opens, now, out = _opens(), time.time(), []
     for path, name, key, is_dir, mt, ext, _ in rows:
         if exts and not is_dir and ext not in exts:

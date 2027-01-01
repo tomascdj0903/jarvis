@@ -21,6 +21,7 @@ from . import config
 log = logging.getLogger("jarvis")
 WAKE_ROUNDS = ("Dis « Hey Jarvis », normalement.", "Encore une fois.", "Un peu plus vite.", "Plus doucement, comme le soir.",
                "Et une dernière, comme si tu étais loin du micro.")
+MORE_ROUNDS = ("Il y avait du bruit, encore une fois.", "Encore une.", "Et la dernière, promis.")  # seulement si les 5 premières ne suffisent pas
 BASE = ("Ouvre Spotify", "Lance Discord", "Mets le volume à cinquante", "Baisse un peu le son", "Musique suivante",
         "Quel temps fait-il demain ?", "Quels sont mes devoirs ?", "Rappelle-moi d'appeler maman dans dix minutes",
         "Fais une capture d'écran", "Ferme la fenêtre")
@@ -128,8 +129,22 @@ def run(say, record, transcribe, write, apps=(), music=(), enroll=None, stop=lam
     from . import comprendre
     say("On s'entraîne trois minutes pour que je te comprenne mieux. Tu n'as rien à lire : je dis une phrase, et tu la "
         "répètes à ta façon. Parle comme d'habitude, sans te forcer.")
-    forms, heard_ok, clips, wakes = [], 0, [], []
-    for q in WAKE_ROUNDS:
+    forms, heard_ok, clips, wakes, mine = [], 0, [], [], 0
+
+    def learn_mine():
+        if not learn_wake:
+            return 0
+        try:
+            return learn_wake(wakes)
+        except Exception:
+            log.exception("entraînement du réveil")
+            return 0
+    rounds = list(WAKE_ROUNDS) + list(MORE_ROUNDS if learn_wake else ())
+    for n, q in enumerate(rounds):
+        if n >= len(WAKE_ROUNDS):
+            mine = learn_mine()
+            if mine:  # les 5 premiers suffisent
+                break
         if stop():
             return "D'accord, on arrête là."
         say(q)
@@ -145,13 +160,19 @@ def run(say, record, transcribe, write, apps=(), music=(), enroll=None, stop=lam
             if f:
                 forms.append(f)
         log.info("entraînement : « Hey Jarvis » entendu « %s »", text)
-    mine = 0
-    if learn_wake:
+    else:
+        mine = learn_mine()
+    first, learned, done, deaf = 0, [], 0, 0
+
+    def hear(pcm):
+        """Le texte entendu ; None : la transcription ne marche pas (quota, internet), la personne n'y est pour rien."""
+        if not len(pcm):
+            return ""
         try:
-            mine = learn_wake(wakes)
-        except Exception:
-            log.exception("entraînement du réveil")
-    first, learned, done = 0, [], 0
+            return transcribe(to_wav(pcm)) or ""
+        except Exception as e:
+            log.warning("entraînement : transcription impossible (%s)", e)
+            return None
     say("Très bien. Maintenant, répète après moi.")
     for p in phrases(apps, music):
         if stop():
@@ -160,7 +181,12 @@ def run(say, record, transcribe, write, apps=(), music=(), enroll=None, stop=lam
         show(p)
         pcm = record()
         clips.append(pcm)
-        got = transcribe(to_wav(pcm)) if len(pcm) else ""
+        got = hear(pcm)
+        if got is None:
+            deaf += 1
+            if deaf >= 2:  # pas la peine de tout faire répéter pour rien
+                break
+            continue
         done += 1
         if understood(p, got):
             first += 1
@@ -170,8 +196,7 @@ def run(say, record, transcribe, write, apps=(), music=(), enroll=None, stop=lam
         say(f"Encore une fois : {p}")
         pcm = record()
         clips.append(pcm)
-        again = transcribe(to_wav(pcm)) if len(pcm) else ""
-        err2 = mistakes(p, again)
+        err2 = mistakes(p, hear(pcm) or "")
         from . import sons
         for h, m in dict.fromkeys(err + err2):
             sure = (h, m) in err and (h, m) in err2 or sons.sounds_like(h, m) >= 0.6
@@ -190,14 +215,17 @@ def run(say, record, transcribe, write, apps=(), music=(), enroll=None, stop=lam
                                                             "phrases": f"{first}/{done}", "appris": len(learned)})
     log.info("entraînement fini : réveil %d/5, %d/%d phrases du premier coup, %d corrections, formes %s", heard_ok, first, done,
              len(learned), keep)
-    msg = f"C'est fini, merci ! J'ai compris {first} phrases sur {done} du premier coup."
+    msg = "C'est fini, merci !" + (f" J'ai compris {first} phrase{'s' if first > 1 else ''} sur {done} du premier coup." if done else "")
     n = len(learned) + len(set(forms))
     if n:
         msg += f" J'ai appris {n} chose{'s' if n > 1 else ''} sur ta façon de parler, je m'en servirai tout de suite."
+    # jamais « refais tout » (Nico, 31/12) : ce qui a marché est gardé, et Jarvis se réveille de toute façon avec ses deux autres oreilles
     msg += " Maintenant, je reconnais ta façon de dire « Hey Jarvis »." if mine else \
-        " Par contre, je n'ai pas bien entendu tes « Hey Jarvis » : refais l'entraînement au calme." if learn_wake else ""
+        " Il y avait trop de bruit pour apprendre ta façon de dire « Hey Jarvis », mais ce n'est pas grave : je t'entends quand même." if learn_wake else ""
+    if deaf:
+        msg += " Je n'ai pas pu tout écouter : la transcription est indisponible pour l'instant. Ce qu'on a fait est gardé."
     if PACE["speech_pause"] in ("slow", "very_slow"):
         msg += " J'ai remarqué que tu fais des pauses en parlant : je te laisserai plus de temps."
     if done and first < done * 0.6:
-        msg += " Ton micro est peut-être un peu loin ou bruyant : essaie de le rapprocher, puis refais l'entraînement."
+        msg += " Ton micro est peut-être un peu loin : rapproche-le, je t'entendrai mieux."
     return msg

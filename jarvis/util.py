@@ -62,7 +62,7 @@ def is_no(ans: str) -> bool:
     return any(w in NO or w in ("nan", "nope", "laisse", "nn") for w in re.findall(r"[a-zà-ÿ'-]+", str(ans or "").lower()))
 
 
-WAKE_FORMS = ("jarvis", "jervis", "jarvi", "jarvice", "djarvis", "charvis", "jarviz", "service", "jervice", "harvis", "garvis")
+WAKE_FORMS = ("jarvis", "jervis", "jarvi", "jarvice", "djarvis", "charvis", "jarviz", "jervice", "harvis", "garvis")
 
 
 def _dist(a, b):
@@ -105,6 +105,8 @@ def has_wake_word(text: str) -> bool:
     """Le mot « Jarvis » (ou le nom choisi, ou une transcription approchante) dans les premiers mots."""
     import re
     words = re.findall(r"[a-zà-ÿ]+", text.lower())[:6]
+    if _service().match(text):
+        return True
     if any(w in WAKE_FORMS or (len(w) >= 5 and _dist(w, "jarvis") <= 2) for w in words):
         return True
     core = _WAKE["core"]
@@ -145,10 +147,20 @@ def only_wake_word(text: str) -> bool:
     return bool(re.sub(r"\W", "", text or "")) and not re.sub(r"\W", "", _strip_wake(text))
 
 
+def _service():
+    """« service » à la place de « Jarvis » : après « hey », avant une virgule ou un ordre. « Service client de la FNAC » n'est pas un appel."""
+    import re
+    from .comprendre import VERBS
+    return re.compile(r"^\W*(?:(?:hey|hé|he|ok|okay|dis|salut)\W+(?:service|jervice)\b\W*|(?:service|jervice)(?:\s*[,.!?:]+\s*|\s*$|\s+(?=(?:" +
+                      "|".join(VERBS) + r")\b)))", re.I)
+
+
 def _strip_wake(text: str) -> str:
     import re
-    t = re.sub(r"^\W*(?:(?:aïe|aie|aille|allez|hey|hé|eh|bon|ah|oh)\W+)*((hey|hé|he|eh|et|ok|okay|dis|salut|j['’]ai|j['’]|ai|chez|e|a|à|ah|oh)\W*)?\w*(jarvis|jervis|jarvi|javis|service)\w*\W*", "", text,
+    t = re.sub(r"^\W*(?:(?:aïe|aie|aille|allez|hey|hé|eh|bon|ah|oh)\W+)*((hey|hé|he|eh|et|ok|okay|dis|salut|j['’]ai|j['’]|ai|chez|e|a|à|ah|oh)\W*)?\w*(jarvis|jervis|jarvi|javis)\w*\W*", "", text,
                flags=re.I).strip()
+    if t == text.strip():  # « Hey service, … » / « Service, ouvre… » : Whisper écrit parfois ça pour « Jarvis »
+        t = _service().sub("", t).strip()
     if t == text.strip() and _WAKE["core"]:
         # le nom choisi, accents ignorés : on enlève autant de mots que le nom en compte (avec « hey » / « ok »)
         words = text.split()

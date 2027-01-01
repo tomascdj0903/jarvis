@@ -220,7 +220,13 @@ def launch(name: str, target: str) -> str:
         return f"{name} est déjà lancé."
     start()
     if appid:
-        threading.Thread(target=follow, args=(appid, name, start, actions._problem), daemon=True).start()
+        def watch():
+            try:
+                follow(appid, name, start, actions._problem)
+            except Exception:  # Steam désinstallé ou refusé entre-temps : on le dit au lieu de se taire
+                log.exception("jeu %s", name)
+                actions._problem(f"Je n'ai pas réussi à lancer {name}.")
+        threading.Thread(target=watch, daemon=True).start()
     return f"Je lance {name}."
 
 

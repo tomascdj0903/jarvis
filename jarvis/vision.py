@@ -34,13 +34,17 @@ def _ask_image(cfg, prompt, b64, max_tokens=300):
     gk = (cfg.get("groq_api_key") or "").strip()
     gm = _model(gk) if gk else None
     if gm:
-        r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=40,
-                          headers={"Authorization": f"Bearer {gk}"},
-                          json={"model": gm, "max_tokens": max(max_tokens, 400), "temperature": 0, "messages": msg,
-                                **({"reasoning_effort": "none"} if "qwen3" in gm else {})})
-        if r.ok:
-            return r.json()["choices"][0]["message"]["content"].strip()
-        errors.append(f"Groq {r.status_code}")
+        try:
+            r = requests.post("https://api.groq.com/openai/v1/chat/completions", timeout=40,
+                              headers={"Authorization": f"Bearer {gk}"},
+                              json={"model": gm, "max_tokens": max(max_tokens, 400), "temperature": 0, "messages": msg,
+                                    **({"reasoning_effort": "none"} if "qwen3" in gm else {})})
+            txt = (r.json()["choices"][0]["message"].get("content") or "").strip() if r.ok else ""
+            if txt:
+                return txt
+            errors.append(f"Groq {r.status_code if not r.ok else 'réponse vide'}")
+        except (requests.RequestException, ValueError, KeyError, IndexError) as e:  # Gemini prend le relais
+            errors.append(f"Groq {e.__class__.__name__}")
     ge = (cfg.get("gemini_api_key") or "").strip()
     if ge:
         from . import gemini
@@ -73,12 +77,26 @@ def look(question: str, cfg) -> str:
         return f"Je n'arrive pas à analyser l'écran : {e}."
 
 
-def locate(target: str, cfg):
+def _screen():
+    """Taille de l'écran principal, dans l'unité du fil en cours (« mise à l'échelle » pour Jarvis, vrais pixels dans click_on)."""
+    import ctypes
+    u = ctypes.windll.user32
+    return u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+
+
+def locate(target: str, cfg, screen=None):
     """Demande au modèle de vision où se trouve « target » à l'écran. Renvoie (x, y) en pixels écran ou None."""
+    pos = _find(target, cfg)
+    if not isinstance(pos, tuple):
+        return pos
+    sw, sh = screen or _screen()
+    return int(pos[0] * sw), int(pos[1] * sh)
+
+
+def _find(target: str, cfg):
+    """(0 à 1, 0 à 1) : position dans l'image ; None si l'élément n'y est pas ; une phrase si l'analyse a échoué."""
     import json
-    import re
-    size = []
-    b64 = base64.b64encode(capture_jpeg(size_out=size)).decode()
+    b64 = base64.b64encode(capture_jpeg()).decode()
     try:
         txt = _ask_image(cfg, "Trouve l'élément cliquable suivant sur cette capture d'écran : « " + target +
                          " ». Le nom peut être approximatif (transcription vocale) : choisis l'élément le plus "
@@ -89,13 +107,14 @@ def locate(target: str, cfg):
     m = re.search(r"\{.*\}", txt, re.S)
     if not m:
         return None
-    d = json.loads(m.group(0))
-    if not d.get("found"):
+    try:
+        d = json.loads(m.group(0))
+        if not d.get("found"):
+            return None
+        x, y = float(d["x"]) / 1000, float(d["y"]) / 1000
+    except (ValueError, TypeError, KeyError, AttributeError):  # réponse bancale de l'IA : surtout pas un clic au hasard
         return None
-    import ctypes
-    u = ctypes.windll.user32
-    sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)  # coordonnées écran logiques
-    return int(float(d["x"]) / 1000 * sw), int(float(d["y"]) / 1000 * sh)
+    return (x, y) if 0 <= x <= 1 and 0 <= y <= 1 else None
 
 
 COUNTDOWN = None  # fonction(question) -> bool : bulle « Annuler / Maintenant » (posée par app.py)
@@ -122,24 +141,25 @@ def click_on(target: str, cfg, confirm) -> str:
             target = " ".join(x for x in (kind, want) if x) + (f", situé {where}" if where else "")
     except Exception:
         pass
-    pos = locate(target, cfg)  # 2. secours : capture d'écran + IA de vision
-    if isinstance(pos, str):
-        return f"Je n'arrive pas à analyser l'écran : {pos}."
-    if not pos:
+    spot = _find(target, cfg)  # 2. secours : capture d'écran + IA de vision
+    if isinstance(spot, str):
+        return f"Je n'arrive pas à analyser l'écran : {spot}."
+    if not spot:
         return f"Je ne trouve pas « {target} » à l'écran."
     u = ctypes.windll.user32
-    # La capture est en VRAIS pixels, mais Jarvis tourne en pixels « mis à l'échelle » (125 %, 150 %…) :
-    # sans ça, le clic tombe à côté dès que l'affichage Windows n'est pas à 100 %.
+    # Jarvis tourne en pixels « mis à l'échelle » (125 %, 150 %…) : la taille de l'écran ET le clic sont pris dans le MÊME mode, en vrais
+    # pixels. Avant, la taille venait de l'un et le clic de l'autre : à 150 %, il tombait à côté (aux 2/3 de la bonne distance).
     try:
         u.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
         old_ctx = u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2, ce fil seulement
     except Exception:
         old_ctx = None
     from ctypes import wintypes
-    here = wintypes.POINT()
-    u.GetCursorPos(ctypes.byref(here))
-    u.SetCursorPos(*pos)  # on montre d'abord où l'on va cliquer
     try:
+        here = wintypes.POINT()
+        u.GetCursorPos(ctypes.byref(here))
+        sw, sh = _screen()
+        pos = int(spot[0] * sw), int(spot[1] * sh)
         u.SetCursorPos(*pos); time.sleep(0.05)
         u.mouse_event(0x0002, 0, 0, 0, 0); u.mouse_event(0x0004, 0, 0, 0, 0)
         time.sleep(0.15)

@@ -16,7 +16,7 @@ MSG = {
     "poison": SAMU + "Garde l'emballage du produit, ne fais pas vomir et ne donne rien à boire.",
 }
 _QUI = r"(?:je|j'|il|elle|on|quelqu'un|mon|ma|mes|le|la|un|une|papa|maman|papi|mamie|son|sa)"
-RULES = [
+_RULES = [
     ("suicide", r"\b(je veux|j'ai envie de|envie de|je vais|je pense a|je voudrais) (mourir|me tuer|me suicider|en finir|me faire du mal|disparaitre pour toujours)\b"
                 r"|\bidees? (suicidaires?|noires)\b|\bje (ne )?veux plus vivre\b|\bje vais me (tuer|suicider|pendre)\b"),
     ("inconscient", r"\b(ne |n')?(respire|repond|bouge) (plus|pas)\b.*\b(pere|mere|frere|soeur|fils|fille|bebe|papa|maman|papi|mamie|mari|femme|ami|copain|copine|voisin)\b"
@@ -33,7 +33,7 @@ RULES = [
     ("danger", r"\b(quelqu'un|on|il|elle|un homme|des gens) (essaie |essaye |tente |est en train |veut )?(de |d')?(entrer|rentrer|rentre|entre) (chez (moi|nous)|dans la maison|par la fenetre|de force)\b"
                r"|\b(il|elle|on) (me |m'a |va me )(frappe|tape|menace|tuer|agresse)\b|\bon m'agresse\b|\b(cambrioleur|cambriolage)\b.{0,20}\b(maison|chez|ici|maintenant)\b"),
 ]
-RULES = [(k, re.compile(rx)) for k, rx in RULES]
+RULES = [(k, re.compile(rx)) for k, rx in _RULES]
 # questions, jeux, films, expressions : jamais une alerte
 NOT = re.compile(r"\b(c'est quoi|qu'est ce qu|que faire|definition|explique|symptomes?|combien|pourquoi|quand|film|serie|chanson|musique|titre|jeu|fortnite|minecraft|"
                  r"mort de rire|partie|boss|perso|personnage|call of|livre|histoire|raconte|cherche|recherche|mets|lance|joue|exercice|expose|cours de|devoirs?|ecris|note|nerfs|systeme)\b")

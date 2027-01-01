@@ -3,6 +3,7 @@
 Lit l'« adresse secrète au format iCal » de Google Agenda (Paramètres de l'agenda → Intégrer l'agenda) :
 aucune connexion à un compte, rien n'est modifié. L'adresse est chiffrée sur le PC (DPAPI).
 Marche aussi avec Outlook, iCloud ou tout agenda qui donne un lien .ics."""
+import calendar
 import datetime as dt
 import re
 import time
@@ -38,7 +39,10 @@ def _fetch(url, what="agenda", max_age=300):
         raise AgendaError(f"Votre {what} ne répond pas pour le moment (erreur {r.status_code}). Réessayez plus tard.")
     if b"BEGIN:VCALENDAR" not in r.content[:2000]:
         raise AgendaError(f"Le lien de votre {what} n'a pas donné un agenda iCal : vérifiez qu'il finit par .ics, ou réessayez plus tard.")
-    cal = icalendar.Calendar.from_ical(r.content)
+    try:
+        cal = icalendar.Calendar.from_ical(r.content)
+    except Exception as e:  # fichier coupé en route
+        raise AgendaError(f"Votre {what} est illisible pour le moment ({e.__class__.__name__}). Réessayez plus tard.")
     _cache[url] = (time.time(), cal)
     return cal
 
@@ -126,9 +130,12 @@ def parse_day(text: str, today=None):
                 if d < today:
                     d = dt.date(today.year + 1, k, num)
             else:
-                d = dt.date(today.year, today.month, num)
-                if d < today:
-                    d = dt.date(today.year + (today.month == 12), today.month % 12 + 1, num)
+                y, k = today.year, today.month  # « le 31 » dit en février : le prochain mois qui a un 31
+                while num > calendar.monthrange(y, k)[1] or dt.date(y, k, num) < today:
+                    y, k = y + k // 12, k % 12 + 1
+                    if y > today.year + 1 or not 1 <= num <= 31:
+                        raise ValueError
+                d = dt.date(y, k, num)
             return d, 1, f"le {num} {MOIS[d.month - 1]}"
         except ValueError:
             pass

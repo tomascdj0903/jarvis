@@ -573,7 +573,7 @@ class Wizard:
             try:
                 Voice.speak(fake, f"Bonjour {name}. Je suis Jarvis, à votre service.")
             except Exception as e:
-                self.w.after(0, lambda: self.mic_status.config(text=f"Voix indisponible : {e}", fg=RED))
+                self.w.after(0, lambda e=e: self.mic_status.config(text=f"Voix indisponible : {e}", fg=RED))
         threading.Thread(target=run, daemon=True).start()
 
     def setup_local_stt(self):

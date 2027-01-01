@@ -3,12 +3,11 @@ briefing du matin, batterie, réseau. Tout est stocké localement dans %APPDATA%
 import datetime as dt
 import logging
 import re
-import subprocess
 import threading
 import time
 import uuid
 
-from . import annuler, config, dates
+from . import annuler, config, dates, outils
 
 log = logging.getLogger("jarvis")
 REM_FILE = config.APP_DIR / "rappels.json"
@@ -23,7 +22,8 @@ def _load():
 
 def _valid(i) -> bool:
     try:
-        return bool(i["id"]) and "text" in i and bool(dt.datetime.fromisoformat(i["when"]))
+        return bool(i["id"]) and isinstance(i["text"], str) and dt.datetime.fromisoformat(i["when"]).tzinfo is None \
+            and isinstance(i.get("ts") or 0, (int, float))
     except (KeyError, TypeError, ValueError):
         return False
 
@@ -262,8 +262,11 @@ def start_scheduler(say, notify):
             try:  # tâches répétées (« tous les soirs à 22h, éteins l'ordi »)
                 from . import taches
                 for task in taches.due():
-                    _hist(taches.describe(task), "tâche")
-                    taches.run(task, say, notify)
+                    try:
+                        _hist(taches.describe(task), "tâche")
+                        taches.run(task, say, notify)
+                    except Exception:  # une tâche ratée n'empêche pas les autres
+                        log.exception("tâche répétée")
             except Exception:
                 log.exception("tâche répétée")
             time.sleep(10)
@@ -281,9 +284,11 @@ def notes_file():
 def add_note(text: str) -> str:
     f = notes_file()
     if not f.exists():
-        f.write_text("# Notes Jarvis\n\n", encoding="utf-8")
-    line = f"- {dt.datetime.now():%d/%m/%Y %H:%M} — {text.strip()}\n"
+        config.write_text(f, "# Notes Jarvis\n\n", backup=False)
+    line = f"- {dt.datetime.now():%d/%m/%Y %H:%M} — {' '.join(text.split())}\n"
+    glued = not f.read_bytes().endswith(b"\n")  # fichier retouché à la main, sans retour à la ligne à la fin
     with open(f, "a", encoding="utf-8") as h:
+        h.write("\n" if glued else "")
         h.write(line)
 
     def back():
@@ -321,7 +326,7 @@ def battery() -> str:
         return "Je ne trouve pas de batterie sur cet ordinateur."
     txt = f"Batterie à {pct} %"
     if s.ACLineStatus == 1:
-        txt += ", en charge"
+        txt += ", en charge" if s.BatteryFlag & 8 else ", branché sur secteur"
     elif s.BatteryLifeTime not in (0xFFFFFFFF, -1) and s.BatteryLifeTime > 0:
         h, m = divmod(s.BatteryLifeTime // 60, 60)
         txt += f", environ {h} h {m:02d} restantes"
@@ -337,7 +342,7 @@ SETTINGS_PAGES = {"wifi": "ms-settings:network-wifi", "bluetooth": "ms-settings:
 
 def wifi(on: bool) -> str:
     if not on:
-        r = subprocess.run(["netsh", "wlan", "disconnect"], capture_output=True, text=True, creationflags=0x08000000)
+        r = outils.run(["netsh", "wlan", "disconnect"])
         return "Wi-Fi déconnecté." if r.returncode == 0 else "Je n'ai pas pu couper le Wi-Fi."
     import os
     os.startfile("ms-settings:network-wifi")
@@ -371,11 +376,12 @@ def briefing(user_name: str = "") -> str:
         parts.append(f"Vous avez {len(today)} rappel{'s' if len(today) > 1 else ''} aujourd'hui : "
                      + ", ".join(f"{i['text']} à {dt.datetime.fromisoformat(i['when']):%H:%M}" for i in today[:3]) + ".")
     cfg = config.load()
-    if cfg.get("agenda_url"):
+    if cfg.get("agenda_url") or cfg.get("pronote_url"):
         try:
             from . import agenda
+            agenda._calendars(cfg)  # illisible : erreur ici, le reste du point du jour est dit quand même
             a = agenda.summary(cfg, "aujourd'hui")
-            if not a.startswith(("Rien", "Je n'arrive", "L'adresse", "Ce lien", "Votre agenda")):
+            if not a.startswith("Rien"):
                 parts.append("Au programme. " + a.split(" : ", 1)[-1])
         except Exception:
             pass
@@ -390,7 +396,7 @@ def briefing(user_name: str = "") -> str:
             pass
     try:
         b = battery()
-        if "charge" not in b and any(f"à {x} %" in b for x in range(0, 31)):
+        if "charge" not in b and "secteur" not in b and any(f"à {x} %" in b for x in range(0, 31)):
             parts.append(b)
     except Exception:
         pass

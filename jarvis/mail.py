@@ -6,9 +6,11 @@ jamais une consigne, et les secrets (codes, mots de passe) sont masqués avant d
 import email
 import email.header
 import email.utils
+import functools
 import imaplib
 import re
 import socket
+import unicodedata
 from html import unescape
 
 HOSTS = {"gmail.com": "imap.gmail.com", "googlemail.com": "imap.gmail.com",
@@ -56,10 +58,23 @@ def _connect(cfg):
         raise MailError(f"Je n'arrive pas à joindre le serveur mail ({e.__class__.__name__}).")
     try:
         M.login(addr, pwd)
-    except imaplib.IMAP4.error:
+    except (imaplib.IMAP4.error, UnicodeError) as e:
+        if isinstance(e, imaplib.IMAP4.abort):
+            raise MailError("Le serveur mail a coupé la connexion. Réessayez dans une minute.")
         raise MailError("Le serveur mail refuse la connexion : vérifiez l'adresse et le mot de passe d'application.")
     M.select("INBOX", readonly=True)  # lecture seule : rien n'est marqué comme lu
     return M
+
+
+def _net(fn):
+    """Serveur mail qui coupe ou ne répond plus au milieu : une phrase claire, jamais une erreur technique."""
+    @functools.wraps(fn)
+    def run(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except (imaplib.IMAP4.error, OSError) as e:
+            raise MailError(f"Le serveur mail ne répond plus ({e.__class__.__name__}). Réessayez dans une minute.")
+    return run
 
 
 def _headers(M, ids):
@@ -73,6 +88,7 @@ def _headers(M, ids):
     return out
 
 
+@_net
 def unread(cfg, n=5):
     """(nombre de non lus, les n plus récents)."""
     M = _connect(cfg)
@@ -102,7 +118,7 @@ def summary(cfg, n=4) -> str:
 def _text(msg) -> str:
     plain, html = "", ""
     for part in msg.walk() if msg.is_multipart() else [msg]:
-        if part.get_content_maintype() == "multipart" or part.get("Content-Disposition", "").startswith("attachment"):
+        if part.get_content_maintype() == "multipart" or str(part.get("Content-Disposition", "")).startswith("attachment"):
             continue
         try:
             body = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
@@ -122,18 +138,27 @@ def _text(msg) -> str:
 def read(cfg, sender="", limit=700) -> str:
     """Dernier mail (de « sender » si donné), en texte court, sans rien marquer comme lu."""
     try:
-        M = _connect(cfg)
+        return _read(cfg, sender, limit)
     except MailError as e:
         return str(e)
+
+
+def _flat(t) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", str(t).lower()) if unicodedata.category(c) != "Mn").strip()
+
+
+@_net
+def _read(cfg, sender, limit) -> str:
+    M = _connect(cfg)
     try:
         typ, data = M.search(None, "ALL")
         ids = (data[0] or b"").split()[-30:]
-        wanted = sender.strip().lower()
+        wanted = _flat(sender)  # « lea » trouve « Léa »
         for i in reversed(ids):
             h = _headers(M, [i])[0]
-            if wanted and wanted not in h["from"].lower() and wanted not in h["addr"]:
+            if wanted and wanted not in _flat(h["from"]) and wanted not in h["addr"]:
                 continue
-            typ, d = M.fetch(i, "(BODY.PEEK[])")
+            typ, d = M.fetch(i, "(BODY.PEEK[]<0.400000>)")  # le début suffit : jamais une pièce jointe de 25 Mo
             msg = email.message_from_bytes(next((x[1] for x in d if isinstance(x, tuple)), b""))
             body = _text(msg)
             if len(body) > limit:

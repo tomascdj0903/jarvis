@@ -14,7 +14,26 @@ from .brain import Brain
 from .hud import HUD
 
 from logging.handlers import RotatingFileHandler
-_h = RotatingFileHandler(config.LOG_FILE, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+
+
+class _LogFile(RotatingFileHandler):
+    """Journal partagé avec les fenêtres (autres processus) : si Windows refuse de tourner la page parce que l'une d'elles tient le
+    fichier, on continue d'écrire à la suite et on réessaie une minute plus tard (avant : les lignes étaient perdues)."""
+    _again = 0.0
+
+    def shouldRollover(self, record):
+        return time.time() >= self._again and super().shouldRollover(record)
+
+    def doRollover(self):
+        try:
+            super().doRollover()
+        except OSError:
+            self._again = time.time() + 60
+            if self.stream is None:
+                self.stream = self._open()
+
+
+_h = _LogFile(config.LOG_FILE, maxBytes=1_000_000, backupCount=2, encoding="utf-8", delay=True)
 _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
 logging.basicConfig(level=logging.INFO, handlers=[_h])
 from . import feedback as _feedback  # noqa: E402
@@ -23,9 +42,10 @@ from . import privacy as _privacy_mod  # noqa: E402
 if not any(isinstance(f, _privacy_mod.LogFilter) for f in log.filters):
     log.addFilter(_privacy_mod.LogFilter())  # clés jamais écrites ; mots de la personne seulement si « journal détaillé »
 _feedback.install()  # mémorise les dernières actions, pour comprendre un « tu n'as pas cliqué dessus »
-log = logging.getLogger("jarvis")
 
 STARTUP_LNK = Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs\Startup\Jarvis.lnk"
+
+
 def _norm_text(t):
     from .router import _norm, _unwake
     return _unwake(_norm(t))
@@ -135,14 +155,16 @@ def _classic_splash(root, done):
 def set_autostart(enable: bool):
     if enable:
         target = sys.executable if getattr(sys, "frozen", False) else sys.executable.replace("python.exe", "pythonw.exe")
-        args = "" if getattr(sys, "frozen", False) else f'-m jarvis'
+        args = "" if getattr(sys, "frozen", False) else "-m jarvis"
         cwd = str(Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
-        ps = (f'$s=(New-Object -ComObject WScript.Shell).CreateShortcut("{STARTUP_LNK}");'
-              f'$s.TargetPath="{target}";$s.Arguments="{args}";$s.WorkingDirectory="{cwd}";$s.Save()')
-        import subprocess
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps], creationflags=0x08000000)
-    elif STARTUP_LNK.exists():
-        STARTUP_LNK.unlink()
+        from . import outils
+        r = outils.powershell("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:JARVIS_LNK); $s.TargetPath=$env:JARVIS_CIBLE; "
+                              "$s.Arguments=$env:JARVIS_ARGS; $s.WorkingDirectory=$env:JARVIS_DOSSIER; $s.Save()",
+                              lnk=STARTUP_LNK, cible=target, args=args, dossier=cwd)
+        if r.returncode:
+            log.warning("démarrage automatique non réglé : %s", (r.stderr or "").strip()[:200])
+    else:
+        STARTUP_LNK.unlink(missing_ok=True)
 
 
 def missing_methods(cls) -> list:
@@ -170,6 +192,13 @@ def missing_methods(cls) -> list:
         if isinstance(fn, _types.FunctionType):
             walk(fn.__code__)
     return sorted(n for n in loaded - stored if not hasattr(cls, n))
+
+
+def leave(code=0):
+    """Fermeture voulue de Jarvis (sinon le prochain démarrage croirait à un arrêt brutal, voir plantage.py)."""
+    from . import plantage
+    plantage.stop()
+    os._exit(code)
 
 
 class SpeechStream:
@@ -221,7 +250,7 @@ class SpeechStream:
 
 class Jarvis:
     def __init__(self):
-        self.cfg = config.load()
+        self.cfg = config.LIVE["cfg"] = config.load()
         _privacy_mod.LOG_CFG = self.cfg
         self.root = tk.Tk()
         self.root.withdraw()
@@ -701,7 +730,7 @@ class Jarvis:
             log.warning("raccourci %s indisponible", self.cfg.get("hotkey"))
             return
         msg = wintypes.MSG()
-        while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+        while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:  # 0 = fin, -1 = erreur
             if msg.message == 0x0312:
                 self.listen_now()
 
@@ -760,7 +789,7 @@ class Jarvis:
                 self.start()
             else:
                 self.root.destroy()
-                os._exit(0)
+                leave()
 
         def classic():
             from .guide import Guide
@@ -876,6 +905,7 @@ class Jarvis:
         from . import actions as _a, arret, entrainement, musique, stt_local, voiceid, wake
         if getattr(self, "voice", None) is None:
             return "Il me faut un micro pour cet entraînement."
+        arret.begin()  # (bouton des Réglages) un ancien « Échap » ne doit pas arrêter l'entraînement tout de suite
         lang = self.cfg.get("language", "fr")
 
         def record():
@@ -1007,7 +1037,7 @@ class Jarvis:
         except Exception as e:
             log.exception("voice init")
             self.voice = None
-            self.root.after(0, lambda: messagebox.showerror("J.A.R.V.I.S.", f"Micro ou détecteur indisponible :\n{e}"))
+            self.root.after(0, lambda e=e: messagebox.showerror("J.A.R.V.I.S.", f"Micro ou détecteur indisponible :\n{e}"))
         self.brain = Brain(self.cfg, self.say, self.confirm)
         self.brain.private_ok = self._private_ok
         self.brain.on_status = self.on_brain_status
@@ -1074,19 +1104,22 @@ class Jarvis:
         hk = self.cfg.get("hotkey", "ctrl+alt+j").upper()
         ww = getattr(self.voice, "wake_name", "Hey Jarvis") if getattr(self, "voice", None) else "Hey Jarvis"
         gift = getattr(self, "_gift", None)
-        if self._welcome():  # tout premier démarrage : fenêtre d'accueil animée, lue à voix haute
-            from .accueil import speech
-            self.say(speech(self.cfg, gift, ww))
-        elif gift:  # premier lancement d'un Jarvis offert : le message de Noël à la place du bonjour habituel
-            from .cadeau import greeting
-            self.say(greeting(gift).replace("{wake}", ww))
-        else:
-            self.say(f"Systèmes en ligne. À votre service, {self.cfg['user_name']}.")
-        self.hud.notify(f"Dites « {ww} », appuyez sur {hk} ou cliquez sur l'orbe. Cliquez sur cette bulle pour écrire.", 10)
-        self._voice_tip()
-        self._tell_rescued()
+        try:  # une erreur dans le mot d'accueil ne doit jamais empêcher Jarvis d'écouter
+            if self._welcome():  # tout premier démarrage : fenêtre d'accueil animée, lue à voix haute
+                from .accueil import speech
+                self.say(speech(self.cfg, gift, ww))
+            elif gift:  # premier lancement d'un Jarvis offert : le message de Noël à la place du bonjour habituel
+                from .cadeau import greeting
+                self.say(greeting(gift).replace("{wake}", ww))
+            else:
+                self.say(f"Systèmes en ligne. À votre service, {self.cfg.get('user_name') or 'Monsieur'}.")
+            self.hud.notify(f"Dites « {ww} », appuyez sur {hk} ou cliquez sur l'orbe. Cliquez sur cette bulle pour écrire.", 10)
+            self._voice_tip()
+            self._tell_rescued()
+            self._maybe_briefing()
+        except Exception:
+            log.exception("accueil")
         fails, announced, follow_up = 0, False, False
-        self._maybe_briefing()
         while self.running:
             try:
                 if self.cfg.get("pause_when_locked", True) and session_locked():
@@ -1109,7 +1142,12 @@ class Jarvis:
                     except Exception:
                         pass
                     self.voice.stream = None
-                    self.say(self.train_voice())
+                    with self._proc_lock:  # une seule chose à la fois : ni téléphone ni clavier pendant l'entraînement
+                        self._busy = True
+                        try:
+                            self.say(self.train_voice())
+                        finally:
+                            self._busy = False
                     continue
                 follow_up = False
                 ducked = self._duck() if self.cfg.get("duck_music", True) else False
@@ -1119,7 +1157,7 @@ class Jarvis:
                     # clic sur l'orbe / raccourci : c'est forcément quelqu'un devant le PC -> pas de vérification
                     text = self.voice.listen(start_timeout=4.0 if how == "suite" else 5.0, owner_only=how != "manual")
                 finally:
-                    if ducked and not getattr(self, "_keep_paused", False):
+                    if ducked:
                         self._unduck()
                 if self.voice.rejected:
                     log.info("voix non reconnue : phrase ignorée")
@@ -1166,28 +1204,36 @@ class Jarvis:
                 try:
                     import traceback
                     from . import feedback
-                    where = traceback.extract_tb(e.__traceback__)[-1]
+                    where = traceback.extract_tb(e.__traceback__)[-1]  # (toujours au moins une ligne : l'erreur vient d'être levée)
                     feedback.record(self.cfg, "exception", "",
                                     f"{type(e).__name__}: {msg[:380]} @ {where.filename.split(chr(92))[-1]}:{where.lineno}")
                 except Exception:
                     pass
                 fails += 1
-                audio = any(k in msg.lower() for k in ("portaudio", "device", "stream", "host error", "mme"))
-                if "401" in msg:
-                    self.say("Ma clé API semble invalide. Vérifiez-la dans les réglages.")
-                elif "429" in msg:
-                    self.say("Quota gratuit atteint pour le moment. Réessayez dans une minute.")
-                elif audio:
-                    if not announced:  # une seule annonce, puis réessais silencieux
-                        self.hud.notify("Micro indisponible — je réessaie automatiquement", 15)
-                        announced = True
-                elif fails <= 2:
-                    self.say("Désolé, un problème est survenu.")
-                if audio:
-                    self.hud.set("idle")
-                    reset_audio()  # « Invalid stream pointer » (veille, casque changé) : sinon chaque réessai échoue pareil
-                else:
-                    self.show_error(msg)
+                import requests
+                net = isinstance(e, (requests.ConnectionError, requests.Timeout))
+                audio = not net and any(k in f"{type(e).__name__} {msg}".lower() for k in ("portaudio", "device", "stream", "host error", "mme error"))
+                follow_up = False
+                try:  # (prévenir peut échouer aussi : la boucle d'écoute, elle, ne doit jamais s'arrêter)
+                    if re.search(r"\b401\b", msg):
+                        self.say("Ma clé API semble invalide. Vérifiez-la dans les réglages.")
+                    elif re.search(r"\b429\b", msg):
+                        self.say("Quota gratuit atteint pour le moment. Réessayez dans une minute.")
+                    elif audio:
+                        if not announced:  # une seule annonce, puis réessais silencieux
+                            self.hud.notify("Micro indisponible — je réessaie automatiquement", 15)
+                            announced = True
+                    elif net and fails <= 2:
+                        self.say("Je n'arrive pas à joindre internet : je n'ai pas pu comprendre ce que vous avez dit.")
+                    elif fails <= 2:
+                        self.say("Désolé, un problème est survenu.")
+                    if audio:
+                        self.hud.set("idle")
+                        reset_audio(self.voice)  # « Invalid stream pointer » (veille, casque changé) : sinon chaque réessai échoue pareil
+                    else:
+                        self.show_error(msg)
+                except Exception:
+                    log.exception("loop : message d'erreur")
                 _t.sleep(min(60, 2 ** min(fails, 6)))  # 2, 4, 8… 60 s : jamais de boucle folle
 
     def _rollback(self):
@@ -1195,7 +1241,8 @@ class Jarvis:
         if not messagebox.askyesno("J.A.R.V.I.S.", "Revenir à la version précédente de Jarvis ?"):
             return
         if updater.rollback():
-            self.running = False; self.root.destroy(); os._exit(0)
+            skip_this_version(self.cfg)
+            self.running = False; self.root.destroy(); leave()
         messagebox.showinfo("J.A.R.V.I.S.", "Aucune version précédente disponible.")
 
     def _uninstall(self):
@@ -1204,7 +1251,7 @@ class Jarvis:
                                    "réglages (clés comprises), le journal, le démarrage automatique et les raccourcis."):
             return
         updater.uninstall()
-        self.running = False; self.root.destroy(); os._exit(0)
+        self.running = False; self.root.destroy(); leave()
 
     def _voice_tip(self):
         """Une seule fois : faire connaître la reconnaissance de voix (sans parler, juste une bulle)."""
@@ -1242,8 +1289,7 @@ class Jarvis:
     def _duck(self) -> bool:
         try:
             from . import media
-            if any(p for _, _, _, p, _ in media.sessions()):
-                return media.pause()
+            return media.duck()
         except Exception:
             pass
         return False
@@ -1254,7 +1300,7 @@ class Jarvis:
             _t.sleep(0.3)
             try:
                 from . import media
-                media.play()
+                media.unduck()
             except Exception:
                 pass
         threading.Thread(target=run, daemon=True).start()
@@ -1265,7 +1311,11 @@ class Jarvis:
         from PIL import Image
 
         def pause(icon, item):
-            self.voice.paused = not self.voice.paused
+            v = getattr(self, "voice", None)
+            if v is None:
+                self.hud.notify("Micro indisponible pour l'instant.", 5)
+            else:
+                v.paused = not v.paused
 
         def settings(icon, item):
             self.root.after(0, self.open_settings)
@@ -1340,7 +1390,7 @@ class Jarvis:
                 self.root.after(0, lambda: self._ask_install(tag, url, notes))
             elif res:
                 self.running = False
-                os._exit(0)
+                leave()
         threading.Thread(target=run, daemon=True).start()
         return f"Nouvelle version {tag} : la fenêtre de mise à jour s'ouvre."
 
@@ -1362,7 +1412,7 @@ class Jarvis:
                 if updater.install(url):
                     self.running = False
                     self.root.destroy()
-                    os._exit(0)
+                    leave()
                 else:
                     messagebox.showinfo("J.A.R.V.I.S.", "Mode script : relance INSTALLER JARVIS.bat après avoir téléchargé la nouvelle version.")
             except Exception as e:
@@ -1375,6 +1425,9 @@ class Jarvis:
         if not info or not getattr(sys, "frozen", False):
             return False
         tag, url, notes = info
+        if tag == self.cfg.get("_skip_version"):  # version abandonnée (« revenir à la version précédente ») : pas reproposée au démarrage
+            log.info("mise à jour %s ignorée : retour à la version précédente demandé", tag)
+            return False
         if not self.cfg.get("classic_settings"):
             try:  # fenêtre en verre : proposition + anneau de progression ; None = pas de fenêtre web
                 from . import maj
@@ -1411,6 +1464,8 @@ class Jarvis:
         splash(self.root, self.ready, glass=not self.cfg.get("classic_orb"))
         threading.Thread(target=self.loop, daemon=True).start()
         threading.Thread(target=self._prefetch_updates, daemon=True).start()
+        from . import plantage
+        plantage.report(self.cfg)
         self.tray()
 
     def _prefetch_updates(self):
@@ -1436,7 +1491,7 @@ class Jarvis:
         try:  # une panne de la mise à jour ne doit jamais empêcher Jarvis de démarrer
             if self.update_before_start():
                 self.root.destroy()
-                os._exit(0)
+                leave()
         except Exception:
             log.exception("vérification de mise à jour au démarrage")
         self._fresh = not config.has_brain(self.cfg)  # Jarvis tout neuf : fenêtre d'accueil au premier démarrage
@@ -1459,6 +1514,8 @@ class Jarvis:
         else:
             self.start()
         self.root.mainloop()
+        from . import plantage
+        plantage.stop()
 
 
 def single_instance() -> bool:
@@ -1543,7 +1600,7 @@ def selftest() -> int:
     step("moteurs ONNX (accélération)", lambda: ", ".join(__import__("jarvis.stt_local", fromlist=["x"]).providers()))
     step("dossiers Windows réels", lambda: config.known_folder("Documents"))
     step("contrôle média Windows (winrt)", lambda: f"{len(__import__('jarvis.media', fromlist=['sessions']).sessions())} session(s)")
-    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered", "sons", "navigateur", "recherche", "surveille", "notifs", "traduction", "jeux", "spotify", "discord_app", "comprendre", "entrainement", "reveil_perso", "reveil_moyenne", "annuler", "dates", "urgence", "applis", "verrou")] and "ok")
+    step("modules", lambda: [__import__(f"jarvis.{m}") for m in ("actions", "brain", "router", "settings", "updater", "hud", "voice", "util", "media", "vision", "gemini", "uiclick", "feedback", "weather", "macros", "assistant", "stt_local", "voiceid", "systeme", "privacy", "taches", "discordbot", "memoire", "mail", "agenda", "tts", "usage", "historique", "fichiers", "trajet", "devoirs", "fenetres", "ocr", "listes", "repliques", "capacites", "cours", "revision", "wake", "guide", "musique", "dossiers", "webui", "reglages", "maj", "bienvenue", "orbe", "layered", "sons", "navigateur", "recherche", "surveille", "notifs", "traduction", "jeux", "spotify", "discord_app", "comprendre", "entrainement", "reveil_perso", "reveil_moyenne", "annuler", "dates", "urgence", "applis", "verrou", "plantage", "accueil", "arret", "cadeau", "cerveau", "config", "montrer", "outils")] and "ok")
     def ocr_test():  # les modules doivent être dans l'exe ; une langue manquante sur ce PC n'est pas une panne
         __import__("winrt.windows.graphics.imaging"); __import__("winrt.windows.storage")
         eng = __import__("jarvis.ocr", fromlist=["x"])._engine()
@@ -1574,8 +1631,8 @@ def selftest() -> int:
         from pathlib import Path as _P
         from . import fichiers as F
         d = _P(tempfile.mkdtemp())
-        (d / "Cours").mkdir(); (d / "Cours" / "Rapport_Stage_v3_FINAL.docx").write_text("x")
-        (d / "Photos ski 2025").mkdir(); (d / "liste courses.txt").write_text("x")
+        (d / "Cours").mkdir(); (d / "Cours" / "Rapport_Stage_v3_FINAL.docx").write_text("x")  # contrôle ok : dossier temporaire
+        (d / "Photos ski 2025").mkdir(); (d / "liste courses.txt").write_text("x")  # contrôle ok
         old = F.DB
         F.DB = d / "test.db"
         try:
@@ -1618,17 +1675,31 @@ def selftest() -> int:
     except Exception as e:
         out.append(f"WARN musique : {e!r}")
     report = Path(sys.executable).parent / "selftest.txt"
-    report.write_text("\n".join(out) + f"\nRESULT {'OK' if ok else 'FAIL'}\n", encoding="utf-8")
+    report.write_text("\n".join(out) + f"\nRESULT {'OK' if ok else 'FAIL'}\n", encoding="utf-8")  # contrôle ok : rapport de l'auto-test
     return 0 if ok else 1
 
 
-def reset_audio():
+def reset_audio(voice=None):
     """Relance PortAudio : la liste des micros est relue (après une mise en veille ou un casque branché / débranché,
     l'ancien flux devient invalide : « Invalid stream pointer [PaErrorCode -9988] », journal du 18/12)."""
     try:
         import sounddevice as sd
-        sd._terminate()
-        sd._initialize()
+        from . import reglages, voice as _v
+        if not _v._barge_lock.acquire(timeout=3):  # quelqu'un écoute encore : couper le son sous ses pieds tuerait le programme
+            return False
+        try:
+            if voice is not None and getattr(voice, "stream", None) is not None:
+                try:
+                    voice.stream.close()
+                except Exception:
+                    pass
+                voice.stream = None
+            if getattr(reglages.ctx, "stream", None) is not None:  # vu-mètre des Réglages
+                reglages.stop_meter()
+            sd._terminate()
+            sd._initialize()
+        finally:
+            _v._barge_lock.release()
         log.info("micro : son relancé (PortAudio)")
         return True
     except Exception as e:
@@ -1695,12 +1766,24 @@ def main():
         messagebox.showinfo("J.A.R.V.I.S.", "Jarvis tourne déjà en arrière-plan.\n"
                             "Dites le mot de réveil, Ctrl+Alt+J, ou clic droit sur l'icône près de l'horloge.")
         return
+    from . import plantage
+    plantage.start()  # une bibliothèque qui tue le programme laisse enfin une trace
     try:
         Jarvis().run()
     except Exception as e:
         log.exception("plantage au démarrage")
         if not rescue(e):
             raise
+
+
+def skip_this_version(cfg):
+    """Après un retour en arrière, cette version n'est plus reproposée au démarrage (la suivante, si)."""
+    from . import __version__
+    cfg["_skip_version"] = f"v{__version__}"
+    try:
+        config.save(cfg)
+    except OSError:
+        log.exception("version à ignorer")
 
 
 def rescue(err) -> bool:
@@ -1715,7 +1798,8 @@ def rescue(err) -> bool:
                                "Revenir à la version précédente ? (Elle se remettra à jour toute seule "
                                "dès qu'une version corrigée sera publiée.)"):
             if updater.rollback():
-                os._exit(0)
+                skip_this_version(config.load())
+                leave()
             messagebox.showinfo("J.A.R.V.I.S.", "Aucune version précédente sur ce PC. Réinstallez Jarvis avec "
                                 "Jarvis-Setup.exe (page des versions sur GitHub).")
         return True

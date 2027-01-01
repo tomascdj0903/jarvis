@@ -201,7 +201,11 @@ class Bot:
         buttons = [{"type": 1, "components": [
             {"type": 2, "style": 3, "label": "Oui", "custom_id": f"oui:{nonce}"},
             {"type": 2, "style": 4, "label": "Non", "custom_id": f"non:{nonce}"}]}]
-        mid = self.send(channel, question, buttons)
+        try:
+            mid = self.send(channel, question, buttons)
+        except Exception:
+            self.pending.pop(nonce, None)
+            raise
         ok = ev.wait(timeout)
         ans = self.pending.pop(nonce, [None, False])[1]
         if not ok:
@@ -314,7 +318,11 @@ class Bot:
             self.send(ch, reply)
         except Exception as e:
             log.exception("Discord : commande")
-            self.send(ch, f"Désolé, un problème est survenu : {str(e)[:150]}")
+            try:
+                self.send(ch, "Désolé, je n'ai pas réussi : " + ("internet ne répond pas." if isinstance(e, requests.RequestException) else
+                                                                 f"un problème est survenu ({e.__class__.__name__})."))
+            except requests.RequestException:
+                pass
 
     # ---------------------------------------------------------------- connexion (gateway)
     def start(self):
@@ -336,6 +344,7 @@ class Bot:
     def run(self):
         delay = 2
         while not self.stop_ev.is_set():
+            t0 = time.time()
             try:
                 code = self._session()
             except Exception as e:
@@ -348,6 +357,8 @@ class Bot:
             if self.stop_ev.is_set():
                 break
             self.status = "hors ligne : nouvel essai…"
+            if time.time() - t0 > 60:
+                delay = 2  # la connexion marchait : on revient tout de suite (au bout de quelques heures, c'était 1 min de silence à chaque fois)
             self.stop_ev.wait(delay)
             delay = min(60, delay * 2)
         self.status = "arrêté"

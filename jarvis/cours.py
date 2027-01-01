@@ -102,12 +102,14 @@ def parse_when(text, today=None):
             mn = int(extra) if extra.isdigit() else 0
         if mn < 0:
             h, mn = h - 1, 45
+        if 1 <= h <= 11 and re.search(r"\b(?:du|ce) soir\b|\b(?:de l'|cet )apr[eè]s[- ]midi\b", t.replace("’", "'")):
+            h += 12  # « 3 h de l'après-midi »
         if 0 <= h <= 23 and 0 <= mn <= 59:
             hour = (h, mn)
         t = t[:m.start()] + " " + t[m.end():]  # « le 24 à 10h » : 10 n'est pas un jour
     elif re.search(r"\bmidi et demie?\b", t):
         hour = (12, 30)
-    elif re.search(r"\bmidi\b", t):
+    elif re.search(r"(?<!apres )(?<!après )(?<!-)\bmidi\b", t):
         hour = (12, 0)
     start, _, label = parse_day(t, today)
     said_day = label != "aujourd'hui" or re.search(r"aujourd'hui|ce soir|cet apres|cet après|ce matin", t)

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import requests
 
+from . import config
+
 log = logging.getLogger("jarvis")
 
 ASK = re.compile(r"^(?:fais(?: moi)?|lance|peux tu faire)(?: moi)? (?:une |des )?(?:recherches? )?(?:approfondies?|completes?|"
@@ -59,12 +61,7 @@ def _gemini(question: str, cfg):
             if weather._skipped(model):
                 continue
             try:
-                r = requests.post(f"{gemini.BASE}/models/{model}:generateContent", headers=gemini._h(k), timeout=60,
-                                  json={"systemInstruction": {"parts": [{"text": sysmsg}]},
-                                        "contents": [{"role": "user", "parts": [{"text": question}]}],
-                                        "tools": [{"google_search": {}}],
-                                        "generationConfig": {"maxOutputTokens": 3000, "temperature": 0.3,
-                                                             "thinkingConfig": {"thinkingBudget": 512 if "pro" in model else 0}}})
+                r = gemini.search(k, model, sysmsg, question, max_tokens=3000, temperature=0.3, timeout=60)
                 if not r.ok:
                     log.warning("recherche approfondie Gemini %s : %s %s", model, r.status_code, r.text[:150])
                     weather._set_aside(model, r.status_code, r.text[:300])
@@ -131,7 +128,6 @@ def summary(txt: str) -> str:
 
 
 def folder() -> Path:
-    from . import config
     return Path(config.known_folder("Documents") or Path.home()) / "Jarvis" / "Recherches"
 
 
@@ -145,7 +141,7 @@ def save(question: str, txt: str, sources, where: Path = None) -> Path:
     if sources:
         lines.append("Sources :")
         lines += [f"- {n}" + (f" : {u}" if u else "") for n, u in sources]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    config.write_text(path, "\n".join(lines) + "\n", backup=False)
     return path
 
 

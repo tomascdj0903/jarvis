@@ -156,7 +156,12 @@ def send_now(cfg) -> tuple:
     return True, f"Devoirs envoyés sur Discord : {len(_todo(items))} à faire."
 
 
+_sent = {"last": ""}  # aussi en mémoire : fichier impossible à écrire = le message repartait chaque minute
+
+
 def _sent_today() -> bool:
+    if _sent["last"] == dt.date.today().isoformat():
+        return True
     try:
         return json.loads(STATE.read_text(encoding="utf-8")).get("last") == dt.date.today().isoformat()
     except Exception:
@@ -164,6 +169,7 @@ def _sent_today() -> bool:
 
 
 def _mark_sent():
+    _sent["last"] = dt.date.today().isoformat()
     try:
         config.write_json(STATE, {"last": dt.date.today().isoformat()}, backup=False)
     except OSError:
@@ -172,13 +178,15 @@ def _mark_sent():
 
 def _when(cfg):
     m = re.match(r"^\s*(\d{1,2})\s*[:hH]\s*(\d{0,2})\s*$", str(cfg.get("devoirs_time") or "17:30"))
-    return dt.time(int(m.group(1)) % 24, int(m.group(2) or 0)) if m else dt.time(17, 30)
+    return dt.time(int(m.group(1)) % 24, min(59, int(m.group(2) or 0))) if m else dt.time(17, 30)
 
 
 def due(cfg, now=None) -> bool:
     now = now or dt.datetime.now()
+    start = dt.datetime.combine(now.date(), _when(cfg))
+    end = max(dt.datetime.combine(now.date(), LATEST), start + dt.timedelta(minutes=30))  # (23 h 45 compris : jamais envoyé avant)
     return (bool(cfg.get("devoirs_push")) and bool((cfg.get("devoirs_url") or "").strip())
-            and _when(cfg) <= now.time() < max(LATEST, (dt.datetime.combine(now.date(), _when(cfg)) + dt.timedelta(minutes=30)).time())
+            and start <= now < end
             and not _sent_today())
 
 

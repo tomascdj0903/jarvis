@@ -9,6 +9,7 @@ Les adresses restent chiffrées sur le PC ; elles ne partent qu'à ces services 
 import datetime as dt
 import json
 import logging
+import os
 import re
 import unicodedata
 import urllib.parse
@@ -112,10 +113,20 @@ def resolve(name: str, cfg):
 
 # ---------- carte ----------
 def _cache():
+    """Lieux déjà trouvés sur la carte. Chiffré sur ce PC comme les adresses elles-mêmes (il contient les mêmes)."""
     try:
-        return json.loads(CACHE.read_text(encoding="utf-8"))
+        d = json.loads(config._unprotect(CACHE.read_text(encoding="utf-8")))
+        return d if isinstance(d, dict) else {}
     except Exception:
         return {}
+
+
+def _save_cache(c):
+    try:
+        text = json.dumps(dict(list(c.items())[-300:]), ensure_ascii=False)
+        config.write_text(CACHE, config._protect(text) if os.name == "nt" else text, backup=False)
+    except OSError:
+        pass
 
 
 def _short(label: str) -> str:
@@ -231,10 +242,7 @@ def geocode(q: str, near=None, countries="", far=False):
             if v != q:
                 log.info("lieu trouvé avec « %s » au lieu de « %s »", v, q)
             c[key] = list(hit)
-            try:
-                config.write_json(CACHE, dict(list(c.items())[-300:]), indent=None, backup=False)
-            except OSError:
-                pass
+            _save_cache(c)
             return hit
     return None
 

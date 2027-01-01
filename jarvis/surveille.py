@@ -134,7 +134,7 @@ def add_from_page(text: str, page=None) -> str:
     with _lock:
         items = [i for i in load() if i.get("url") != url]
         items.append({"url": url, "title": title or url, "price": price, "target": target, "last": price,
-                      "added": time.time(), "checked": time.time(), "fails": 0})
+                      "added": time.time(), "checked": 0, "base": False, "fails": 0})
         _save(items)
     log.info("surveillance ajoutée : %s (%s €, seuil %s)", title[:60], price, target)
     goal = f"s'il passe sous {euros(target)}" if target else "dès qu'il baisse"
@@ -156,10 +156,12 @@ def stop(text: str) -> str:
         items = load()
         if not items:
             return "Je ne surveille aucun prix."
-        keep = [i for i in items if not any(w in clean(i["title"]) for w in t.split() if len(w) > 3
-                                            and w not in ("arrete", "surveiller", "surveille", "plus", "prix"))]
-        if len(keep) == len(items) or re.search(r"\btout|\btoutes|\bles surveillances", t):
-            keep = []
+        said = [w for w in t.split() if len(w) > 3 and w not in ("arrete", "arreter", "surveiller", "surveille", "surveillance", "surveillances", "plus",
+                                                                 "prix", "page", "cette", "produit", "article", "oublie", "stop", "maintenant")]
+        every = not said or bool(re.search(r"\btout|\btoutes|\bles surveillances|\bles prix", t))
+        keep = [] if every else [i for i in items if not any(w in clean(i["title"]) for w in said)]
+        if len(keep) == len(items):  # « arrête de surveiller la télé » alors qu'elle n'y est pas : surtout ne pas tout effacer
+            return "Je ne surveille pas ça. " + list_text()
         _save(keep)
     n = len(items) - len(keep)
     return f"J'arrête de surveiller {n} prix." if n > 1 else "J'arrête cette surveillance."
@@ -182,13 +184,17 @@ def check(alert, get=None, now=None) -> int:
     """Relit les pages dont la dernière vérification date de plus de 3 h. Renvoie le nombre d'alertes."""
     now = now or time.time()
     sent = 0
+    # les sites sont relus SANS bloquer le fichier (20 s par page), et les alertes sont dites à la fin
+    todo = [i["url"] for i in load() if now - i.get("checked", 0) >= EVERY_S]
+    prices, said = {u: fetch_price(u, get) for u in todo}, []
+    alert, tell = said.append, alert
     with _lock:
         items = load()
         for i in items:
-            if now - i.get("checked", 0) < EVERY_S:
+            if i["url"] not in prices:
                 continue
             i["checked"] = now
-            p = fetch_price(i["url"], get)
+            p = prices[i["url"]]
             if p is None:
                 i["fails"] = i.get("fails", 0) + 1
                 if i["fails"] == 4:  # environ 12 h sans réussir : on le dit une fois
@@ -196,6 +202,9 @@ def check(alert, get=None, now=None) -> int:
                           f"les vérifications automatiques.")
                 continue
             i["fails"] = 0
+            if not i.get("base", True):  # 1re relecture : le prix vu par internet sert de point de départ (il peut différer de
+                i.update(base=True, last=p)  # celui de la page ouverte, et annonçait une fausse baisse)
+                continue
             before = i.get("last") or i["price"]
             i["last"] = p
             if i.get("target"):
@@ -206,6 +215,8 @@ def check(alert, get=None, now=None) -> int:
                 sent += 1
                 alert(f"Bonne nouvelle : « {i['title'][:60]} » est passé de {euros(before)} à {euros(p)}.")
         _save(items)
+    for msg in said:
+        tell(msg)
     return sent
 
 

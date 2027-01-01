@@ -240,10 +240,11 @@ def apply_values(cfg, v):
 def parse_values(v):
     """Les valeurs de la page, vérifiées et converties (aussi pour le mode cadeau). Renvoie un dict."""
     new = {k: str(v.get(k, "") or "").strip() for k in TEXT_KEYS if k in v}
-    new["user_name"] = new.get("user_name") or "Monsieur"
-    new["mail_password"] = re.sub(r"\s+", "", str(v.get("mail_password", "")))
-    new["devoirs_time"] = new.get("devoirs_time") or "17:30"
-    new["wake_word"] = new.get("wake_word") or "Hey Jarvis"
+    for k, d in (("user_name", "Monsieur"), ("devoirs_time", "17:30"), ("wake_word", "Hey Jarvis")):
+        if k in new:
+            new[k] = new[k] or d
+    if "mail_password" in new:  # seulement ce que la page a envoyé : un champ absent effaçait le mot de passe des mails
+        new["mail_password"] = re.sub(r"\s+", "", new["mail_password"])
     for k, lst in CHOICE_KEYS.items():
         if k in v:
             new[k] = v[k] if v[k] in [c for c, _ in lst] else DEFAULTS[k]
@@ -495,6 +496,11 @@ def _clear_log(v, up):
             h.flush(); h.stream.seek(0); h.stream.truncate()
         except Exception:
             pass
+    try:
+        if config.LOG_FILE.stat().st_size > 4096:  # journal pas ouvert à cet instant : vidé directement
+            open(config.LOG_FILE, "w", encoding="utf-8").close()
+    except OSError:
+        pass
     for f in config.APP_DIR.glob("jarvis.log*"):
         try:
             if f.name != "jarvis.log":
@@ -577,7 +583,8 @@ def _r_open(body):
 TOOLS = {"export": lambda: export_settings(), "import": lambda: import_settings()}  # nom -> fonction() (+ app.py)
 # exporter / importer ses réglages (nouveau PC, ou les donner à un proche) : JAMAIS les clés ni les adresses
 EXPORT_SKIP = set(config.SECRETS) | {"install_id", "input_device", "discord_owner_id", "discord_owner_name",
-                                     "ollama_ready", "ollama_model", "user_name", "accueil_vu"}
+                                     "ollama_ready", "ollama_model", "ollama_url", "user_name", "accueil_vu",
+                                     "allowed_folders", "cadeau_id", "cadeau_sel", "cadeau_passe"}
 
 
 def export_file():
@@ -589,7 +596,7 @@ def export_settings(cfg=None):
     cfg = cfg if cfg is not None else (ctx.cfg or config.load())
     data = {k: v for k, v in cfg.items() if k in config.DEFAULTS and k not in EXPORT_SKIP and not k.startswith("_")}
     f = export_file()
-    f.write_text(json.dumps({"jarvis_reglages": 1, "values": data}, ensure_ascii=False, indent=1), encoding="utf-8")
+    config.write_json(f, {"jarvis_reglages": 1, "values": data}, backup=False)
     return f"Réglages exportés (sans clés ni adresses) dans Documents › {f.name}."
 
 
@@ -601,8 +608,8 @@ def import_settings(cfg=None):
         data = json.loads(f.read_text(encoding="utf-8")).get("values", {})
     except (OSError, ValueError, AttributeError):
         return f"Impossible : mettez le fichier {f.name} dans Documents, puis réessayez."
-    keep = {k: v for k, v in data.items() if k in config.DEFAULTS and k not in EXPORT_SKIP
-            and (config.DEFAULTS[k] is None or isinstance(v, type(config.DEFAULTS[k])))}
+    keep = {k: config.fits(k, v) for k, v in data.items() if k in config.DEFAULTS and k not in EXPORT_SKIP}
+    keep = {k: v for k, v in keep.items() if v is not None}
     cfg.update(keep)
     config.save(cfg)
     return f"{len(keep)} réglages importés. Fermez et rouvrez les Réglages pour les voir."

@@ -53,7 +53,13 @@ def speech_bounds(pcm, rate=16000):
         return None
     lv = np.sqrt((x[:len(x) // n * n].reshape(-1, n) ** 2).mean(1))
     on = np.where(lv > max(120.0, np.percentile(lv, 20) * 3, lv.max() * 0.08))[0]
-    return (on[0] * n / rate, (on[-1] + 1) * n / rate) if len(on) >= 8 else None
+    # passages séparés par plus de 0,35 s : le bip de départ ou un clic de souris ne font pas partie de « Hey Jarvis »
+    parts = [p for p in np.split(on, np.where(np.diff(on) > 17)[0] + 1) if len(p)]
+    parts = [p for p in parts if p[-1] - p[0] >= 12] or parts  # (un passage de moins de 0,25 s n'est pas une parole)
+    if not parts:
+        return None
+    best = max(parts, key=lambda p: float(lv[p[0]:p[-1] + 1].sum()))
+    return (best[0] * n / rate, (best[-1] + 1) * n / rate) if len(best) >= 8 else None
 
 
 def embeddings(oww, pcm):
@@ -92,7 +98,10 @@ def learn(oww, clips) -> int:
     good = [t for t, d in zip(tpls, near) if d <= 0.42]
     if len(good) < 3:
         return 0
-    np.savez(FILE, **{f"t{i}": t for i, t in enumerate(good[-8:])})
+    import os
+    tmp = FILE.with_name("voix_reveil.tmp.npz")  # écrit à côté puis échangé : jamais un fichier à moitié écrit
+    np.savez(tmp, **{f"t{i}": t for i, t in enumerate(good[-8:])})
+    os.replace(tmp, FILE)
     log.info("« Hey Jarvis » appris : %d exemples (écarts %s)", len(good), ", ".join(f"{d:.2f}" for d in near))
     return len(good)
 
@@ -112,7 +121,9 @@ class MyWake:
         from .reveil_moyenne import MEAN
         self.mean = np.array(MEAN, dtype=np.float32)
         with np.load(FILE) as f:
-            self.tpls = [f[k] for k in f.files]
+            self.tpls = [f[k] for k in f.files if f[k].ndim == 2 and f[k].shape[1] == len(MEAN)]
+        if not self.tpls:
+            raise ValueError("aucun exemple utilisable")
         self.buf, self.last = [], 9.0
 
     def reset(self):

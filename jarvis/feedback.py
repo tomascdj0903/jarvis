@@ -136,8 +136,10 @@ def record(cfg, kind, phrase, detail):
             if LOCAL.exists():
                 for line in LOCAL.read_text(encoding="utf-8").splitlines()[-500:]:
                     try:
-                        rows.append(json.loads(line))
-                    except ValueError:
+                        r = json.loads(line)
+                        datetime.datetime.fromisoformat(r["t"])
+                        rows.append(r)
+                    except (ValueError, TypeError, KeyError):
                         pass
             week = [r for r in rows if r.get("sig") == sig and
                     now - datetime.datetime.fromisoformat(r["t"]) < datetime.timedelta(days=7)]

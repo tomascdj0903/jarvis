@@ -31,11 +31,44 @@ def sessions():
     return out
 
 
+# ---------- musique coupée le temps d'écouter la personne ----------
+# Elle repart 0,3 s plus tard. « Mets la musique en pause » était donc défait aussitôt, et « c'est quoi cette musique ? » répondait
+# « rien ne joue » (1er janvier 2027) : pendant ce court moment, la musique compte comme « en lecture », et toute pause demandée
+# annule la reprise.
+_ducked = {"on": False, "title": "", "artist": "", "session": None}
+
+
+def duck() -> bool:
+    """Coupe la musique pendant que la personne parle. True si quelque chose jouait."""
+    for _, title, artist, playing, s in sessions():
+        if playing:
+            if not asyncio.run(_await(s.try_pause_async())):
+                return False
+            _ducked.update(on=True, title=title, artist=artist, session=s)
+            return True
+    return False
+
+
+def unduck():
+    """La phrase est entendue : la musique repart, sauf si une pause a été demandée entre-temps."""
+    if _ducked["on"]:
+        _ducked["on"] = False
+        try:
+            asyncio.run(_await(_ducked["session"].try_play_async()))  # le même lecteur, même s'il y en a plusieurs
+        except Exception:
+            play()
+
+
+def is_playing() -> bool:
+    return bool(_ducked["on"]) or any(p for _, _, _, p, _ in sessions())
+
+
 def now_playing() -> str:
     try:
-        for app, title, artist, playing, _ in sessions():
-            if playing and title:
-                return f"{title}" + (f" de {artist}" if artist else "")
+        title, artist = next(((t, a) for _, t, a, playing, _ in sessions() if playing and t),
+                             (_ducked["title"], _ducked["artist"]) if _ducked["on"] else ("", ""))
+        if title:
+            return f"{title}" + (f" de {artist}" if artist else "")
     except Exception:
         pass
     return ""
@@ -43,7 +76,8 @@ def now_playing() -> str:
 
 def pause_all() -> set:
     """Met en pause TOUT ce qui joue (onglets YouTube du navigateur compris). Renvoie les titres mis en pause."""
-    paused = set()
+    paused = {_ducked["title"]} if _ducked["on"] and _ducked["title"] else set()
+    _ducked["on"] = False  # une autre musique arrive : l'ancienne ne repart pas
     try:
         for app, title, _, playing, s in sessions():
             if playing:
@@ -88,6 +122,14 @@ def play() -> bool:
 
 
 def pause() -> bool:
+    """Pause demandée par la personne. True si c'est fait (ou si la musique était déjà coupée pour l'écouter)."""
+    if _ducked["on"]:
+        _ducked["on"] = False
+        return True
+    return _pause_current()
+
+
+def _pause_current() -> bool:
     try:
         s = _manager().get_current_session()
         if s:

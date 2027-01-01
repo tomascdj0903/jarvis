@@ -335,6 +335,32 @@ class HUD:
         self.q.put((state, level, text, detail))
 
     def _tick(self):
+        """Une image, puis la suivante : une erreur de dessin ne fige jamais l'orbe (elle restait bloquée jusqu'au redémarrage)."""
+        calm = True
+        try:
+            self._frame()
+            calm = self.state == "idle" and time.time() > max(self.note_until, self.hover_until)
+        except Exception:
+            if time.time() > self._tick_log:  # au plus une fois par minute dans le journal
+                self._tick_log = time.time() + 60
+                log.exception("orbe")
+        self.t += 0.09 if calm else 0.06
+        self.root.after(50 if calm else 33, self._tick)  # au repos : moins d'images, moins de processeur (jeux)
+
+    _tick_log, _screen, _screen_at = 0.0, None, 0.0
+
+    def _follow_screen(self):
+        """Écran branché, débranché ou définition changée (jeu, téléviseur) : l'orbe revient dans le coin au lieu d'être hors écran."""
+        if time.time() < self._screen_at:
+            return
+        self._screen_at = time.time() + 2
+        size = (self.win.winfo_screenwidth(), self.win.winfo_screenheight())
+        if self._screen and size != self._screen:
+            self.win.geometry(f"{self.W}x{self.H}+{size[0] - self.W - 24}+{size[1] - self.H - 70}")
+        self._screen = size
+
+    def _frame(self):
+        self._follow_screen()
         while not self.q.empty():
             s, lvl, txt, det = self.q.get()
             if s == "_follow":  # nouveau morceau dit par la voix
@@ -367,8 +393,6 @@ class HUD:
             self.win.deiconify()
             if not (self.layer and self._glass(idle=False)):
                 self._draw()
-        self.t += 0.06
-        self.root.after(33, self._tick)
 
     # ---- dessin ----
     def _center(self):

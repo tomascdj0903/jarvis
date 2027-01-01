@@ -320,7 +320,7 @@ class Guide:
             try:
                 Voice.speak(fake, f"Bonjour {name}. Je suis Jarvis, à votre service.")
             except Exception as e:
-                self._ui(lambda: self.voice_st.config(text=f"Voix indisponible : {e}", fg=RED))
+                self._ui(lambda e=e: self.voice_st.config(text=f"Voix indisponible : {e}", fg=RED))
         threading.Thread(target=run, daemon=True).start()
 
     def learn(self):

@@ -56,12 +56,19 @@ def _grab(window=True):
                 # coordonnées physiques (affichage à 125/150 %)
                 ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r))
                 if r.right - r.left > 50 and r.bottom - r.top > 50:
-                    box = (max(r.left, 0), max(r.top, 0), r.right, r.bottom)
+                    box = (r.left, r.top, r.right, r.bottom)  # (négatif = écran à gauche du principal)
         except Exception:
             box = None
-    img = ImageGrab.grab(bbox=box, all_screens=box is None)
+    img = ImageGrab.grab(bbox=box, all_screens=True)  # tous les écrans : une fenêtre sur le 2e donnait une image noire
     if img.width < 1400:  # petit texte : on agrandit, la reconnaissance est bien meilleure
         img = img.resize((img.width * 2, img.height * 2))
+    try:  # Windows refuse une image plus grande que sa limite (deux écrans 4K)
+        from winrt.windows.media.ocr import OcrEngine
+        top = int(OcrEngine.max_image_dimension)
+        if max(img.size) > top:
+            img.thumbnail((top, top))
+    except Exception:
+        pass
     fd, path = tempfile.mkstemp(suffix=".png", prefix="jarvis_ocr_")
     os.close(fd)
     img.save(path)

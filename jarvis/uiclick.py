@@ -206,17 +206,21 @@ def _run(mode: str, target: str, timeout: float = 16) -> dict:
     import subprocess
     import sys
     import tempfile
-    out = os.path.join(tempfile.gettempdir(), f"jarvis_{mode}_{os.getpid()}.json")
-    try:
-        os.remove(out)
-    except OSError:
-        pass
+    import uuid
+    # un fichier par appel (la voix et le téléphone en même temps ne se mélangent pas), effacé ensuite : il contient parfois le texte d'une page
+    out = os.path.join(tempfile.gettempdir(), f"jarvis_{mode}_{uuid.uuid4().hex[:12]}.json")
     # Jarvis.exe n'a pas de console (stdout = None) : le résultat passe par un petit fichier
     cmd = [sys.executable, f"--{mode}", out, target] if getattr(sys, "frozen", False) else \
           [sys.executable, "-m", "jarvis.uiclick", f"--{mode}", out, target]
-    subprocess.run(cmd, timeout=timeout, creationflags=0x08000000 if os.name == "nt" else 0)
-    with open(out, encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        subprocess.run(cmd, timeout=timeout, creationflags=0x08000000 if os.name == "nt" else 0)
+        with open(out, encoding="utf-8") as f:
+            return json.load(f)
+    finally:
+        try:
+            os.remove(out)
+        except OSError:
+            pass
 
 
 def click(target: str):

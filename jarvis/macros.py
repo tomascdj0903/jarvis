@@ -24,12 +24,13 @@ EXAMPLE = {"mode jeu": ["open:discord", "open:steam", "volume:60"],
 def load() -> dict:
     if not FILE.exists():
         try:
-            FILE.write_text(json.dumps(EXAMPLE, indent=2, ensure_ascii=False), encoding="utf-8")
+            config.write_json(FILE, EXAMPLE, indent=2, backup=False)
         except OSError:
             pass
     try:
-        return {k.lower().strip(): v for k, v in json.loads(FILE.read_text(encoding="utf-8")).items()}
-    except Exception:
+        return {k.lower().strip(): v if isinstance(v, list) else [v] for k, v in json.loads(FILE.read_text(encoding="utf-8-sig")).items()}
+    except Exception as e:  # fichier modifié à la main : une virgule de trop, et aucune macro ne marchait sans qu'on sache pourquoi
+        log.warning("macros.json illisible : %s", e)
         return {}
 
 

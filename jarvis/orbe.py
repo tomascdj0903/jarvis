@@ -173,7 +173,7 @@ def bubble(img, text, right, cy, border, header=None, header_col=CYAN, pen=False
         d.text(((left + right) / 2, y), ln, font=f, fill=WHITE + (255,), anchor="ma")
         y += lh
     if pen:
-        d.text((right - 10, bottom - 6), "✎", font=font(11), fill=CYAN + (170,), anchor="rd")
+        _pencil(d, right - 15, bottom - 12, CYAN + (170,))  # dessiné : le caractère ✎ s'affichait en carré
     img.alpha_composite(layer)
     return (left, top, right + 9, bottom)
 
